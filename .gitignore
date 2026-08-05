@@ -1,0 +1,96 @@
+# ============================================
+# DocForensic Microservices — .gitignore
+# ============================================
+
+# --- Old monolith (reference only, not part of new codebase) ---
+old_mono_app/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+.eggs/
+dist/
+build/
+*.whl
+pip-log.txt
+pip-delete-this-directory.txt
+
+# --- Virtual environments ---
+.venv/
+venv/
+ENV/
+env/
+
+# --- Environment files ---
+.env
+.env.*
+!.env.example
+local.env
+
+# --- IDE ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# --- Docker ---
+.docker/
+
+# --- Testing ---
+.coverage
+htmlcov/
+.pytest_cache/
+coverage.xml
+test-results.xml
+*.cover
+
+# --- Type checking / linting ---
+.mypy_cache/
+.ruff_cache/
+.dmypy.json
+dmypy.json
+
+# --- Keys and secrets ---
+keys/
+*.pem
+*.key
+jenkins-gcp-key.json
+
+# --- Jupyter ---
+.ipynb_checkpoints/
+
+# --- Alembic ---
+alembic/versions/*.pyc
+
+# --- Logs ---
+*.log
+logs/
+
+# --- Temp ---
+temp/
+
+# --- Deployment temp files (large build artifacts, keys, archives) ---
+tdf-frontend-deploy.tar.gz
+tdf-frontend-src.tar.gz
+tdf-staging-src.tar.gz
+*.tar.gz
+*.tar.bz2
+*.zip
+
+# --- SSH / GCP keys ---
+gcp_new_key*
+*.pem
+serviceaccount.json
+tmp/
+output/
+gcp_new_key 1

@@ -1,0 +1,99 @@
+x-common-env: &common-env
+  ENVIRONMENT: ${ENVIRONMENT:-development}
+  LOG_LEVEL: ${LOG_LEVEL:-DEBUG}
+  SECRET_KEY: ${SECRET_KEY}
+  CUSTOM_SECRET_KEY: ${CUSTOM_SECRET_KEY}
+  ALGORITHM: ${ALGORITHM:-HS256}
+  ACCESS_TOKEN_EXPIRE_MINUTES: "${ACCESS_TOKEN_EXPIRE_MINUTES:-60}"
+  REFRESH_TOKEN_EXPIRE_DAYS: "${REFRESH_TOKEN_EXPIRE_DAYS:-30}"
+  REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+  RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672/}
+  # Single shared log file — written to ./services/logs/consolidate_logs.txt on the host
+  LOG_FILE_PATH: /shared_logs/consolidate_logs.txt
+  WATCHFILES_FORCE_POLLING: "true"
+
+x-service-base: &service-base
+  build:
+    context: .
+  networks:
+    - backend
+  restart: unless-stopped
+  env_file:
+    - .env
+
+services:
+
+  # ===================== INFRASTRUCTURE =====================
+
+  redis:
+    image: redis:7-alpine
+    container_name: docforensic-redis
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - backend
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # rabbitmq:
+  #   image: rabbitmq:3-management-alpine
+  #   container_name: docforensic-rabbitmq
+  #   environment:
+  #     RABBITMQ_DEFAULT_USER: guest
+  #     RABBITMQ_DEFAULT_PASS: guest
+  #   ports:
+  #     - "5672:5672"
+  #     - "15672:15672"
+  #   volumes:
+  #     - rabbitmq_data:/var/lib/rabbitmq
+  #   networks:
+  #     - backend
+  #   restart: unless-stopped
+  #   healthcheck:
+  #     test: ["CMD", "rabbitmqctl", "status"]
+  #     interval: 30s
+  #     timeout: 10s
+  #     retries: 5
+
+  email-workflow:
+    <<: *service-base
+    build:
+      context: .
+      dockerfile: services/email-workflow/Dockerfile
+    container_name: docforensic-email-workflow
+    volumes:
+      - ./services/email-workflow:/app          # source mount (live reload)
+      - ./services/logs:/shared_logs           # shared log sink
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload --reload-dir /app/app
+    environment:
+      <<: *common-env
+      SERVICE_NAME: email-workflow  
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/workflow_db
+    ports:
+      - "8001:8001"
+    depends_on:
+      redis:
+        condition: service_healthy
+      # rabbitmq:
+      #   condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+
+networks:
+  backend:
+    driver: bridge
+
+volumes:
+  redis_data:
+  # rabbitmq_data:
