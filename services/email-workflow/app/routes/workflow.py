@@ -1,0 +1,39 @@
+"""Workflow routes for workflow-service."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.session import get_db
+from app.models.workflow import Workflow
+from app.schemas.workflow import WorkflowCreate, WorkflowOut
+from app.services import workflow as workflow_service
+
+router = APIRouter(tags=["Workflows"])
+
+
+@router.get("/", response_model=list[WorkflowOut])
+async def get_workflows(
+    db: AsyncSession = Depends(get_db),
+) -> list[Workflow]:
+    """GET all workflows, newest first."""
+    return await workflow_service.list_workflows(db)
+
+
+@router.get("/{workflow_id}", response_model=WorkflowOut)
+async def get_workflow(
+    workflow_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> Workflow:
+    """GET a single workflow by id."""
+    return await workflow_service.get_workflow_by_id(db, workflow_id)
+
+
+@router.post("/", response_model=WorkflowOut, status_code=status.HTTP_201_CREATED)
+async def create_workflow(
+    workflow: WorkflowCreate,
+    db: AsyncSession = Depends(get_db),
+) -> Workflow:
+    """POST create a new workflow."""
+    return await workflow_service.create_workflow(db, workflow)

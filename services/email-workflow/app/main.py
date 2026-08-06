@@ -18,6 +18,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from app.config import logger, settings
 from app.routes.activity import router as activity_router
 from app.routes.email import router as email_router
+from app.routes.workflow import router as workflow_router
 
 
 @asynccontextmanager
@@ -62,6 +63,7 @@ app.state.jwt_algorithm = settings.algorithm
 
 app.include_router(activity_router, prefix="/activities")
 app.include_router(email_router, prefix="/email")
+app.include_router(workflow_router, prefix="/workflows")
 
 # ── Prometheus metrics ────────────────────────────────────────────────────
 Instrumentator(
