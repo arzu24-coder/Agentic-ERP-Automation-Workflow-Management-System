@@ -1,0 +1,41 @@
+"""Central, trusted Activity Registry.
+
+Maps ``activity_key`` (from workflow node ``type``) to the activity class
+that implements it. The graph executor / Temporal dispatcher resolve
+activities ONLY through this registry — arbitrary user-supplied code is
+never imported or executed.
+
+Extend this dict (and the DB activity catalog) to add new activity types
+(e.g. ``insurance_extraction``, ``if``, ``loop``) without redesigning the
+workflow engine.
+"""
+
+from __future__ import annotations
+
+from app.activities.base import BaseActivity
+from app.activities.email import EmailActivity
+from app.activities.invoice import InvoiceActivity
+
+ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
+    "invoice_extraction": InvoiceActivity,
+    "email_send": EmailActivity,
+}
+
+
+def is_registered(activity_key: str) -> bool:
+    return activity_key in ACTIVITY_REGISTRY
+
+
+def get_activity(activity_key: str) -> BaseActivity:
+    """Instantiate the registered activity for *activity_key*.
+
+    Raises ``KeyError`` if the type isn't a trusted, registered activity.
+    """
+    activity_cls = ACTIVITY_REGISTRY.get(activity_key)
+    if activity_cls is None:
+        raise KeyError(f"No activity registered for type '{activity_key}'")
+    return activity_cls()
+
+
+def registered_types() -> set[str]:
+    return set(ACTIVITY_REGISTRY.keys())

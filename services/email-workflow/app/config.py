@@ -26,6 +26,23 @@ class Settings(BaseAppSettings):
     # ── CORS ──────────────────────────────────────────────────────────────
     cors_origins: list[str] = ["*"]
 
+    # ── Temporal ──────────────────────────────────────────────────────────
+    temporal_host: str = "localhost:7233"
+    temporal_namespace: str = "default"
+    temporal_task_queue: str = "workflow-task-queue"
+
+    # ── Model service endpoints (Activity Registry adapters) ──────────────
+    # Existing Invoice Model Service — never hardcode a host, always configurable.
+    invoice_model_url: str = "http://invoice-service:8000/process"
+
+    # ── SMTP (email_send activity fallback when a connection has no override) ──
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None
+    smtp_use_tls: bool = True
+
 
 settings = Settings()
 configure_logging(settings.log_level)

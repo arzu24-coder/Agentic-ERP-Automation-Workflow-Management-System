@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import uuid
+
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.email import EmailConnection
+from app.config import logger, settings
+from app.models.execution import WorkflowExecution
 from app.models.workflow import Workflow
+from app.schemas.execution import RunWorkflowResponse
 from app.schemas.workflow import WorkflowCreate
+from app.services.graph import WorkflowValidationError, validate_workflow_definition
+from app.services.registry import registered_types
 
 
 async def list_workflows(db: AsyncSession) -> list[Workflow]:
@@ -28,8 +34,15 @@ async def get_workflow_by_id(db: AsyncSession, workflow_id: int) -> Workflow:
     return workflow
 
 
+def _validate_or_400(workflow_json: dict) -> list[str]:
+    try:
+        return validate_workflow_definition(workflow_json, registered_types())
+    except WorkflowValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
 async def create_workflow(db: AsyncSession, workflow: WorkflowCreate) -> Workflow:
-    """Create a workflow after validating name uniqueness and email connection existence."""
+    """Create a generic workflow after validating name uniqueness and the graph itself."""
     result = await db.execute(
         select(Workflow).where(Workflow.workflow_name == workflow.workflow_name)
     )
@@ -39,20 +52,14 @@ async def create_workflow(db: AsyncSession, workflow: WorkflowCreate) -> Workflo
             detail=f"Workflow with name '{workflow.workflow_name}' already exists.",
         )
 
-    email_connection = await db.execute(
-        select(EmailConnection).where(EmailConnection.id == workflow.email_connection_id)
-    )
-    if not email_connection.scalar_one_or_none():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Email connection with id '{workflow.email_connection_id}' does not exist.",
-        )
+    _validate_or_400(workflow.workflow_json)
 
     new_workflow = Workflow(
         workflow_name=workflow.workflow_name,
-        email_connection_id=workflow.email_connection_id,
+        description=workflow.description,
         workflow_json=workflow.workflow_json,
         status=workflow.status,
+        version=1,
         created_by=workflow.created_by,
     )
 
@@ -61,3 +68,61 @@ async def create_workflow(db: AsyncSession, workflow: WorkflowCreate) -> Workflo
     await db.refresh(new_workflow)
 
     return new_workflow
+
+
+async def run_workflow(db: AsyncSession, workflow_id: int) -> RunWorkflowResponse:
+    """Validate, persist an execution record, and start the Temporal DynamicWorkflow."""
+    # Imported lazily so importing this module never requires a Temporal connection.
+    from app.temporal.client import get_temporal_client
+
+    workflow = await get_workflow_by_id(db, workflow_id)
+    _validate_or_400(workflow.workflow_json)
+
+    execution_key = f"exec_{uuid.uuid4().hex[:12]}"
+    temporal_workflow_id = f"workflow_{workflow_id}_{execution_key}"
+
+    execution = WorkflowExecution(
+        execution_key=execution_key,
+        workflow_id=workflow_id,
+        workflow_version=workflow.version,
+        temporal_workflow_id=temporal_workflow_id,
+        status="PENDING",
+        input_data=workflow.workflow_json,
+    )
+    db.add(execution)
+    await db.commit()
+    await db.refresh(execution)
+
+    logger.info("[WORKFLOW] starting workflow", workflow_id=workflow_id, execution_id=execution_key)
+
+    try:
+        client = await get_temporal_client()
+        handle = await client.start_workflow(
+            "DynamicWorkflow",
+            {
+                "execution_id": execution.id,
+                "workflow_id": workflow_id,
+                "workflow_definition": workflow.workflow_json,
+            },
+            id=temporal_workflow_id,
+            task_queue=settings.temporal_task_queue,
+        )
+    except Exception as exc:
+        execution.status = "FAILED"
+        execution.error = f"Failed to start Temporal workflow: {exc}"
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Could not start Temporal workflow: {exc}",
+        ) from exc
+
+    execution.status = "RUNNING"
+    execution.temporal_run_id = handle.first_execution_run_id
+    await db.commit()
+
+    return RunWorkflowResponse(
+        execution_id=execution_key,
+        workflow_id=workflow_id,
+        temporal_workflow_id=temporal_workflow_id,
+        status="RUNNING",
+    )

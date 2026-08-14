@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.models.workflow import Workflow
+from app.schemas.execution import RunWorkflowResponse
 from app.schemas.workflow import WorkflowCreate, WorkflowOut
 from app.services import workflow as workflow_service
 
@@ -35,5 +36,14 @@ async def create_workflow(
     workflow: WorkflowCreate,
     db: AsyncSession = Depends(get_db),
 ) -> Workflow:
-    """POST create a new workflow."""
+    """POST create a new (generic) workflow — validated nodes/edges graph."""
     return await workflow_service.create_workflow(db, workflow)
+
+
+@router.post("/{workflow_id}/run", response_model=RunWorkflowResponse, status_code=status.HTTP_202_ACCEPTED)
+async def run_workflow(
+    workflow_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> RunWorkflowResponse:
+    """POST start a Temporal DynamicWorkflow execution for this workflow."""
+    return await workflow_service.run_workflow(db, workflow_id)

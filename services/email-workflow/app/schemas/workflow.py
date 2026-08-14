@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
 
 class WorkflowCreate(BaseModel):
-    """Input for creating a workflow."""
+    """Input for creating a workflow. Generic — no activity-specific fields."""
 
     workflow_name: str
-    email_connection_id: int
+    description: str | None = None
     workflow_json: dict[str, Any]
-    status: str = "INACTIVE"
-    created_by: Optional[str] = None
+    status: str = "DRAFT"
+    created_by: str | None = None
 
 
 class WorkflowOut(BaseModel):
@@ -25,10 +25,11 @@ class WorkflowOut(BaseModel):
 
     id: int
     workflow_name: str
-    email_connection_id: int
+    description: str | None = None
     workflow_json: dict[str, Any]
     status: str
-    created_by: Optional[str] = None
-    updated_by: Optional[str] = None
+    version: int
+    created_by: str | None = None
+    updated_by: str | None = None
     created_at: datetime
     updated_at: datetime

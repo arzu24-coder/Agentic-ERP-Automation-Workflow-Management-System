@@ -76,6 +76,16 @@ services:
       <<: *common-env
       SERVICE_NAME: email-workflow  
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/workflow_db
+      TEMPORAL_HOST: temporal:7233
+      TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+      TEMPORAL_TASK_QUEUE: ${TEMPORAL_TASK_QUEUE:-workflow-task-queue}
+      INVOICE_MODEL_URL: ${INVOICE_MODEL_URL:-http://invoice-service:8000/process}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USE_TLS: "${SMTP_USE_TLS:-true}"
     ports:
       - "8001:8001"
     depends_on:
@@ -83,11 +93,94 @@ services:
         condition: service_healthy
       # rabbitmq:
       #   condition: service_healthy
+      temporal:
+        condition: service_started
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
       interval: 30s
       timeout: 10s
       retries: 3
+
+  # ===================== TEMPORAL =====================
+
+  # Dedicated Postgres backend for Temporal's own persistence (separate from
+  # the application database — Temporal owns its schema/lifecycle).
+  temporal-postgresql:
+    image: postgres:16-alpine
+    container_name: docforensic-temporal-postgresql
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: temporal
+    volumes:
+      - temporal_postgres_data:/var/lib/postgresql/data
+    networks:
+      - backend
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  temporal:
+    image: temporalio/auto-setup:latest
+    container_name: docforensic-temporal
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: temporal
+      POSTGRES_SEEDS: temporal-postgresql
+    ports:
+      - "7233:7233"   # gRPC frontend (workflow-service + worker connect here)
+    networks:
+      - backend
+    restart: unless-stopped
+    depends_on:
+      temporal-postgresql:
+        condition: service_healthy
+
+  temporal-ui:
+    image: temporalio/ui:latest
+    container_name: docforensic-temporal-ui
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://localhost:3000
+    ports:
+      - "8233:8080"   # Temporal Web UI
+    networks:
+      - backend
+    restart: unless-stopped
+    depends_on:
+      - temporal
+
+  temporal-worker:
+    <<: *service-base
+    build:
+      context: .
+      dockerfile: services/email-workflow/Dockerfile
+    container_name: docforensic-temporal-worker
+    volumes:
+      - ./services/email-workflow:/app
+      - ./services/logs:/shared_logs
+    command: python -m app.temporal.worker
+    environment:
+      <<: *common-env
+      SERVICE_NAME: temporal-worker
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/workflow_db
+      TEMPORAL_HOST: temporal:7233
+      TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+      TEMPORAL_TASK_QUEUE: ${TEMPORAL_TASK_QUEUE:-workflow-task-queue}
+      INVOICE_MODEL_URL: ${INVOICE_MODEL_URL:-http://invoice-service:8000/process}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USE_TLS: "${SMTP_USE_TLS:-true}"
+    depends_on:
+      - temporal
+    restart: unless-stopped
 
 
 networks:
@@ -97,3 +190,4 @@ networks:
 volumes:
   redis_data:
   # rabbitmq_data:
+  temporal_postgres_data:
