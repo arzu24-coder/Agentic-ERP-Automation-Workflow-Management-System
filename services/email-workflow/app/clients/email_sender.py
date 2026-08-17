@@ -33,16 +33,12 @@ async def send_email(
     connection: EmailConnection | None = None,
 ) -> str:
     """Send an email and return a message id. Never raises secrets into logs."""
-    host = (connection.smtp_host if connection else None) or settings.smtp_host
-    port = (connection.smtp_port if connection else None) or settings.smtp_port
-    username = (connection.smtp_username if connection else None) or settings.smtp_username
-    password = (connection.smtp_password if connection else None) or settings.smtp_password
+    host = settings.smtp_host
+    port = settings.smtp_port
+    username = settings.smtp_username
+    password = settings.smtp_password
     sender = (connection.email_address if connection else None) or settings.smtp_from or username
-    use_tls = (
-        connection.smtp_use_tls
-        if connection and connection.smtp_use_tls is not None
-        else settings.smtp_use_tls
-    )
+    use_tls = settings.smtp_use_tls
 
     message_id = f"<{uuid.uuid4()}@workflow-service>"
 

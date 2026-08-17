@@ -87,6 +87,15 @@ def upgrade() -> None:
             "executor_type": "temporal",
             "is_active": True,
         },
+        {
+            "activity_key": "email_receive",
+            "activity_name": "Receive Email",
+            "category": "COMMUNICATION",
+            "description": "Read matching messages and attachments from an email mailbox",
+            "version": "1.0",
+            "executor_type": "temporal",
+            "is_active": True,
+        },
     ]
 
     stmt = insert(workflow_activities).values(rows)

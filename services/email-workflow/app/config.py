@@ -36,12 +36,19 @@ class Settings(BaseAppSettings):
     invoice_model_url: str = "http://invoice-service:8000/process"
 
     # ── SMTP (email_send activity fallback when a connection has no override) ──
-    smtp_host: str | None = None
+    smtp_host: str | None = "smtp.gmail.com"
     smtp_port: int = 587
-    smtp_username: str | None = None
-    smtp_password: str | None = None
+    smtp_username: str | None = "yesautomate.test@gmail.com"
+    smtp_password: str | None = "osoh orbp slzx wtkl"
     smtp_from: str | None = None
     smtp_use_tls: bool = True
+
+    # Shared IMAP credentials used by the email_receive activity.
+    imap_host: str | None = None
+    imap_port: int = 993
+    imap_username: str | None = None
+    imap_password: str | None = None
+    imap_use_tls: bool = True
 
 
 settings = Settings()

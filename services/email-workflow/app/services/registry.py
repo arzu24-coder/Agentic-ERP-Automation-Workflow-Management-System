@@ -14,11 +14,13 @@ from __future__ import annotations
 
 from app.activities.base import BaseActivity
 from app.activities.email import EmailActivity
+from app.activities.email_receive import EmailReceiveActivity
 from app.activities.invoice import InvoiceActivity
 
 ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "invoice_extraction": InvoiceActivity,
     "email_send": EmailActivity,
+    "email_receive": EmailReceiveActivity,
 }
 
 
