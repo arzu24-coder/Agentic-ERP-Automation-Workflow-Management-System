@@ -40,7 +40,7 @@ class Settings(BaseAppSettings):
     smtp_port: int = 587
     smtp_username: str | None = "yesautomate.test@gmail.com"
     smtp_password: str | None = "osoh orbp slzx wtkl"
-    smtp_from: str | None = None
+    smtp_from: str | None = "yesautomate.test@gmail.com"
     smtp_use_tls: bool = True
 
     # Shared IMAP credentials used by the email_receive activity.
