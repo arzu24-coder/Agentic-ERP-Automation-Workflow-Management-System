@@ -48,6 +48,7 @@ async def test_list_activities_after_create(client: AsyncClient):
     data = response.json()
     assert len(data) == 1
     assert data[0]["activity_key"] == "invoice_extraction"
+    assert data[0]["fields"] == []
 
 
 @pytest.mark.anyio
@@ -92,5 +93,27 @@ async def test_get_activity_by_key_success(client: AsyncClient):
     data = response.json()
     assert data["activity_key"] == "invoice_extraction"
     assert data["activity_name"] == "Invoice Extraction"
+    assert data["fields"] == []
+
+
+@pytest.mark.anyio
+async def test_email_activity_includes_connection_fields(client: AsyncClient):
+    """GET /activities/{activity_key} exposes its connection form fields."""
+    payload = {
+        "activity_key": "email_send",
+        "activity_name": "Send Email",
+        "category": "COMMUNICATION",
+    }
+    created = await client.post("/activities/", json=payload)
+    assert created.status_code == 201
+
+    response = await client.get("/activities/email_send")
+    assert response.status_code == 200
+    assert response.json()["fields"] == [
+        "owner_email",
+        "connection_name",
+        "email_address",
+        "provider",
+    ]
 
 

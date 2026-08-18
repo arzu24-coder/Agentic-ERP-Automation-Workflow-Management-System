@@ -42,6 +42,7 @@ class ActivityOut(BaseModel):
     output_schema: dict[str, Any] | None = None
     config_schema: dict[str, Any] | None = None
     is_active: bool
+    fields: list[str] = []
     created_by: str | None = None
     updated_by: str | None = None
     created_at: datetime

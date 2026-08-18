@@ -44,10 +44,10 @@ class Settings(BaseAppSettings):
     smtp_use_tls: bool = True
 
     # Shared IMAP credentials used by the email_receive activity.
-    imap_host: str | None = None
+    imap_host: str | None = "imap.gmail.com"
     imap_port: int = 993
-    imap_username: str | None = None
-    imap_password: str | None = None
+    imap_username: str | None = "yesautomate.test@gmail.com"
+    imap_password: str | None = "osoh orbp slzx wtkl"
     imap_use_tls: bool = True
 
 
