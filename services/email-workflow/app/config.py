@@ -50,6 +50,17 @@ class Settings(BaseAppSettings):
     imap_password: str | None = "osoh orbp slzx wtkl"
     imap_use_tls: bool = True
 
+    # Microsoft Graph settings for the isolated outlook_email_receive activity.
+    outlook_tenant_id: str | None = None
+    outlook_client_id: str | None = None
+    outlook_client_secret: str | None = None
+    outlook_user_email: str | None = None
+    outlook_graph_base_url: str = "https://graph.microsoft.com/v1.0"
+    outlook_default_folder: str = "Inbox"
+    outlook_attachment_storage_path: str = "storage/outlook/attachments"
+    outlook_graph_timeout_seconds: float = 30.0
+    outlook_graph_max_retries: int = 3
+
 
 settings = Settings()
 configure_logging(settings.log_level)

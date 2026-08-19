@@ -1,0 +1,276 @@
+"""repair Outlook email attachment migration state.
+
+The database schema already contains the changes introduced by
+0008_identity_only, but Alembic still records b70ce02630db.
+
+This migration safely creates the Outlook attachment table and
+activity catalog entry without attempting to drop the already
+removed SMTP/IMAP columns.
+"""
+
+from __future__ import annotations
+
+from alembic import op
+import sqlalchemy as sa
+
+
+revision = "outlook_attach_repair_001"
+
+down_revision = "b70ce02630db"
+
+branch_labels = None
+
+depends_on = None
+
+
+def upgrade() -> None:
+    bind = op.get_bind()
+
+    inspector = sa.inspect(bind)
+
+    # ---------------------------------------------------------
+    # 1. Create Outlook attachment table
+    # ---------------------------------------------------------
+
+    if not inspector.has_table(
+        "outlook_email_attachments"
+    ):
+        op.create_table(
+            "outlook_email_attachments",
+
+            sa.Column(
+                "id",
+                sa.Integer(),
+                primary_key=True,
+                nullable=False,
+            ),
+
+            sa.Column(
+                "message_id",
+                sa.String(length=512),
+                nullable=False,
+            ),
+
+            sa.Column(
+                "attachment_id",
+                sa.String(length=512),
+                nullable=False,
+            ),
+
+            sa.Column(
+                "folder",
+                sa.String(length=255),
+                nullable=False,
+            ),
+
+            sa.Column(
+                "sender",
+                sa.String(length=320),
+                nullable=True,
+            ),
+
+            sa.Column(
+                "recipient",
+                sa.String(length=320),
+                nullable=True,
+            ),
+
+            sa.Column(
+                "subject",
+                sa.String(length=1000),
+                nullable=True,
+            ),
+
+            sa.Column(
+                "received_at",
+                sa.DateTime(timezone=True),
+                nullable=True,
+            ),
+
+            sa.Column(
+                "attachment_name",
+                sa.String(length=1000),
+                nullable=False,
+            ),
+
+            sa.Column(
+                "attachment_content_type",
+                sa.String(length=255),
+                nullable=True,
+            ),
+
+            sa.Column(
+                "attachment_size",
+                sa.Integer(),
+                nullable=True,
+            ),
+
+            sa.Column(
+                "local_file_path",
+                sa.Text(),
+                nullable=True,
+            ),
+
+            sa.Column(
+                "download_status",
+                sa.String(length=20),
+                nullable=False,
+                server_default="PENDING",
+            ),
+
+            sa.Column(
+                "downloaded_at",
+                sa.DateTime(timezone=True),
+                nullable=True,
+            ),
+
+            sa.Column(
+                "created_at",
+                sa.DateTime(timezone=True),
+                server_default=sa.func.now(),
+                nullable=False,
+            ),
+
+            sa.Column(
+                "updated_at",
+                sa.DateTime(timezone=True),
+                server_default=sa.func.now(),
+                nullable=False,
+            ),
+
+            sa.UniqueConstraint(
+                "message_id",
+                "attachment_id",
+                name="uq_outlook_message_attachment",
+            ),
+        )
+
+    # ---------------------------------------------------------
+    # 2. Create indexes
+    # ---------------------------------------------------------
+
+    inspector = sa.inspect(bind)
+
+    indexes = {
+        index["name"]
+        for index in inspector.get_indexes(
+            "outlook_email_attachments"
+        )
+    }
+
+    if (
+        "ix_outlook_attachment_status"
+        not in indexes
+    ):
+        op.create_index(
+            "ix_outlook_attachment_status",
+            "outlook_email_attachments",
+            ["download_status"],
+        )
+
+    if (
+        "ix_outlook_attachment_received_at"
+        not in indexes
+    ):
+        op.create_index(
+            "ix_outlook_attachment_received_at",
+            "outlook_email_attachments",
+            ["received_at"],
+        )
+
+    # ---------------------------------------------------------
+    # 3. Register Outlook activity
+    # ---------------------------------------------------------
+
+    inspector = sa.inspect(bind)
+
+    if inspector.has_table(
+        "workflow_activities"
+    ):
+        op.execute(
+            sa.text(
+                """
+                INSERT INTO workflow_activities
+                (
+                    activity_key,
+                    activity_name,
+                    category,
+                    description,
+                    version,
+                    executor_type,
+                    is_active
+                )
+                VALUES
+                (
+                    'outlook_email_receive',
+                    'Receive Outlook Email',
+                    'COMMUNICATION',
+                    'Receive Outlook email and download invoice/document attachments through Microsoft Graph',
+                    '1.0',
+                    'temporal',
+                    true
+                )
+                ON CONFLICT (activity_key)
+                DO UPDATE SET
+                    activity_name = EXCLUDED.activity_name,
+                    description = EXCLUDED.description,
+                    version = EXCLUDED.version,
+                    executor_type = EXCLUDED.executor_type,
+                    is_active = EXCLUDED.is_active
+                """
+            )
+        )
+
+
+def downgrade() -> None:
+    bind = op.get_bind()
+
+    inspector = sa.inspect(bind)
+
+    # Remove activity catalog registration.
+
+    if inspector.has_table(
+        "workflow_activities"
+    ):
+        op.execute(
+            sa.text(
+                """
+                DELETE FROM workflow_activities
+                WHERE activity_key = 'outlook_email_receive'
+                """
+            )
+        )
+
+    # Remove indexes/table.
+
+    if inspector.has_table(
+        "outlook_email_attachments"
+    ):
+        indexes = {
+            index["name"]
+            for index in inspector.get_indexes(
+                "outlook_email_attachments"
+            )
+        }
+
+        if (
+            "ix_outlook_attachment_received_at"
+            in indexes
+        ):
+            op.drop_index(
+                "ix_outlook_attachment_received_at",
+                table_name="outlook_email_attachments",
+            )
+
+        if (
+            "ix_outlook_attachment_status"
+            in indexes
+        ):
+            op.drop_index(
+                "ix_outlook_attachment_status",
+                table_name="outlook_email_attachments",
+            )
+
+        op.drop_table(
+            "outlook_email_attachments"
+        )

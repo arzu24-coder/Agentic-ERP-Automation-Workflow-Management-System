@@ -13,6 +13,7 @@ from app.schemas.activity import ActivityCreate
 ACTIVITY_CONNECTION_MODELS = {
     "email_receive": EmailConnection,
     "email_send": EmailConnection,
+    "outlook_email_receive": EmailConnection,
 }
 
 
