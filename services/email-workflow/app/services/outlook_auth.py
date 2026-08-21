@@ -31,7 +31,6 @@ class OutlookAuthService:
             "OUTLOOK_TENANT_ID": self.settings.outlook_tenant_id,
             "OUTLOOK_CLIENT_ID": self.settings.outlook_client_id,
             "OUTLOOK_CLIENT_SECRET": self.settings.outlook_client_secret,
-            "OUTLOOK_USER_EMAIL": self.settings.outlook_user_email,
         }
 
         missing = [
