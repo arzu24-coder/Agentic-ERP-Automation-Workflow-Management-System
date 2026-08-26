@@ -20,9 +20,11 @@ from app.activities.outlook_email_receive import OutlookEmailReceiveActivity
 from app.activities.outlook_email_send import OutlookEmailSendActivity
 from app.activities.document_router import DocumentRouterActivity
 from app.activities.attachment_selector import AttachmentSelectorActivity
+from app.activities.email_connection import EmailConnectionActivity
 
 ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "invoice_extraction": InvoiceActivity,
+    "email_connection": EmailConnectionActivity,
     "email_send": EmailActivity,
     "email_receive": EmailReceiveActivity,
     "outlook_email_receive": OutlookEmailReceiveActivity,
