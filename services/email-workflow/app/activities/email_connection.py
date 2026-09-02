@@ -1,9 +1,10 @@
 """Email connection workflow activity.
 
-This activity selects and validates an existing EmailConnection record.
+This activity creates a new EmailConnection record using
+the existing email_connections table.
 
-It does not expose credentials and does not create a second connection table.
-Its output is used by downstream email-related activities.
+The newly created connection is returned so downstream
+email activities can use its connection_id.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from app.models.email import EmailConnection
 
 
 class EmailConnectionActivity(BaseActivity):
-    """Select an existing stored email connection."""
+    """Create a new email connection."""
 
     activity_key = "email_connection"
 
@@ -26,53 +27,86 @@ class EmailConnectionActivity(BaseActivity):
         config: dict[str, Any],
         context: dict[str, Any],
     ) -> dict[str, Any]:
-        connection_id = (
-            config.get("connection_id")
-            or input_data.get("connection_id")
+
+        # Input values override config values.
+        payload = {
+            **config,
+            **input_data,
+        }
+
+        connection_name = payload.get(
+            "connection_name"
         )
 
-        if connection_id is None:
+        email_address = payload.get(
+            "email_address"
+        )
+
+        provider = payload.get(
+            "provider"
+        )
+
+        # Required fields.
+        
+        if not connection_name:
             return build_result(
                 False,
-                error=(
-                    "'connection_id' is required for "
-                    "email_connection"
-                ),
+                error="'connection_name' is required for email_connection",
+                activity_key=self.activity_key,
+            )
+
+        if not email_address:
+            return build_result(
+                False,
+                error="'email_address' is required for email_connection",
+                activity_key=self.activity_key,
+            )
+
+        if not provider:
+            return build_result(
+                False,
+                error="'provider' is required for email_connection",
                 activity_key=self.activity_key,
             )
 
         try:
-            connection_id = int(connection_id)
-        except (TypeError, ValueError):
-            return build_result(
-                False,
-                error="'connection_id' must be a valid integer",
-                activity_key=self.activity_key,
-            )
+            async with SessionLocal() as db:
 
-        async with SessionLocal() as db:
-            connection = await db.get(
-                EmailConnection,
-                connection_id,
-            )
+                connection = EmailConnection(
+                    connection_name=connection_name,
+                    email_address=email_address,
+                    provider=provider,
+                )
 
-        if connection is None:
+                db.add(connection)
+
+                await db.commit()
+
+                await db.refresh(connection)
+
+                return build_result(
+                    True,
+                    data={
+                        "connection_id": connection.id,
+                        "owner_email": connection.owner_email,
+                        "connection_name": (
+                            connection.connection_name
+                        ),
+                        "email_address": (
+                            connection.email_address
+                        ),
+                        "provider": connection.provider,
+                    },
+                    activity_key=self.activity_key,
+                )
+
+        except Exception as exc:
+
             return build_result(
                 False,
                 error=(
-                    f"Email connection "
-                    f"{connection_id!r} not found"
+                    f"Failed to create email connection: "
+                    f"{exc}"
                 ),
                 activity_key=self.activity_key,
             )
-
-        return build_result(
-            True,
-            data={
-                "connection_id": connection.id,
-                "connection_name": connection.connection_name,
-                "email_address": connection.email_address,
-                "provider": connection.provider,
-            },
-            activity_key=self.activity_key,
-        )

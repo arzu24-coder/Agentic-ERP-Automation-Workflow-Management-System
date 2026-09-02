@@ -20,7 +20,9 @@ ACTIVITY_STATIC_FIELDS: dict[
 
     # New connection activity.
     "email_connection": [
-        "connection_id",
+        "connection_name",
+        "email_address",
+        "provider",
     ],
 
     # Send email fields.

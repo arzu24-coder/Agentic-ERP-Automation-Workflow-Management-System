@@ -12,7 +12,7 @@ class EmailConnectionCreate(BaseModel):
 
     model_config = ConfigDict(strict=False)
 
-    owner_email: str
+    owner_email: str | None = None
     connection_name: str | None = None
     email_address: str
     provider: str | None = None  # e.g. "gmail", "outlook"
@@ -24,7 +24,7 @@ class EmailConnectionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    owner_email: str
+    owner_email: str | None = None
     connection_name: str | None = None
     email_address: str
     provider: str | None = None
