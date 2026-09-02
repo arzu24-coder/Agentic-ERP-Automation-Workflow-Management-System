@@ -21,6 +21,7 @@ from app.activities.outlook_email_send import OutlookEmailSendActivity
 from app.activities.document_router import DocumentRouterActivity
 from app.activities.attachment_selector import AttachmentSelectorActivity
 from app.activities.email_connection import EmailConnectionActivity
+from app.activities.aadhar import AadharActivity
 
 ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "invoice_extraction": InvoiceActivity,
@@ -31,6 +32,7 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "outlook_email_send": OutlookEmailSendActivity,
     "document_router": DocumentRouterActivity,
     "attachment_selector": AttachmentSelectorActivity,
+    "aadhar": AadharActivity,
 }
 
 

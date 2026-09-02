@@ -44,11 +44,17 @@ class Settings(BaseAppSettings):
     smtp_use_tls: bool = True
 
     # Shared IMAP credentials used by the email_receive activity.
+    # imap_host: str | None = "imap.gmail.com"
+    # imap_port: int = 993
+    # imap_username: str | None = "yesautomate.test@gmail.com"
+    # imap_password: str | None = "osoh orbp slzx wtkl"
+    # imap_use_tls: bool = True
     imap_host: str | None = "imap.gmail.com"
     imap_port: int = 993
-    imap_username: str | None = "yesautomate.test@gmail.com"
-    imap_password: str | None = "osoh orbp slzx wtkl"
+    imap_username: str | None = "arzumehreen050@gmail.com"
+    imap_password: str | None = "ijiqtpigpokzzcmi"
     imap_use_tls: bool = True
+  
 
     # Microsoft Graph settings for the isolated outlook_email_receive activity.
     outlook_tenant_id: str | None = None

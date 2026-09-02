@@ -41,12 +41,15 @@ class IMAPEmailConnector(EmailConnector):
 
     @staticmethod
     def _search_criteria(search: dict[str, Any]) -> list[str]:
-        criteria = ["ALL"]
+        def quote(value: str) -> str:
+            return '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+        criteria: list[str] = []
         if search.get("subject_contains"):
-            criteria = ["SUBJECT", str(search["subject_contains"])]
+            criteria.append(f"SUBJECT {quote(search['subject_contains'])}")
         if search.get("from_email"):
-            criteria.extend(["FROM", str(search["from_email"])])
-        return criteria
+            criteria.append(f"FROM {quote(search['from_email'])}")
+        return criteria or ["ALL"]
 
     @staticmethod
     def _body_text(message: Message) -> str:
