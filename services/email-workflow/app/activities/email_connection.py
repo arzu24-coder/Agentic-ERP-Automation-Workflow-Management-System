@@ -46,26 +46,42 @@ class EmailConnectionActivity(BaseActivity):
             "provider"
         )
 
+        # Until user authentication is implemented,
+        # use email_address as owner_email when owner_email
+        # is not explicitly supplied.
+        owner_email = (
+            payload.get("owner_email")
+            or email_address
+        )
+
         # Required fields.
-        
         if not connection_name:
             return build_result(
                 False,
-                error="'connection_name' is required for email_connection",
+                error=(
+                    "'connection_name' is required "
+                    "for email_connection"
+                ),
                 activity_key=self.activity_key,
             )
 
         if not email_address:
             return build_result(
                 False,
-                error="'email_address' is required for email_connection",
+                error=(
+                    "'email_address' is required "
+                    "for email_connection"
+                ),
                 activity_key=self.activity_key,
             )
 
         if not provider:
             return build_result(
                 False,
-                error="'provider' is required for email_connection",
+                error=(
+                    "'provider' is required "
+                    "for email_connection"
+                ),
                 activity_key=self.activity_key,
             )
 
@@ -73,6 +89,7 @@ class EmailConnectionActivity(BaseActivity):
             async with SessionLocal() as db:
 
                 connection = EmailConnection(
+                    owner_email=owner_email,
                     connection_name=connection_name,
                     email_address=email_address,
                     provider=provider,
