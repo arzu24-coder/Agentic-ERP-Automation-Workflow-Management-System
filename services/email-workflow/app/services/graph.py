@@ -18,9 +18,12 @@ EMAIL_ACTIVITY_KEYS = {
     "outlook_email_send",
     "outlook_email_receive",
 
-    # Add future email activities here.
-    "email_search",
-    "email_delete",
+    # Gmail provider activities.
+    "gmail_search",
+    "gmail_reply",
+    "gmail_forward",
+    "gmail_move",
+    "gmail_delete",
     "email_draft",
     "email_mark_read",
 }

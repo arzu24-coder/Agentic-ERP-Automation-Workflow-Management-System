@@ -42,4 +42,16 @@ def test_get_activity_unknown_raises_keyerror():
 
 
 def test_registered_types_matches_registry_keys():
-    assert registered_types() == {"invoice_extraction", "email_send", "email_receive", "outlook_email_receive"}
+    assert registered_types() == set(ACTIVITY_REGISTRY.keys())
+    assert {
+        "invoice_extraction",
+        "email_send",
+        "email_receive",
+        "outlook_email_receive",
+    }.issubset(registered_types())
+
+
+def test_registry_contains_gmail_activities():
+    for key in ("gmail_search", "gmail_reply", "gmail_forward", "gmail_move", "gmail_delete"):
+        assert is_registered(key) is True
+        assert get_activity(key).activity_key == key

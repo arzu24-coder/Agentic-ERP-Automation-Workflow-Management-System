@@ -45,6 +45,49 @@ ACTIVITY_STATIC_FIELDS: dict[
     ],
 
     "document_router": [],
+
+    # Gmail provider activities.
+    # connection_id and provider are NOT shown here (backend-injected).
+    "gmail_search": [
+        "folder",
+        "uid",
+        "subject_contains",
+        "from_email",
+        "since",
+        "before",
+        "unseen",
+        "has_attachment",
+    ],
+    "gmail_reply": [
+        "folder",
+        "uid",
+        "subject_contains",
+        "from_email",
+        "comment",
+        "reply_all",
+    ],
+    "gmail_forward": [
+        "folder",
+        "uid",
+        "subject_contains",
+        "from_email",
+        "to",
+        "comment",
+    ],
+    "gmail_move": [
+        "folder",
+        "uid",
+        "subject_contains",
+        "from_email",
+        "dest_folder",
+    ],
+    "gmail_delete": [
+        "folder",
+        "uid",
+        "subject_contains",
+        "from_email",
+        "hard",
+    ],
 }
 
 
