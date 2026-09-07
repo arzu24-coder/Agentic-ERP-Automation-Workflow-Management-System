@@ -22,11 +22,11 @@ from typing import Any
 
 
 _TEMPLATE_PATTERN = re.compile(
-    r"\{\{\s*([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*)\s*\}\}"
+    r"\{\{\s*([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_-]+)*)\s*\}\}"
 )
 
 _FULL_TEMPLATE_PATTERN = re.compile(
-    r"^\{\{\s*([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*)\s*\}\}$"
+    r"^\{\{\s*([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_-]+)*)\s*\}\}$"
 )
 
 
@@ -41,6 +41,18 @@ def resolve_path(
     for part in path.split("."):
         if isinstance(value, dict):
             value = value.get(part)
+        elif isinstance(value, (list, tuple)):
+            # Numeric segment indexes into a list, e.g.
+            # ``search.data.messages.0.message_id``. Negative
+            # indices (``...messages.-1...``) are supported too.
+            try:
+                index = int(part)
+            except ValueError:
+                return None
+            try:
+                value = value[index]
+            except IndexError:
+                return None
         else:
             value = getattr(value, part, None)
 
