@@ -20,6 +20,9 @@ EMAIL_ACTIVITY_KEYS = {
 
     # Add future email activities here.
     "email_search",
+    "email_reply",
+    "email_forward",
+    "email_move",
     "email_delete",
     "email_draft",
     "email_mark_read",

@@ -26,6 +26,9 @@ class BaseAppSettings(BaseSettings):
     # JWT
     secret_key: str = "change-me"
     algorithm: str = "HS256"
+
+    # Secrets-at-rest encryption (Fernet key: `Fernet.generate_key()`)
+    encryption_key: str | None = None
     access_token_expire_minutes: int = 60
     refresh_token_expire_days: int = 30
 

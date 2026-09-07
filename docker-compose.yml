@@ -3,6 +3,7 @@ x-common-env: &common-env
   LOG_LEVEL: ${LOG_LEVEL:-DEBUG}
   SECRET_KEY: ${SECRET_KEY}
   CUSTOM_SECRET_KEY: ${CUSTOM_SECRET_KEY}
+  ENCRYPTION_KEY: ${ENCRYPTION_KEY}
   ALGORITHM: ${ALGORITHM:-HS256}
   ACCESS_TOKEN_EXPIRE_MINUTES: "${ACCESS_TOKEN_EXPIRE_MINUTES:-60}"
   REFRESH_TOKEN_EXPIRE_DAYS: "${REFRESH_TOKEN_EXPIRE_DAYS:-30}"
@@ -30,7 +31,7 @@ services:
     container_name: docforensic-redis-workflow
     command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
     ports:
-      - "6379:6379"
+      - "6380:6379"
     volumes:
       - redis_data:/data
     networks:
@@ -175,7 +176,7 @@ services:
     volumes:
       - ./services/email-workflow:/app
       - ./services/logs:/shared_logs
-    command: python -m app.temporal.worker
+    command: watchfiles "python -m app.temporal.worker" /app/app
     environment:
       <<: *common-env
       SERVICE_NAME: temporal-worker
@@ -215,3 +216,262 @@ volumes:
   redis_data:
   # rabbitmq_data:
   temporal_postgres_data:
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# x-common-env: &common-env
+#   ENVIRONMENT: ${ENVIRONMENT:-development}
+#   LOG_LEVEL: ${LOG_LEVEL:-DEBUG}
+#   SECRET_KEY: ${SECRET_KEY}
+#   CUSTOM_SECRET_KEY: ${CUSTOM_SECRET_KEY}
+#   ALGORITHM: ${ALGORITHM:-HS256}
+#   ACCESS_TOKEN_EXPIRE_MINUTES: "${ACCESS_TOKEN_EXPIRE_MINUTES:-60}"
+#   REFRESH_TOKEN_EXPIRE_DAYS: "${REFRESH_TOKEN_EXPIRE_DAYS:-30}"
+#   REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+#   RABBITMQ_URL: ${RABBITMQ_URL:-amqp://guest:guest@rabbitmq:5672/}
+#   # Single shared log file — written to ./services/logs/consolidate_logs.txt on the host
+#   LOG_FILE_PATH: /shared_logs/consolidate_logs.txt
+#   WATCHFILES_FORCE_POLLING: "true"
+
+# x-service-base: &service-base
+#   build:
+#     context: .
+#   networks:
+#     - backend
+#   restart: unless-stopped
+#   env_file:
+#     - .env
+
+# services:
+
+#   # ===================== INFRASTRUCTURE =====================
+
+#   redis:
+#     image: redis:7-alpine
+#     container_name: docforensic-redis-workflow
+#     command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+#     ports:
+#       - "6380:6379"
+#     volumes:
+#       - redis_data:/data
+#     networks:
+#       - backend
+#     restart: unless-stopped
+#     healthcheck:
+#       test: ["CMD", "redis-cli", "ping"]
+#       interval: 10s
+#       timeout: 5s
+#       retries: 5
+
+#   # rabbitmq:
+#   #   image: rabbitmq:3-management-alpine
+#   #   container_name: docforensic-rabbitmq
+#   #   environment:
+#   #     RABBITMQ_DEFAULT_USER: guest
+#   #     RABBITMQ_DEFAULT_PASS: guest
+#   #   ports:
+#   #     - "5672:5672"
+#   #     - "15672:15672"
+#   #   volumes:
+#   #     - rabbitmq_data:/var/lib/rabbitmq
+#   #   networks:
+#   #     - backend
+#   #   restart: unless-stopped
+#   #   healthcheck:
+#   #     test: ["CMD", "rabbitmqctl", "status"]
+#   #     interval: 30s
+#   #     timeout: 10s
+#   #     retries: 5
+
+#   email-workflow:
+#     <<: *service-base
+#     build:
+#       context: .
+#       dockerfile: services/email-workflow/Dockerfile
+#     container_name: docforensic-email-workflow
+#     volumes:
+#       - ./services/email-workflow:/app          # source mount (live reload)
+#       - ./services/logs:/shared_logs           # shared log sink
+#     command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload --reload-dir /app/app
+#     environment:
+#       <<: *common-env
+#       SERVICE_NAME: email-workflow  
+#       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/workflow_db
+#       TEMPORAL_HOST: temporal:7233
+#       TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+#       TEMPORAL_TASK_QUEUE: ${TEMPORAL_TASK_QUEUE:-workflow-task-queue}
+#       INVOICE_MODEL_URL: ${INVOICE_MODEL_URL:-http://invoice-service:8000/process}
+#       SMTP_HOST: ${SMTP_HOST:-}
+#       SMTP_PORT: "${SMTP_PORT:-587}"
+#       SMTP_USERNAME: ${SMTP_USERNAME:-}
+#       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+#       SMTP_FROM: ${SMTP_FROM:-}
+#       SMTP_USE_TLS: "${SMTP_USE_TLS:-true}"
+#       IMAP_HOST: ${IMAP_HOST:-}
+#       IMAP_PORT: "${IMAP_PORT:-993}"
+#       IMAP_USERNAME: ${IMAP_USERNAME:-}
+#       IMAP_PASSWORD: ${IMAP_PASSWORD:-}
+#       IMAP_USE_TLS: "${IMAP_USE_TLS:-true}"
+#       OUTLOOK_TENANT_ID: ${OUTLOOK_TENANT_ID:-}
+#       OUTLOOK_CLIENT_ID: ${OUTLOOK_CLIENT_ID:-}
+#       OUTLOOK_CLIENT_SECRET: ${OUTLOOK_CLIENT_SECRET:-}
+#       OUTLOOK_USER_EMAIL: ${OUTLOOK_USER_EMAIL:-}
+#       OUTLOOK_GRAPH_BASE_URL: ${OUTLOOK_GRAPH_BASE_URL:-https://graph.microsoft.com/v1.0}
+#       OUTLOOK_DEFAULT_FOLDER: ${OUTLOOK_DEFAULT_FOLDER:-Inbox}
+#       OUTLOOK_ATTACHMENT_STORAGE_PATH: ${OUTLOOK_ATTACHMENT_STORAGE_PATH:-storage/outlook/attachments}
+#     ports:
+#       - "8001:8001"
+#     depends_on:
+#       redis:
+#         condition: service_healthy
+#       postgres:
+#         condition: service_healthy
+#       # rabbitmq:
+#       #   condition: service_healthy
+#       temporal:
+#         condition: service_started
+#     healthcheck:
+#       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+#       interval: 30s
+#       timeout: 10s
+#       retries: 3
+
+#   # Application database — serves workflow_db for email-workflow / temporal-worker.
+#   postgres:
+#     image: postgres:16-alpine
+#     container_name: docforensic-postgresql
+#     environment:
+#       POSTGRES_USER: ${POSTGRES_USER:-postgres}
+#       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+#       POSTGRES_DB: workflow_db
+#     ports:
+#       - "5434:5432"
+#     volumes:
+#       - app_postgres_data:/var/lib/postgresql/data
+#     networks:
+#       - backend
+#     restart: unless-stopped
+#     healthcheck:
+#       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d workflow_db"]
+#       interval: 10s
+#       timeout: 5s
+#       retries: 5
+
+#   # ===================== TEMPORAL =====================
+
+#   # Dedicated Postgres backend for Temporal's own persistence (separate from
+#   # the application database — Temporal owns its schema/lifecycle).
+#   temporal-postgresql:
+#     image: postgres:16-alpine
+#     container_name: docforensic-temporal-postgresql
+#     environment:
+#       POSTGRES_USER: temporal
+#       POSTGRES_PASSWORD: temporal
+#     volumes:
+#       - temporal_postgres_data:/var/lib/postgresql/data
+#     networks:
+#       - backend
+#     restart: unless-stopped
+#     healthcheck:
+#       test: ["CMD-SHELL", "pg_isready -U temporal"]
+#       interval: 10s
+#       timeout: 5s
+#       retries: 5
+
+#   temporal:
+#     image: temporalio/auto-setup:latest
+#     container_name: docforensic-temporal
+#     environment:
+#       DB: postgres12
+#       DB_PORT: 5432
+#       POSTGRES_USER: temporal
+#       POSTGRES_PWD: temporal
+#       POSTGRES_SEEDS: temporal-postgresql
+#     ports:
+#       - "7233:7233"   # gRPC frontend (workflow-service + worker connect here)
+#     networks:
+#       - backend
+#     restart: unless-stopped
+#     depends_on:
+#       temporal-postgresql:
+#         condition: service_healthy
+
+#   temporal-ui:
+#     image: temporalio/ui:latest
+#     container_name: docforensic-temporal-ui
+#     environment:
+#       TEMPORAL_ADDRESS: temporal:7233
+#       TEMPORAL_CORS_ORIGINS: http://localhost:3000
+#     ports:
+#       - "8233:8080"   # Temporal Web UI
+#     networks:
+#       - backend
+#     restart: unless-stopped
+#     depends_on:
+#       - temporal
+
+#   temporal-worker:
+#     <<: *service-base
+#     build:
+#       context: .
+#       dockerfile: services/email-workflow/Dockerfile
+#     container_name: docforensic-temporal-worker
+#     volumes:
+#       - ./services/email-workflow:/app
+#       - ./services/logs:/shared_logs
+#     command: python -m app.temporal.worker
+#     environment:
+#       <<: *common-env
+#       SERVICE_NAME: temporal-worker
+#       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/workflow_db
+#       TEMPORAL_HOST: temporal:7233
+#       TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
+#       TEMPORAL_TASK_QUEUE: ${TEMPORAL_TASK_QUEUE:-workflow-task-queue}
+#       INVOICE_MODEL_URL: ${INVOICE_MODEL_URL:-http://invoice-service:8000/process}
+#       SMTP_HOST: ${SMTP_HOST:-}
+#       SMTP_PORT: "${SMTP_PORT:-587}"
+#       SMTP_USERNAME: ${SMTP_USERNAME:-}
+#       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+#       SMTP_FROM: ${SMTP_FROM:-}
+#       SMTP_USE_TLS: "${SMTP_USE_TLS:-true}"
+#       IMAP_HOST: ${IMAP_HOST:-}
+#       IMAP_PORT: "${IMAP_PORT:-993}"
+#       IMAP_USERNAME: ${IMAP_USERNAME:-}
+#       IMAP_PASSWORD: ${IMAP_PASSWORD:-}
+#       IMAP_USE_TLS: "${IMAP_USE_TLS:-true}"
+#       OUTLOOK_TENANT_ID: ${OUTLOOK_TENANT_ID:-}
+#       OUTLOOK_CLIENT_ID: ${OUTLOOK_CLIENT_ID:-}
+#       OUTLOOK_CLIENT_SECRET: ${OUTLOOK_CLIENT_SECRET:-}
+#       OUTLOOK_USER_EMAIL: ${OUTLOOK_USER_EMAIL:-}
+#       OUTLOOK_GRAPH_BASE_URL: ${OUTLOOK_GRAPH_BASE_URL:-https://graph.microsoft.com/v1.0}
+#       OUTLOOK_DEFAULT_FOLDER: ${OUTLOOK_DEFAULT_FOLDER:-Inbox}
+#       OUTLOOK_ATTACHMENT_STORAGE_PATH: ${OUTLOOK_ATTACHMENT_STORAGE_PATH:-storage/outlook/attachments}
+#     depends_on:
+#       - temporal
+#       - postgres
+#     restart: unless-stopped
+
+
+# networks:
+#   backend:
+#     driver: bridge
+
+# volumes:
+#   redis_data:
+#   # rabbitmq_data:
+#   temporal_postgres_data:
+#   app_postgres_data:

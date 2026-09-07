@@ -45,6 +45,35 @@ ACTIVITY_STATIC_FIELDS: dict[
     ],
 
     "document_router": [],
+
+    # Mailbox action activities.
+    # connection_id and provider are backend-injected, not shown here.
+    "email_search": [
+        "folder",
+        "search",
+    ],
+    "email_reply": [
+        "message_id",
+        "body",
+        "reply_all",
+        "html",
+    ],
+    "email_forward": [
+        "message_id",
+        "to",
+        "comment",
+        "include_attachments",
+    ],
+    "email_move": [
+        "message_id",
+        "dest_folder",
+        "folder",
+    ],
+    "email_delete": [
+        "message_id",
+        "folder",
+        "hard",
+    ],
 }
 
 

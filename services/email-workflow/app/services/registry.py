@@ -22,6 +22,11 @@ from app.activities.document_router import DocumentRouterActivity
 from app.activities.attachment_selector import AttachmentSelectorActivity
 from app.activities.email_connection import EmailConnectionActivity
 from app.activities.aadhar import AadharActivity
+from app.activities.email_search import EmailSearchActivity
+from app.activities.email_reply import EmailReplyActivity
+from app.activities.email_forward import EmailForwardActivity
+from app.activities.email_move import EmailMoveActivity
+from app.activities.email_delete import EmailDeleteActivity
 
 ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "invoice_extraction": InvoiceActivity,
@@ -33,6 +38,11 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "document_router": DocumentRouterActivity,
     "attachment_selector": AttachmentSelectorActivity,
     "aadhar": AadharActivity,
+    "email_search": EmailSearchActivity,
+    "email_reply": EmailReplyActivity,
+    "email_forward": EmailForwardActivity,
+    "email_move": EmailMoveActivity,
+    "email_delete": EmailDeleteActivity,
 }
 
 

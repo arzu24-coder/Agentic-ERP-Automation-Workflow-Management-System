@@ -6,12 +6,17 @@ import asyncio
 import email
 import imaplib
 import re
+import time
 from contextlib import suppress
 from email import policy
 from email.message import Message
+from email.utils import getaddresses
 from pathlib import Path
 from typing import Any
 
+from docforensic_common.security import decrypt
+
+from app.clients.email_sender import send_email
 from app.config import settings
 from app.connectors.email.base import EmailConnector, EmailConnectorError
 
@@ -23,10 +28,17 @@ class IMAPEmailConnector(EmailConnector):
     default_port = 993
 
     def __init__(self, connection: Any) -> None:
-        self.host = settings.imap_host or self.default_host
-        self.port = settings.imap_port or self.default_port
-        self.username = settings.imap_username or connection.email_address
-        self.password = settings.imap_password
+        self.connection = connection
+        # Host/port come from the provider (connector subclass); connection
+        # credentials win, service-wide settings are the dev fallback.
+        self.host = self.default_host or settings.imap_host
+        self.port = self.default_port or settings.imap_port
+        self.username = getattr(connection, "email_address", None) or settings.imap_username
+        self.password = (
+            decrypt(connection.app_password)
+            if getattr(connection, "app_password", None)
+            else settings.imap_password
+        )
         self.use_tls = settings.imap_use_tls
         self._messages: dict[str, Message] = {}
         if not self.host or not self.username or not self.password:
@@ -39,6 +51,20 @@ class IMAPEmailConnector(EmailConnector):
         client.login(self.username, self.password)
         return client
 
+    async def verify_login(self) -> tuple[bool, str | None]:
+        """Attempt an IMAP login. Returns (ok, error)."""
+
+        def _check() -> None:
+            client = self._connect()
+            with suppress(Exception):
+                client.logout()
+
+        try:
+            await asyncio.to_thread(_check)
+            return True, None
+        except Exception as exc:  # noqa: BLE001 - surfaced to the caller as a message
+            return False, str(exc)
+
     @staticmethod
     def _search_criteria(search: dict[str, Any]) -> list[str]:
         def quote(value: str) -> str:
@@ -49,6 +75,18 @@ class IMAPEmailConnector(EmailConnector):
             criteria.append(f"SUBJECT {quote(search['subject_contains'])}")
         if search.get("from_email"):
             criteria.append(f"FROM {quote(search['from_email'])}")
+        if search.get("to_email"):
+            criteria.append(f"TO {quote(search['to_email'])}")
+        if search.get("body_contains"):
+            criteria.append(f"BODY {quote(search['body_contains'])}")
+        if search.get("since"):
+            criteria.append(f"SINCE {search['since']}")
+        if search.get("before"):
+            criteria.append(f"BEFORE {search['before']}")
+        if search.get("unseen") is True:
+            criteria.append("UNSEEN")
+        if search.get("seen") is True:
+            criteria.append("SEEN")
         return criteria or ["ALL"]
 
     @staticmethod
@@ -106,6 +144,8 @@ class IMAPEmailConnector(EmailConnector):
                 result.append(
                     {
                         "message_id": message_id,
+                        "uid": uid.decode() if isinstance(uid, bytes) else str(uid),
+                        "folder": folder,
                         "from": message.get("From"),
                         "to": message.get("To"),
                         "subject": message.get("Subject"),
@@ -150,3 +190,286 @@ class IMAPEmailConnector(EmailConnector):
 
     async def download_attachment(self, message_id: str, attachment_id: str, destination: str) -> str:
         return await asyncio.to_thread(self._download_attachment_sync, message_id, attachment_id, destination)
+
+    # ------------------------------------------------------------------
+    # Mailbox mutation: search / reply / forward / move / delete.
+    #
+    # These operate on the RFC822 ``Message-ID`` header (what the workflow
+    # engine passes around), not on IMAP UIDs, and never rely on
+    # ``self._messages`` because a fresh connector is built per activity.
+    # ------------------------------------------------------------------
+    @property
+    def _is_gmail(self) -> bool:
+        return "gmail" in (self.host or "").lower()
+
+    @property
+    def _sent_folder(self) -> str:
+        return "[Gmail]/Sent Mail" if self._is_gmail else "Sent"
+
+    @property
+    def _trash_folder(self) -> str:
+        return "[Gmail]/Trash" if self._is_gmail else "Trash"
+
+    @staticmethod
+    def _find_uid(client: imaplib.IMAP4, message_id: str) -> bytes:
+        status, data = client.uid("SEARCH", None, f'HEADER Message-ID "{message_id}"')
+        if status != "OK":
+            raise EmailConnectorError("IMAP search failed while resolving message id")
+        uids = (data[0] or b"").split()
+        if not uids:
+            raise EmailConnectorError(f"Message {message_id!r} not found")
+        return uids[-1]
+
+    @staticmethod
+    def _fetch_message(client: imaplib.IMAP4, uid: bytes) -> Message:
+        status, fetched = client.uid("FETCH", uid, "(RFC822)")
+        if status != "OK":
+            raise EmailConnectorError("Unable to fetch message")
+        raw = next((item[1] for item in fetched if isinstance(item, tuple)), None)
+        if not raw:
+            raise EmailConnectorError("Message body was empty")
+        return email.message_from_bytes(raw, policy=policy.default)
+
+    @staticmethod
+    def _collect_attachments(message: Message) -> list[tuple[str, str, bytes]]:
+        items: list[tuple[str, str, bytes]] = []
+        for index, part in enumerate(message.iter_attachments()):
+            filename = part.get_filename() or f"attachment-{index}"
+            items.append(
+                (filename, part.get_content_type(), part.get_payload(decode=True) or b"")
+            )
+        return items
+
+    def _load_original_sync(self, folder: str, message_id: str) -> Message:
+        client = self._connect()
+        try:
+            status, _ = client.select(folder, readonly=True)
+            if status != "OK":
+                raise EmailConnectorError(f"Unable to select mailbox folder {folder!r}")
+            return self._fetch_message(client, self._find_uid(client, message_id))
+        except (imaplib.IMAP4.error, OSError) as exc:
+            raise EmailConnectorError(f"Unable to read mailbox: {exc}") from exc
+        finally:
+            with suppress(Exception):
+                client.logout()
+
+    def _finalize_sent_sync(
+        self,
+        folder: str,
+        message_id: str,
+        raw_mime: bytes | None,
+        mark_answered: bool,
+    ) -> None:
+        client = self._connect()
+        try:
+            if mark_answered:
+                status, _ = client.select(folder, readonly=False)
+                if status == "OK":
+                    with suppress(Exception):
+                        uid = self._find_uid(client, message_id)
+                        client.uid("STORE", uid, "+FLAGS", "(\\Answered)")
+            if raw_mime:
+                with suppress(Exception):
+                    client.append(
+                        self._sent_folder,
+                        "(\\Seen)",
+                        imaplib.Time2Internaldate(time.time()),
+                        raw_mime,
+                    )
+        finally:
+            with suppress(Exception):
+                client.logout()
+
+    async def search_messages(self, folder: str, search: dict[str, Any]) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(self._list_messages_sync, folder, search)
+
+    async def reply_message(
+        self,
+        folder: str,
+        message_id: str,
+        body: str,
+        *,
+        reply_all: bool = False,
+        html: str | None = None,
+    ) -> dict[str, Any]:
+        original = await asyncio.to_thread(self._load_original_sync, folder, message_id)
+
+        orig_msg_id = original.get("Message-ID")
+        subject = (original.get("Subject") or "").strip()
+        if not subject.lower().startswith("re:"):
+            subject = f"Re: {subject}".strip()
+        reply_to = original.get("Reply-To") or original.get("From") or ""
+
+        references = " ".join(
+            part for part in [original.get("References"), orig_msg_id] if part
+        )
+
+        cc: list[str] | None = None
+        if reply_all:
+            own = (self.username or "").lower()
+            reply_to_addr = reply_to.lower()
+            recipients = getaddresses(
+                [original.get("To") or "", original.get("Cc") or ""]
+            )
+            cc = [
+                addr
+                for _, addr in recipients
+                if addr and addr.lower() not in (own, reply_to_addr)
+            ] or None
+
+        quoted = "\n".join(
+            f"> {line}" for line in self._body_text(original).splitlines()
+        )
+        full_body = f"{body}\n\n{quoted}" if quoted else body
+
+        headers: dict[str, str] = {}
+        if orig_msg_id:
+            headers["In-Reply-To"] = orig_msg_id
+        if references:
+            headers["References"] = references
+
+        sent = await send_email(
+            to=reply_to,
+            subject=subject,
+            body=full_body,
+            cc=cc,
+            headers=headers,
+            html=html,
+            return_mime=True,
+            connection=self.connection,
+        )
+        new_id, raw_mime = sent if isinstance(sent, tuple) else (sent, None)
+
+        await asyncio.to_thread(
+            self._finalize_sent_sync, folder, message_id, raw_mime, True
+        )
+        return {
+            "message_id": new_id,
+            "in_reply_to": orig_msg_id,
+            "to": reply_to,
+            "cc": cc,
+        }
+
+    async def forward_message(
+        self,
+        folder: str,
+        message_id: str,
+        to: str | list[str],
+        *,
+        comment: str = "",
+        include_attachments: bool = True,
+    ) -> dict[str, Any]:
+        original = await asyncio.to_thread(self._load_original_sync, folder, message_id)
+
+        subject = (original.get("Subject") or "").strip()
+        if not subject.lower().startswith("fwd:"):
+            subject = f"Fwd: {subject}".strip()
+
+        digest = (
+            f"From: {original.get('From')}\n"
+            f"Date: {original.get('Date')}\n"
+            f"Subject: {original.get('Subject')}\n"
+            f"To: {original.get('To')}\n"
+        )
+        body = (
+            (f"{comment}\n\n" if comment else "")
+            + "---------- Forwarded message ----------\n"
+            + digest
+            + "\n"
+            + self._body_text(original)
+        )
+
+        attachments = (
+            self._collect_attachments(original) if include_attachments else None
+        )
+        recipients = [to] if isinstance(to, str) else list(to)
+
+        sent = await send_email(
+            to=recipients,
+            subject=subject,
+            body=body,
+            attachments=attachments,
+            return_mime=True,
+            connection=self.connection,
+        )
+        new_id, raw_mime = sent if isinstance(sent, tuple) else (sent, None)
+
+        await asyncio.to_thread(
+            self._finalize_sent_sync, folder, message_id, raw_mime, False
+        )
+        return {
+            "message_id": new_id,
+            "to": recipients,
+            "attachments": [name for name, _, _ in (attachments or [])],
+        }
+
+    def _move_message_sync(
+        self, folder: str, message_id: str, dest_folder: str
+    ) -> dict[str, Any]:
+        client = self._connect()
+        try:
+            status, _ = client.select(folder, readonly=False)
+            if status != "OK":
+                raise EmailConnectorError(f"Unable to select mailbox folder {folder!r}")
+            uid = self._find_uid(client, message_id)
+            try:
+                status, _ = client.uid("MOVE", uid, dest_folder)
+            except imaplib.IMAP4.error:
+                status = "NO"
+            if status != "OK":
+                status, _ = client.uid("COPY", uid, dest_folder)
+                if status != "OK":
+                    raise EmailConnectorError(
+                        f"Unable to copy message to {dest_folder!r}"
+                    )
+                client.uid("STORE", uid, "+FLAGS", "(\\Deleted)")
+                client.expunge()
+            return {"message_id": message_id, "moved_to": dest_folder}
+        except (imaplib.IMAP4.error, OSError) as exc:
+            raise EmailConnectorError(f"Unable to move message: {exc}") from exc
+        finally:
+            with suppress(Exception):
+                client.logout()
+
+    async def move_message(
+        self, folder: str, message_id: str, dest_folder: str
+    ) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            self._move_message_sync, folder, message_id, dest_folder
+        )
+
+    def _delete_message_sync(
+        self, folder: str, message_id: str, hard: bool
+    ) -> dict[str, Any]:
+        client = self._connect()
+        try:
+            status, _ = client.select(folder, readonly=False)
+            if status != "OK":
+                raise EmailConnectorError(f"Unable to select mailbox folder {folder!r}")
+            uid = self._find_uid(client, message_id)
+            if hard:
+                client.uid("STORE", uid, "+FLAGS", "(\\Deleted)")
+                client.expunge()
+            else:
+                dest = self._trash_folder
+                try:
+                    status, _ = client.uid("MOVE", uid, dest)
+                except imaplib.IMAP4.error:
+                    status = "NO"
+                if status != "OK":
+                    client.uid("COPY", uid, dest)
+                    client.uid("STORE", uid, "+FLAGS", "(\\Deleted)")
+                    client.expunge()
+            return {"message_id": message_id, "deleted": True, "hard": hard}
+        except (imaplib.IMAP4.error, OSError) as exc:
+            raise EmailConnectorError(f"Unable to delete message: {exc}") from exc
+        finally:
+            with suppress(Exception):
+                client.logout()
+
+    async def delete_message(
+        self, folder: str, message_id: str, *, hard: bool = False
+    ) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            self._delete_message_sync, folder, message_id, hard
+        )
