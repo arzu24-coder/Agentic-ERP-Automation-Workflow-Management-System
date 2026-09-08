@@ -81,8 +81,12 @@ ACTIVITY_STATIC_FIELDS: dict[
 
     # S3 activities
     "s3_connection": [
-        "connection_id",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_REGION",
+        "S3_BUCKET_NAME",
     ],
+
     "s3_upload": [
         "object_key",
         "file_path",
