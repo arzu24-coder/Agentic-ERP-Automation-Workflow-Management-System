@@ -30,7 +30,7 @@ services:
     container_name: docforensic-redis-workflow
     command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
     ports:
-      - "6379:6379"
+      - "638:6379"
     volumes:
       - redis_data:/data
     networks:
@@ -71,7 +71,7 @@ services:
     volumes:
       - ./services/email-workflow:/app          # source mount (live reload)
       - ./services/logs:/shared_logs           # shared log sink
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload --reload-dir /app/app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload --reload-dir /app
     environment:
       <<: *common-env
       SERVICE_NAME: email-workflow  
@@ -175,11 +175,11 @@ services:
     volumes:
       - ./services/email-workflow:/app
       - ./services/logs:/shared_logs
-    command: python -m app.temporal.worker
+    command: watchfiles --filter python "python -m app.temporal.worker" /app
     environment:
       <<: *common-env
       SERVICE_NAME: temporal-worker
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/workflow_db
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/workflow_db?ssl=disable
       TEMPORAL_HOST: temporal:7233
       TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
       TEMPORAL_TASK_QUEUE: ${TEMPORAL_TASK_QUEUE:-workflow-task-queue}

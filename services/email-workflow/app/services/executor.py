@@ -7,8 +7,10 @@ from typing import Any
 from app.config import logger
 from app.services.graph import (
     EMAIL_ACTIVITY_KEYS,
+    S3_ACTIVITY_KEYS,
     compute_execution_order,
     find_email_connection_node,
+    find_s3_connection_node,
 )
 from app.services.registry import (
     get_activity,
@@ -69,6 +71,59 @@ def _inject_email_connection(
     return merged_config
 
 
+def _inject_s3_connection(
+    *,
+    node_id: str,
+    activity_key: str,
+    workflow_json: dict[str, Any],
+    config: dict[str, Any],
+    context: dict[str, Any],
+) -> dict[str, Any]:
+    """Inject upstream S3 connection into an S3 activity."""
+
+    if activity_key not in S3_ACTIVITY_KEYS:
+        return config
+
+    if config.get("connection_id") is not None:
+        return config
+
+    connection_node_id = find_s3_connection_node(
+        workflow_json,
+        node_id,
+    )
+
+    if connection_node_id is None:
+        return config
+
+    connection_result = context.get(
+        connection_node_id
+    ) or {}
+
+    connection_data = (
+        connection_result.get("data") or {}
+    )
+
+    connection_id = connection_data.get(
+        "connection_id"
+    )
+
+    if connection_id is None:
+        return config
+
+    merged_config = dict(config)
+    merged_config["connection_id"] = connection_id
+
+    bucket_name = connection_data.get("bucket_name")
+    if bucket_name is not None and "bucket_name" not in merged_config:
+        merged_config["bucket_name"] = bucket_name
+
+    region = connection_data.get("region")
+    if region is not None and "region" not in merged_config:
+        merged_config["region"] = region
+
+    return merged_config
+
+
 async def execute_node(
     node: dict[str, Any],
     context: dict[str, Any],
@@ -77,21 +132,37 @@ async def execute_node(
     """Execute one workflow node."""
 
     node_id = node["id"]
-    activity_key = node.get("type")
+    activity_key = node.get("activity_key") or node.get("type")
 
     data = node.get("data", {}) or {}
 
+    raw_input = dict(data.get("input") or {})
+    if isinstance(node.get("input"), dict):
+        raw_input.update(node["input"])
+
+    raw_config = dict(data.get("config") or {})
+    if isinstance(node.get("config"), dict):
+        raw_config.update(node["config"])
+
     input_data = resolve_value(
-        data.get("input", {}) or {},
+        raw_input,
         context,
     )
 
     config = resolve_value(
-        data.get("config", {}) or {},
+        raw_config,
         context,
     )
 
     config = _inject_email_connection(
+        node_id=node_id,
+        activity_key=activity_key,
+        workflow_json=workflow_json,
+        config=config,
+        context=context,
+    )
+
+    config = _inject_s3_connection(
         node_id=node_id,
         activity_key=activity_key,
         workflow_json=workflow_json,

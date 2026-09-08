@@ -27,6 +27,16 @@ from app.activities.gmail_reply import GmailReplyActivity
 from app.activities.gmail_forward import GmailForwardActivity
 from app.activities.gmail_move import GmailMoveActivity
 from app.activities.gmail_delete import GmailDeleteActivity
+from app.activities.s3 import (
+    S3ConnectionActivity,
+    S3CopyObjectActivity,
+    S3DeleteObjectActivity,
+    S3DownloadActivity,
+    S3GetObjectActivity,
+    S3ListObjectsActivity,
+    S3PresignedUrlActivity,
+    S3UploadActivity,
+)
 
 ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "invoice_extraction": InvoiceActivity,
@@ -43,6 +53,14 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "gmail_forward": GmailForwardActivity,
     "gmail_move": GmailMoveActivity,
     "gmail_delete": GmailDeleteActivity,
+    "s3_connection": S3ConnectionActivity,
+    "s3_upload": S3UploadActivity,
+    "s3_download": S3DownloadActivity,
+    "s3_list_objects": S3ListObjectsActivity,
+    "s3_delete_object": S3DeleteObjectActivity,
+    "s3_create_presigned_url": S3PresignedUrlActivity,
+    "s3_get_object": S3GetObjectActivity,
+    "s3_copy_object": S3CopyObjectActivity,
 }
 
 

@@ -12,8 +12,10 @@ from temporalio.exceptions import ApplicationError
 with workflow.unsafe.imports_passed_through():
     from app.services.graph import (
         EMAIL_ACTIVITY_KEYS,
+        S3_ACTIVITY_KEYS,
         compute_execution_order,
         find_email_connection_node,
+        find_s3_connection_node,
     )
 
 
@@ -67,8 +69,9 @@ class DynamicWorkflow:
                     {},
                 ) or {}
 
-                activity_key = node.get(
-                    "type"
+                activity_key = (
+                    node.get("activity_key")
+                    or node.get("type")
                 )
 
                 workflow.logger.info(
@@ -77,7 +80,6 @@ class DynamicWorkflow:
                 )
 
                 email_connection_node_id = None
-
                 if activity_key in EMAIL_ACTIVITY_KEYS:
                     email_connection_node_id = (
                         find_email_connection_node(
@@ -86,23 +88,37 @@ class DynamicWorkflow:
                         )
                     )
 
+                s3_connection_node_id = None
+                if activity_key in S3_ACTIVITY_KEYS:
+                    s3_connection_node_id = (
+                        find_s3_connection_node(
+                            workflow_definition,
+                            node_id,
+                        )
+                    )
+
+                node_config = dict(data.get("config") or {})
+                if isinstance(node.get("config"), dict):
+                    node_config.update(node["config"])
+
+                node_input = dict(data.get("input") or {})
+                if isinstance(node.get("input"), dict):
+                    node_input.update(node["input"])
+
                 result = await workflow.execute_activity(
                     "execute_activity",
                     {
                         "execution_id": execution_id,
                         "node_id": node_id,
                         "activity_key": activity_key,
-                        "input_data": data.get(
-                            "input",
-                            {},
-                        ) or {},
-                        "config": data.get(
-                            "config",
-                            {},
-                        ) or {},
+                        "input_data": node_input,
+                        "config": node_config,
                         "context": context,
                         "email_connection_node_id": (
                             email_connection_node_id
+                        ),
+                        "s3_connection_node_id": (
+                            s3_connection_node_id
                         ),
                     },
                     schedule_to_close_timeout=timedelta(
