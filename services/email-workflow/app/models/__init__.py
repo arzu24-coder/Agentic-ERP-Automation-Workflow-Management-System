@@ -6,12 +6,14 @@ from app.models.activity import WorkflowActivity
 from app.models.email import EmailConnection
 from app.models.execution import ActivityExecution, WorkflowExecution
 from app.models.outlook_email_attachment import OutlookEmailAttachment
+from app.models.s3 import S3Connection
 from app.models.workflow import Workflow
 
 __all__ = [
     "Base",
     "WorkflowActivity",
     "EmailConnection",
+    "S3Connection",
     "Workflow",
     "WorkflowExecution",
     "ActivityExecution",

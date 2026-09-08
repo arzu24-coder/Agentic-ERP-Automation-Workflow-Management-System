@@ -72,7 +72,7 @@ services:
     volumes:
       - ./services/email-workflow:/app          # source mount (live reload)
       - ./services/logs:/shared_logs           # shared log sink
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload --reload-dir /app/app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload --reload-dir /app
     environment:
       <<: *common-env
       SERVICE_NAME: email-workflow  
@@ -176,7 +176,7 @@ services:
     volumes:
       - ./services/email-workflow:/app
       - ./services/logs:/shared_logs
-    command: watchfiles "python -m app.temporal.worker" /app/app
+    command: watchfiles --filter python "python -m app.temporal.worker" /app
     environment:
       <<: *common-env
       SERVICE_NAME: temporal-worker

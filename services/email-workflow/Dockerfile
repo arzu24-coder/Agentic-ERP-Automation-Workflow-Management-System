@@ -6,10 +6,16 @@ RUN groupadd --gid 1000 appuser && \
 WORKDIR /app
 
 COPY services/shared/ /shared/
+
 COPY services/email-workflow/ .
 
 RUN pip install --upgrade pip
+
 RUN pip install --no-cache-dir /shared
+
+# EmailStr ke liye required dependency
+RUN pip install --no-cache-dir email-validator cryptography
+
 RUN pip install --no-cache-dir .
 
 USER appuser

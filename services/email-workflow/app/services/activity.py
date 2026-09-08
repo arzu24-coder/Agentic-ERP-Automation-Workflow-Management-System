@@ -78,6 +78,48 @@ ACTIVITY_STATIC_FIELDS: dict[
         "folder",
         "hard",
     ],
+
+    # S3 activities
+    "s3_connection": [
+        "connection_id",
+    ],
+    "s3_upload": [
+        "object_key",
+        "file_path",
+        "content",
+        "bucket_name",
+        "content_type",
+    ],
+    "s3_download": [
+        "object_key",
+        "dest_path",
+        "bucket_name",
+    ],
+    "s3_list_objects": [
+        "prefix",
+        "max_keys",
+        "bucket_name",
+    ],
+    "s3_delete_object": [
+        "object_key",
+        "bucket_name",
+    ],
+    "s3_create_presigned_url": [
+        "object_key",
+        "expires_in",
+        "client_method",
+        "bucket_name",
+    ],
+    "s3_get_object": [
+        "object_key",
+        "bucket_name",
+    ],
+    "s3_copy_object": [
+        "source_key",
+        "dest_key",
+        "source_bucket",
+        "dest_bucket",
+    ],
 }
 
 

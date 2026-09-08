@@ -136,6 +136,48 @@ def _inject_email_connection(
     return merged_config
 
 
+def _inject_s3_connection(
+    config: dict[str, Any],
+    context: dict[str, Any],
+    s3_connection_node_id: str | None,
+) -> dict[str, Any]:
+    """Inject connection data from s3_connection output."""
+
+    if s3_connection_node_id is None:
+        return config
+
+    if config.get("connection_id") is not None:
+        return config
+
+    connection_result = context.get(
+        s3_connection_node_id
+    ) or {}
+
+    connection_data = (
+        connection_result.get("data") or {}
+    )
+
+    connection_id = connection_data.get(
+        "connection_id"
+    )
+
+    if connection_id is None:
+        return config
+
+    merged_config = dict(config)
+    merged_config["connection_id"] = connection_id
+
+    bucket_name = connection_data.get("bucket_name")
+    if bucket_name is not None and "bucket_name" not in merged_config:
+        merged_config["bucket_name"] = bucket_name
+
+    region = connection_data.get("region")
+    if region is not None and "region" not in merged_config:
+        merged_config["region"] = region
+
+    return merged_config
+
+
 @activity.defn(name="execute_activity")
 async def execute_activity(
     payload: dict[str, Any],
@@ -166,6 +208,14 @@ async def execute_activity(
         context=context,
         email_connection_node_id=payload.get(
             "email_connection_node_id"
+        ),
+    )
+
+    config = _inject_s3_connection(
+        config=config,
+        context=context,
+        s3_connection_node_id=payload.get(
+            "s3_connection_node_id"
         ),
     )
 

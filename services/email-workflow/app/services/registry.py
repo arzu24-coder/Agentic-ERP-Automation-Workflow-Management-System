@@ -28,6 +28,18 @@ from app.activities.email_forward import EmailForwardActivity
 from app.activities.email_move import EmailMoveActivity
 from app.activities.email_delete import EmailDeleteActivity
 
+from app.activities.s3 import (
+    S3ConnectionActivity,
+    S3CopyObjectActivity,
+    S3DeleteObjectActivity,
+    S3DownloadActivity,
+    S3GetObjectActivity,
+    S3ListObjectsActivity,
+    S3PresignedUrlActivity,
+    S3UploadActivity,
+)
+
+
 ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "invoice_extraction": InvoiceActivity,
     "email_connection": EmailConnectionActivity,
@@ -37,12 +49,22 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "outlook_email_send": OutlookEmailSendActivity,
     "document_router": DocumentRouterActivity,
     "attachment_selector": AttachmentSelectorActivity,
+    
     "aadhar": AadharActivity,
     "email_search": EmailSearchActivity,
     "email_reply": EmailReplyActivity,
     "email_forward": EmailForwardActivity,
     "email_move": EmailMoveActivity,
     "email_delete": EmailDeleteActivity,
+
+    "s3_connection": S3ConnectionActivity,
+    "s3_upload": S3UploadActivity,
+    "s3_download": S3DownloadActivity,
+    "s3_list_objects": S3ListObjectsActivity,
+    "s3_delete_object": S3DeleteObjectActivity,
+    "s3_create_presigned_url": S3PresignedUrlActivity,
+    "s3_get_object": S3GetObjectActivity,
+    "s3_copy_object": S3CopyObjectActivity,
 }
 
 

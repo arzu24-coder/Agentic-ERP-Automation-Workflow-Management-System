@@ -17,7 +17,7 @@ import asyncio
 import smtplib
 import uuid
 from email.message import EmailMessage
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from docforensic_common.security import decrypt
 
@@ -71,13 +71,14 @@ async def verify_smtp(connection: "EmailConnection") -> tuple[bool, str | None]:
         return False, str(exc)
 
 
-def _as_header(value: str | list[str] | None) -> str | None:
-    """Normalize a recipient value to a comma-joined header string."""
+def _as_recipient_header(value: str | list[str] | None) -> str | None:
+    """Normalize a str / list of addresses into a single header string."""
     if value is None:
         return None
     if isinstance(value, str):
-        return value
-    return ", ".join(str(item) for item in value if item)
+        value = [value]
+    cleaned = [str(item).strip() for item in value if str(item).strip()]
+    return ", ".join(cleaned) or None
 
 
 async def send_email(
@@ -102,10 +103,10 @@ async def send_email(
     host, port, username, password, use_tls = _resolve_smtp(connection)
     sender = (connection.email_address if connection else None) or settings.smtp_from or username
 
-    message_id = f"<{uuid.uuid4()}@workflow-service>"
+    to_header = _as_recipient_header(to) or ""
+    cc_header = _as_recipient_header(cc)
 
-    to_header = _as_header(to) or ""
-    cc_header = _as_header(cc)
+    message_id = f"<{uuid.uuid4()}@workflow-service>"
 
     def _build_message() -> EmailMessage:
         message = EmailMessage()

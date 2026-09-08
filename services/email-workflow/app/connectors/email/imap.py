@@ -8,6 +8,7 @@ import imaplib
 import re
 import time
 from contextlib import suppress
+from datetime import date, datetime
 from email import policy
 from email.message import Message
 from email.utils import getaddresses
