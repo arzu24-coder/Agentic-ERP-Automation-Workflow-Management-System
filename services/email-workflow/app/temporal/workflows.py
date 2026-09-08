@@ -86,20 +86,46 @@ class DynamicWorkflow:
                         )
                     )
 
+                # Build input/config from the workflow node.
+                #
+                # Frontend workflow nodes currently store their
+                # values inside:
+                #
+                # data.fields = [
+                #     {"label": "...", "value": "..."},
+                #     ...
+                # ]
+                #
+                # Keep support for the existing input/config structure
+                # as well so older workflows continue working.
+
+                input_data = data.get("input") or {}
+                config = data.get("config") or {}
+
+                # Convert frontend fields into a dictionary.
+                fields = data.get("fields") or []
+
+                if fields:
+                    field_values = {
+                        field.get("label"): field.get("value")
+                        for field in fields
+                        if field.get("label")
+                    }
+
+                    # Fields should be treated as activity input.
+                    input_data = {
+                        **field_values,
+                        **input_data,
+                    }
+
                 result = await workflow.execute_activity(
                     "execute_activity",
                     {
                         "execution_id": execution_id,
                         "node_id": node_id,
                         "activity_key": activity_key,
-                        "input_data": data.get(
-                            "input",
-                            {},
-                        ) or {},
-                        "config": data.get(
-                            "config",
-                            {},
-                        ) or {},
+                        "input_data": input_data,
+                        "config": config,
                         "context": context,
                         "email_connection_node_id": (
                             email_connection_node_id

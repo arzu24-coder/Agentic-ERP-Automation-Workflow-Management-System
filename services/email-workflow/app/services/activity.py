@@ -18,9 +18,13 @@ ACTIVITY_STATIC_FIELDS: dict[
     list[str],
 ] = {
 
-    # New connection activity.
+    # Connection activity — always created from real credential fields
+    # (never a bare connection_id). Verified, then stored encrypted.
     "email_connection": [
-        "connection_id",
+        "connection_name",
+        "email_address",
+        "provider",
+        "app_password",
     ],
 
     # Send email fields.
