@@ -125,12 +125,12 @@ ACTIVITY_STATIC_FIELDS: dict[
         "dest_bucket",
     ],
 
-    "copy_s3_object": [
-        "source_key",
-        "dest_key",
-        "source_bucket",
-        "dest_bucket",
-    ],
+    # "copy_s3_object": [
+    #     "source_key",
+    #     "dest_key",
+    #     "source_bucket",
+    #     "dest_bucket",
+    # ],
 }
 def populate_activity_fields(
     activity: WorkflowActivity,
