@@ -20,9 +20,24 @@ EMAIL_ACTIVITY_KEYS = {
 
     # Add future email activities here.
     "email_search",
+    "email_reply",
+    "email_forward",
+    "email_move",
     "email_delete",
     "email_draft",
     "email_mark_read",
+}
+
+S3_CONNECTION_ACTIVITY_KEY = "s3_connection"
+
+S3_ACTIVITY_KEYS = {
+    "s3_upload",
+    "s3_download",
+    "s3_list_objects",
+    "s3_delete_object",
+    "s3_create_presigned_url",
+    "s3_get_object",
+    "s3_copy_object",
 }
 
 
@@ -258,9 +273,16 @@ def find_email_connection_node(
 def validate_email_connection_dependencies(
     workflow_json: dict[str, Any],
 ) -> None:
-    """Ensure every email activity has an upstream email connection."""
+    """Ensure every email activity has an upstream email connection when connections are used."""
 
     nodes = workflow_json.get("nodes") or []
+
+    has_email_connection = any(
+        node.get("type") == EMAIL_CONNECTION_ACTIVITY_KEY
+        for node in nodes
+    )
+    if not has_email_connection:
+        return
 
     for node in nodes:
         node_id = node["id"]
@@ -281,6 +303,81 @@ def validate_email_connection_dependencies(
                 f"Email activity '{node_id}' "
                 f"({node_type}) requires an upstream "
                 f"'email_connection' node"
+            )
+
+
+def find_s3_connection_node(
+    workflow_json: dict[str, Any],
+    target_node_id: str,
+) -> str | None:
+    """Find the nearest upstream s3_connection node."""
+    nodes = workflow_json.get("nodes") or []
+    node_map = {node["id"]: node for node in nodes}
+
+    if target_node_id not in node_map:
+        raise WorkflowValidationError(f"Unknown node '{target_node_id}'")
+
+    incoming = get_incoming_nodes(workflow_json)
+    queue = deque((parent_id, 1) for parent_id in incoming.get(target_node_id, []))
+    visited: set[str] = set()
+    current_distance: int | None = None
+    matches: list[str] = []
+
+    while queue:
+        node_id, distance = queue.popleft()
+        if node_id in visited:
+            continue
+        visited.add(node_id)
+
+        if current_distance is not None and distance > current_distance and matches:
+            break
+
+        node = node_map[node_id]
+        if node.get("type") == S3_CONNECTION_ACTIVITY_KEY:
+            current_distance = distance
+            matches.append(node_id)
+            continue
+
+        for parent_id in incoming.get(node_id, []):
+            queue.append((parent_id, distance + 1))
+
+    if len(matches) > 1:
+        raise WorkflowValidationError(
+            f"S3 activity '{target_node_id}' has multiple possible s3_connection nodes: {sorted(matches)}"
+        )
+
+    return matches[0] if matches else None
+
+
+def validate_s3_connection_dependencies(
+    workflow_json: dict[str, Any],
+) -> None:
+    """Ensure every S3 activity has an upstream s3_connection node or an explicit connection_id."""
+    nodes = workflow_json.get("nodes") or []
+
+    for node in nodes:
+        node_id = node["id"]
+        node_type = node.get("type")
+
+        if node_type not in S3_ACTIVITY_KEYS:
+            continue
+
+        data = node.get("data") or {}
+        has_explicit_conn = (
+            (data.get("config") or {}).get("connection_id") is not None
+            or (data.get("input") or {}).get("connection_id") is not None
+        )
+        if has_explicit_conn:
+            continue
+
+        connection_node_id = find_s3_connection_node(
+            workflow_json,
+            node_id,
+        )
+
+        if connection_node_id is None:
+            raise WorkflowValidationError(
+                f"S3 activity '{node_id}' ({node_type}) requires an upstream 's3_connection' node"
             )
 
 
@@ -357,6 +454,10 @@ def validate_workflow_definition(
     )
 
     validate_email_connection_dependencies(
+        workflow_json
+    )
+
+    validate_s3_connection_dependencies(
         workflow_json
     )
 

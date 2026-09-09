@@ -19,6 +19,7 @@ dependencies = [
     "pydantic>=2.5.0",
     "pydantic-settings>=2.1.0",
     "pyjwt[crypto]>=2.8.0",
+    "cryptography>=41,<43",
     "passlib[bcrypt]>=1.7.4",
     "bcrypt>=4.0.0,<4.1",
     "redis>=5.0.0",
