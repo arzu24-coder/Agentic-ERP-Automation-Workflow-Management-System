@@ -124,6 +124,12 @@ ACTIVITY_STATIC_FIELDS: dict[
         "source_bucket",
         "dest_bucket",
     ],
+    "copy_s3_object": [
+        "source_key",
+        "dest_key",
+        "source_bucket",
+        "dest_bucket",
+    ],
 }
 
 
@@ -132,12 +138,15 @@ def populate_activity_fields(
 ) -> WorkflowActivity:
     """Attach frontend fields for an activity."""
 
-    activity.fields = (
-        ACTIVITY_STATIC_FIELDS.get(
-            activity.activity_key,
-            [],
-        )
-    )
+    fields = ACTIVITY_STATIC_FIELDS.get(activity.activity_key)
+    if fields is None and activity.activity_key:
+        norm_key = activity.activity_key.lower().replace("-", "_")
+        for static_key, static_fields in ACTIVITY_STATIC_FIELDS.items():
+            if norm_key.startswith(static_key) or static_key.startswith(norm_key):
+                fields = static_fields
+                break
+
+    activity.fields = fields if fields is not None else []
 
     return activity
 

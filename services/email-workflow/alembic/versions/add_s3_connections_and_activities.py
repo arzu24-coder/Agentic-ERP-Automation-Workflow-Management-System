@@ -24,9 +24,12 @@ S3_ACTIVITIES = [
         "input_schema": {
             "type": "object",
             "properties": {
-                "connection_id": {"type": "integer", "description": "ID of the stored S3 connection"}
+                "connection_id": {"type": "integer", "description": "ID of the stored S3 connection"},
+                "AWS_ACCESS_KEY_ID": {"type": "string", "description": "AWS access key ID"},
+                "AWS_SECRET_ACCESS_KEY": {"type": "string", "description": "AWS secret access key"},
+                "AWS_REGION": {"type": "string", "description": "AWS region (default us-east-1)"},
+                "S3_BUCKET_NAME": {"type": "string", "description": "AWS S3 bucket name"}
             },
-            "required": ["connection_id"],
         },
         "output_schema": {
             "type": "object",       
@@ -40,9 +43,12 @@ S3_ACTIVITIES = [
         "config_schema": {
             "type": "object",
             "properties": {
-                "connection_id": {"type": "integer"}
+                "connection_id": {"type": "integer"},
+                "AWS_ACCESS_KEY_ID": {"type": "string"},
+                "AWS_SECRET_ACCESS_KEY": {"type": "string"},
+                "AWS_REGION": {"type": "string"},
+                "S3_BUCKET_NAME": {"type": "string"}
             },
-            "required": ["connection_id"],
         },
     },
     {

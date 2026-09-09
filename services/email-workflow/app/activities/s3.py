@@ -20,7 +20,9 @@ from app.clients.s3_client import (
 )
 from app.db.session import SessionLocal
 from app.models.s3 import S3Connection
-from docforensic_common.security import decrypt
+from sqlalchemy import select
+
+from docforensic_common.security import decrypt, encrypt
 
 
 # ---------------------------------------------------------------------------
@@ -66,7 +68,7 @@ def _extract_key(input_data: dict[str, Any], config: dict[str, Any], field: str 
 # 1. S3 Connection Activity
 # ---------------------------------------------------------------------------
 class S3ConnectionActivity(BaseActivity):
-    """Select and validate an existing stored S3 connection."""
+    """Select and validate an existing stored S3 connection, or create/store from credential fields."""
 
     activity_key = "s3_connection"
 
@@ -76,20 +78,88 @@ class S3ConnectionActivity(BaseActivity):
         config: dict[str, Any],
         context: dict[str, Any],
     ) -> dict[str, Any]:
-        connection_id = config.get("connection_id") or input_data.get("connection_id")
-        if connection_id is None:
-            return build_result(False, error="'connection_id' is required for s3_connection", activity_key=self.activity_key)
+        payload = {**config, **input_data}
+        connection_id = payload.get("connection_id")
+
+        if connection_id is not None:
+            try:
+                conn_id_int = int(connection_id)
+            except (TypeError, ValueError):
+                return build_result(False, error="'connection_id' must be a valid integer", activity_key=self.activity_key)
+
+            async with SessionLocal() as db:
+                connection = await db.get(S3Connection, conn_id_int)
+
+            if connection is None:
+                return build_result(False, error=f"S3 connection {conn_id_int!r} not found", activity_key=self.activity_key)
+
+            return build_result(
+                True,
+                data={
+                    "connection_id": connection.id,
+                    "bucket_name": connection.bucket_name,
+                    "region": connection.region,
+                },
+                activity_key=self.activity_key,
+            )
+
+        # Support direct credentials: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, S3_BUCKET_NAME
+        access_key_id = payload.get("AWS_ACCESS_KEY_ID") or payload.get("access_key_id")
+        secret_access_key = payload.get("AWS_SECRET_ACCESS_KEY") or payload.get("secret_access_key")
+        bucket_name = payload.get("S3_BUCKET_NAME") or payload.get("bucket_name")
+        region = payload.get("AWS_REGION") or payload.get("region") or "us-east-1"
+
+        if not access_key_id or not secret_access_key:
+            return build_result(
+                False,
+                error="Either 'connection_id' or ('AWS_ACCESS_KEY_ID' and 'AWS_SECRET_ACCESS_KEY') is required for s3_connection",
+                activity_key=self.activity_key,
+            )
+
+        if not bucket_name:
+            return build_result(
+                False,
+                error="'S3_BUCKET_NAME' (or 'bucket_name') is required for s3_connection",
+                activity_key=self.activity_key,
+            )
 
         try:
-            conn_id_int = int(connection_id)
-        except (TypeError, ValueError):
-            return build_result(False, error="'connection_id' must be a valid integer", activity_key=self.activity_key)
+            get_s3_client(
+                region=region,
+                access_key_id=str(access_key_id).strip(),
+                secret_access_key=str(secret_access_key).strip(),
+            )
+        except Exception as exc:
+            return build_result(
+                False,
+                error=f"Failed to initialize S3 client: {exc}",
+                activity_key=self.activity_key,
+            )
 
         async with SessionLocal() as db:
-            connection = await db.get(S3Connection, conn_id_int)
+            result = await db.execute(
+                select(S3Connection).where(
+                    S3Connection.bucket_name == bucket_name,
+                    S3Connection.region == region,
+                )
+            )
+            connection = result.scalars().first()
 
-        if connection is None:
-            return build_result(False, error=f"S3 connection {conn_id_int!r} not found", activity_key=self.activity_key)
+            if connection is None:
+                connection = S3Connection(
+                    bucket_name=bucket_name,
+                    region=region,
+                    access_key_id_encrypted=encrypt(str(access_key_id).strip()),
+                    secret_access_key_encrypted=encrypt(str(secret_access_key).strip()),
+                )
+                db.add(connection)
+                await db.commit()
+                await db.refresh(connection)
+            else:
+                connection.access_key_id_encrypted = encrypt(str(access_key_id).strip())
+                connection.secret_access_key_encrypted = encrypt(str(secret_access_key).strip())
+                await db.commit()
+                await db.refresh(connection)
 
         return build_result(
             True,
