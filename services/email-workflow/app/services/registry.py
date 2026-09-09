@@ -27,7 +27,7 @@ from app.activities.email_reply import EmailReplyActivity
 from app.activities.email_forward import EmailForwardActivity
 from app.activities.email_move import EmailMoveActivity
 from app.activities.email_delete import EmailDeleteActivity
-
+from app.activities.pan_verification import PANVerificationActivity
 from app.activities.s3 import (
     S3ConnectionActivity,
     S3CopyObjectActivity,
@@ -52,6 +52,7 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "attachment_selector": AttachmentSelectorActivity,
     
     "aadhar": AadharActivity,
+    "pan": PANVerificationActivity,
     "email_search": EmailSearchActivity,
     "email_reply": EmailReplyActivity,
     "email_forward": EmailForwardActivity,
