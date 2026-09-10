@@ -12,6 +12,7 @@ x-common-env: &common-env
   # Single shared log file — written to ./services/logs/consolidate_logs.txt on the host
   LOG_FILE_PATH: /shared_logs/consolidate_logs.txt
   WATCHFILES_FORCE_POLLING: "true"
+  PYTHONPATH: "/app:/shared"
 
 x-service-base: &service-base
   build:
@@ -71,8 +72,9 @@ services:
     container_name: docforensic-email-workflow
     volumes:
       - ./services/email-workflow:/app          # source mount (live reload)
+      - ./services/shared:/shared               # shared package mount
       - ./services/logs:/shared_logs           # shared log sink
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload --reload-dir /app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload --reload-dir /app --reload-dir /shared
     environment:
       <<: *common-env
       SERVICE_NAME: email-workflow  
@@ -175,8 +177,9 @@ services:
     container_name: docforensic-temporal-worker
     volumes:
       - ./services/email-workflow:/app
+      - ./services/shared:/shared
       - ./services/logs:/shared_logs
-    command: watchfiles --filter python "python -m app.temporal.worker" /app
+    command: watchfiles --filter python "python -m app.temporal.worker" /app /shared
     environment:
       <<: *common-env
       SERVICE_NAME: temporal-worker

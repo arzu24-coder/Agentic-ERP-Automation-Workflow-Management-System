@@ -13,6 +13,7 @@ storing plaintext.
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -30,7 +31,11 @@ class DecryptionError(RuntimeError):
 
 @lru_cache(maxsize=1)
 def _fernet() -> Fernet:
-    key = BaseAppSettings().encryption_key
+    try:
+        key = getattr(BaseAppSettings(), "encryption_key", None) or os.getenv("ENCRYPTION_KEY")
+    except Exception:
+        key = os.getenv("ENCRYPTION_KEY")
+
     if not key:
         raise EncryptionKeyError(
             "ENCRYPTION_KEY is not set. Generate one with "
