@@ -1,10 +1,11 @@
+from __future__ import annotations
 from pydantic import BaseModel, Field
 
 
 class EmailSearchConfig(BaseModel):
     subject_contains: str | None = None
     from_email: str | None = None
-    has_attachment: bool = True
+    has_attachment: bool | None = None
 
 
 class EmailAttachmentConfig(BaseModel):
@@ -14,21 +15,30 @@ class EmailAttachmentConfig(BaseModel):
 
 
 class EmailReceiveConfig(BaseModel):
-    connection_id: int
-    provider: str
+    
     folder: str = "INBOX"
 
-    search: EmailSearchConfig = Field(default_factory=EmailSearchConfig)
+    subject_contains: str | None = None
+    from_email: str | None = None
+    has_attachment: bool | None = None
 
-    attachment: EmailAttachmentConfig = Field(default_factory=EmailAttachmentConfig)
-
+    download_attachment: bool = True
+    attachment_file_type: str = "any"
+    attachment_filename_contains: str | None = None
 
 class EmailReceiveRequest(BaseModel):
     """Request body for directly reading a mailbox over HTTP."""
 
     connection_id: int
+
     provider: str | None = None
+
     folder: str = "INBOX"
-    search: EmailSearchConfig = Field(default_factory=EmailSearchConfig)
-    attachment: EmailAttachmentConfig = Field(default_factory=EmailAttachmentConfig)
-    attachment_directory: str = "./data/email-attachments"
+
+    subject_contains: str | None = None
+    from_email: str | None = None
+    has_attachment: bool | None = None
+
+    download_attachment: bool = True
+    attachment_file_type: str = "any"
+    attachment_filename_contains: str | None = None

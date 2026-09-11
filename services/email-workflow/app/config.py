@@ -54,7 +54,8 @@ class Settings(BaseAppSettings):
     imap_username: str | None = "arzumehreen050@gmail.com"
     imap_password: str | None = "ijiqtpigpokzzcmi"
     imap_use_tls: bool = True
-  
+
+    email_attachment_storage_path: str = "./data/email-attachments"  
 
     # Microsoft Graph settings for the isolated outlook_email_receive activity.
     outlook_tenant_id: str | None = None
