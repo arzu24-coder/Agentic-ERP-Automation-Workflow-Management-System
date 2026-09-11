@@ -38,9 +38,11 @@ from app.activities.s3 import (
     S3PresignedUrlActivity,
     S3UploadActivity,
 )
+from app.activities.http_request import HttpApiRequestActivity
 
 
 ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
+    "http_api_request": HttpApiRequestActivity,
     "invoice_extraction": InvoiceActivity,
     "email_connection": EmailConnectionActivity,
     "email_send": EmailActivity,

@@ -17,7 +17,7 @@ from app.services.registry import (
     get_activity,
     is_registered,
 )
-from app.services.template import resolve_value
+from app.services.template import VariableResolutionError, resolve_value
 
 
 @activity.defn(name="mark_execution_started")
@@ -193,15 +193,48 @@ async def execute_activity(
         payload.get("context") or {}
     )
 
-    input_data = resolve_value(
-        payload.get("input_data") or {},
-        context,
-    )
+    try:
+        input_data = resolve_value(
+            payload.get("input_data") or {},
+            context,
+            strict=True,
+        )
 
-    config = resolve_value(
-        payload.get("config") or {},
-        context,
-    )
+        config = resolve_value(
+            payload.get("config") or {},
+            context,
+            strict=True,
+        )
+    except VariableResolutionError as exc:
+        err_msg = str(exc)
+        logger.error(
+            "[ACTIVITY] variable resolution failed",
+            activity=activity_key,
+            node_id=node_id,
+            error=err_msg,
+        )
+        async with SessionLocal() as db:
+            node_execution = ActivityExecution(
+                execution_id=execution_id,
+                node_id=node_id,
+                activity_key=activity_key,
+                status="FAILED",
+                input_data=payload.get("input_data") or {},
+                error=err_msg,
+                started_at=dt.datetime.now(dt.UTC),
+                completed_at=dt.datetime.now(dt.UTC),
+            )
+            db.add(node_execution)
+            await db.commit()
+
+        return {
+            "success": False,
+            "data": None,
+            "metadata": {
+                "activity": activity_key,
+            },
+            "error": err_msg,
+        }
 
     config = _inject_email_connection(
         config=config,

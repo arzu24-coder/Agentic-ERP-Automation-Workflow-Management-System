@@ -18,6 +18,18 @@ ACTIVITY_STATIC_FIELDS: dict[
     list[str],
 ] = {
 
+    # HTTP API Request activity
+    "http_api_request": [
+        "method",
+        "url",
+        "headers",
+        "params",
+        "body_type",
+        "body",
+        "files",
+        "timeout",
+    ],
+
     # Connection activity — always created from real credential fields
     # (never a bare connection_id). Verified, then stored encrypted.
     "email_connection": [

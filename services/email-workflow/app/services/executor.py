@@ -16,7 +16,7 @@ from app.services.registry import (
     get_activity,
     is_registered,
 )
-from app.services.template import resolve_value
+from app.services.template import VariableResolutionError, resolve_value
 
 
 def _inject_email_connection(
@@ -144,15 +144,27 @@ async def execute_node(
     if isinstance(node.get("config"), dict):
         raw_config.update(node["config"])
 
-    input_data = resolve_value(
-        raw_input,
-        context,
-    )
+    try:
+        input_data = resolve_value(
+            raw_input,
+            context,
+            strict=True,
+        )
 
-    config = resolve_value(
-        raw_config,
-        context,
-    )
+        config = resolve_value(
+            raw_config,
+            context,
+            strict=True,
+        )
+    except VariableResolutionError as exc:
+        return {
+            "success": False,
+            "data": None,
+            "metadata": {
+                "activity": activity_key,
+            },
+            "error": str(exc),
+        }
 
     config = _inject_email_connection(
         node_id=node_id,
