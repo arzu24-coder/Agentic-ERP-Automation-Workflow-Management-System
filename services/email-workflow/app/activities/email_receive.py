@@ -15,7 +15,9 @@ from app.services.email_receives import (
 )
 
 
-class EmailReceiveActivity(BaseActivity):
+class EmailReceiveActivity(
+    BaseActivity
+):
 
     activity_key = "email_receive"
 
@@ -26,7 +28,11 @@ class EmailReceiveActivity(BaseActivity):
         context: dict[str, Any],
     ) -> dict[str, Any]:
 
-        # Injected from upstream email_connection.
+        # ---------------------------------------------------------
+        # 1. Connection information is injected by the workflow
+        #    engine from the upstream email_connection node.
+        # ---------------------------------------------------------
+
         connection_id = config.get(
             "connection_id"
         )
@@ -57,6 +63,10 @@ class EmailReceiveActivity(BaseActivity):
                 activity_key=self.activity_key,
             )
 
+        # ---------------------------------------------------------
+        # 2. Load email connection from database.
+        # ---------------------------------------------------------
+
         async with SessionLocal() as db:
 
             connection = await db.get(
@@ -75,6 +85,53 @@ class EmailReceiveActivity(BaseActivity):
                 activity_key=self.activity_key,
             )
 
+        # ---------------------------------------------------------
+        # 3. Convert flat frontend fields into internal search
+        #    configuration.
+        # ---------------------------------------------------------
+
+        search = {
+            "subject_contains": config.get(
+                "subject_contains"
+            ),
+            "from_email": config.get(
+                "from_email"
+            ),
+            "has_attachment": config.get(
+                "has_attachment"
+            ),
+        }
+
+        # Remove fields that were not provided.
+        search = {
+            key: value
+            for key, value in search.items()
+            if value is not None
+        }
+
+        # ---------------------------------------------------------
+        # 4. Convert flat frontend fields into internal
+        #    attachment configuration.
+        # ---------------------------------------------------------
+
+        attachment = {
+            "download": config.get(
+                "download_attachment",
+                True,
+            ),
+            "file_type": config.get(
+                "attachment_file_type",
+                "any",
+            ),
+            "filename_contains": config.get(
+                "attachment_filename_contains"
+            ),
+        }
+
+        # ---------------------------------------------------------
+        # 5. Execute mailbox operation.
+        # ---------------------------------------------------------
+
         try:
 
             messages = await receive_emails(
@@ -84,18 +141,8 @@ class EmailReceiveActivity(BaseActivity):
                     "folder",
                     "INBOX",
                 ),
-                search=config.get(
-                    "search",
-                    {},
-                ),
-                attachment=config.get(
-                    "attachment",
-                    {},
-                ),
-                attachment_directory=config.get(
-                    "attachment_directory",
-                    "./data/email-attachments",
-                ),
+                search=search,
+                attachment=attachment,
             )
 
         except Exception as exc:
@@ -107,6 +154,10 @@ class EmailReceiveActivity(BaseActivity):
                 ),
                 activity_key=self.activity_key,
             )
+
+        # ---------------------------------------------------------
+        # 6. Standard activity response.
+        # ---------------------------------------------------------
 
         return build_result(
             True,

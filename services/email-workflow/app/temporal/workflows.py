@@ -135,6 +135,11 @@ class DynamicWorkflow:
                         **input_data,
                     }
 
+                    config = {
+                        **field_values,
+                        **config,
+                    }
+
                 result = await workflow.execute_activity(
                     "execute_activity",
                     {

@@ -36,11 +36,15 @@ ACTIVITY_STATIC_FIELDS: dict[
 
     # Receive email configuration.
     # connection_id and provider are NOT shown here.
-    "email_receive": [
+    "email_receive": 
+    [
         "folder",
-        "search",
-        "attachment",
-        "attachment_directory",
+        "subject_contains",
+        "from_email",
+        "has_attachment",
+        "download_attachment",
+        "attachment_file_type",
+        "attachment_filename_contains",
     ],
 
     "attachment_selector": [
