@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from docforensic_common.config.settings import BaseAppSettings, configure_logging, get_logger
+from shared.docforensic_common.config.settings import BaseAppSettings, configure_logging, get_logger
 from pydantic_settings import SettingsConfigDict
 
 
