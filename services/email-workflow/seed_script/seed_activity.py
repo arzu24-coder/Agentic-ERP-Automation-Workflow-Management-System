@@ -31,6 +31,8 @@ EMAIL_CONNECTION_ACTIVITY = {
             "email_address": {
                 "type": "string",
                 "x-label": "Email Address",
+                "x-widget": "email",
+
             },
             "provider": {
                 "type": "string",
@@ -46,6 +48,7 @@ EMAIL_CONNECTION_ACTIVITY = {
             "owner_email": {
                 "type": "string",
                 "x-label": "Owner Email (optional)",
+                "x-widget": "email",
             },
         },
         "required": ["connection_name", "email_address", "provider", "app_password"],
