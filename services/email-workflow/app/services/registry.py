@@ -39,6 +39,10 @@ from app.activities.s3 import (
     S3UploadActivity,
 )
 from app.activities.http_request import HttpApiRequestActivity
+from app.activities.browser_activities.browser_open import BrowserOpenActivity 
+from app.activities.browser_activities.browser_navigate import BrowserNavigateActivity
+from app.activities.browser_activities.browser_click import BrowserClickActivity
+from app.activities.browser_activities.browser_type import BrowserTypeActivity
 
 
 ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
@@ -69,6 +73,11 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "s3_create_presigned_url": S3PresignedUrlActivity,
     "s3_get_object": S3GetObjectActivity,
     "s3_copy_object": S3CopyObjectActivity,
+
+    "browser_open": BrowserOpenActivity,
+    "browser_navigate": BrowserNavigateActivity,
+    "browser_click": BrowserClickActivity,
+    "browser_type": BrowserTypeActivity,
 }
 
 

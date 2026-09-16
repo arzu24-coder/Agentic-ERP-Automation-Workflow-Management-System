@@ -30,3 +30,6 @@ migration:
 
 migrate:
 	docker exec docforensic-email-workflow alembic upgrade head
+
+seed_activity:
+	docker exec docforensic-email-workflow python seed_script/seed_activity.py

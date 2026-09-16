@@ -189,9 +189,15 @@ async def execute_activity(
 
     activity_key = payload["activity_key"]
 
-    context = (
-        payload.get("context") or {}
+    context = dict(
+    payload.get("context") or {}
     )
+
+    # Internal execution metadata is not part of
+    # workflow-node output.
+    # BrowserSessionManager uses it to bind a
+    # live session to one execution.
+    context["__execution_id"] = execution_id
 
     try:
         input_data = resolve_value(
