@@ -133,15 +133,6 @@ HTTP_API_REQUEST_ACTIVITY = {
     "activity_name": "HTTP API Request",
     "category": "integration",
     "description": "Makes HTTP requests to external or internal APIs using configurable methods, headers, query parameters, and request bodies.",
-
-BROWSER_OPEN_ACTIVITY = {
-    "activity_key": "browser_open",
-    "activity_name": "Open Browser",
-    "category": "browser",
-    "description": (
-        "Opens a Playwright browser session "
-        "for downstream browser automation activities"
-    ),
     "version": "1.0",
     "executor_type": "temporal",
 
@@ -198,39 +189,6 @@ BROWSER_OPEN_ACTIVITY = {
                 "type": "object",
                 "x-label": "Request Body",
                 "x-widget": "json"
-            "browser": {
-                "type": "string",
-                "enum": [
-                    "chromium",
-                    "firefox",
-                    "webkit",
-                ],
-                "default": "chromium",
-                "x-label": "Browser",
-                "x-widget": "select",
-            },
-
-            "headless": {
-                "type": "boolean",
-                "default": True,
-                "x-label": "Headless",
-                "x-widget": "checkbox",
-            },
-
-            "viewport_width": {
-                "type": "integer",
-                "default": 1280,
-                "minimum": 320,
-                "maximum": 7680,
-                "x-label": "Viewport Width",
-            },
-
-            "viewport_height": {
-                "type": "integer",
-                "default": 720,
-                "minimum": 240,
-                "maximum": 4320,
-                "x-label": "Viewport Height",
             },
 
             "timeout": {
@@ -340,10 +298,6 @@ BROWSER_OPEN_ACTIVITY = {
     "created_by": None,
 }
 
-# ---------------------------------------------------------------------------
-# 1. S3 Connection
-# ---------------------------------------------------------------------------
-
 S3_CONNECTION_ACTIVITY = {
     "activity_key": "s3_connection",
     "activity_name": "S3 Connection",
@@ -351,7 +305,7 @@ S3_CONNECTION_ACTIVITY = {
     "description": "Creates and validates an AWS S3 connection using AWS credentials and bucket configuration.",
     "version": "1.0",
     "executor_type": "temporal",
-
+ 
     "input_schema": {
         "type": "object",
         "properties": {
@@ -384,7 +338,7 @@ S3_CONNECTION_ACTIVITY = {
             "S3_BUCKET_NAME",
         ],
     },
-
+ 
     "output_schema": {
         "type": "object",
         "properties": {
@@ -405,6 +359,512 @@ S3_CONNECTION_ACTIVITY = {
             "connection_id",
             "bucket_name",
             "region",
+        ],
+    },
+ 
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+ 
+ 
+# ---------------------------------------------------------------------------
+# 2. S3 Upload
+# ---------------------------------------------------------------------------
+ 
+S3_UPLOAD_ACTIVITY = {
+    "activity_key": "s3_upload",
+    "activity_name": "S3 Upload",
+    "category": "s3",
+    "description": "Uploads a file or content to an AWS S3 bucket.",
+    "version": "1.0",
+    "executor_type": "temporal",
+ 
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "object_key": {
+                "type": "string",
+                "x-label": "Object Key",
+                "x-widget": "text",
+            },
+            "file_path": {
+                "type": "string",
+                "x-label": "File Path",
+                "x-widget": "text",
+            },
+            "content": {
+                "type": "string",
+                "x-label": "Content",
+                "x-widget": "textarea",
+            },
+            "bucket_name": {
+                "type": "string",
+                "x-label": "Bucket Name",
+                "x-widget": "text",
+            },
+            "content_type": {
+                "type": "string",
+                "x-label": "Content Type",
+                "x-widget": "text",
+            },
+        },
+        "required": [
+            "object_key",
+        ],
+    },
+ 
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "bucket": {
+                "type": "string",
+            },
+            "object_key": {
+                "type": "string",
+            },
+        },
+        "required": [],
+    },
+ 
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+ 
+ 
+# ---------------------------------------------------------------------------
+# 3. S3 Download
+# ---------------------------------------------------------------------------
+ 
+S3_DOWNLOAD_ACTIVITY = {
+    "activity_key": "s3_download",
+    "activity_name": "S3 Download",
+    "category": "s3",
+    "description": "Downloads an object from an AWS S3 bucket to a local file path.",
+    "version": "1.0",
+    "executor_type": "temporal",
+ 
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "object_key": {
+                "type": "string",
+                "x-label": "Object Key",
+                "x-widget": "text",
+            },
+            "dest_path": {
+                "type": "string",
+                "x-label": "Destination Path",
+                "x-widget": "text",
+            },
+            "bucket_name": {
+                "type": "string",
+                "x-label": "Bucket Name",
+                "x-widget": "text",
+            },
+        },
+        "required": [
+            "object_key",
+        ],
+    },
+ 
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "bucket": {
+                "type": "string",
+            },
+            "object_key": {
+                "type": "string",
+            },
+            "dest_path": {
+                "type": "string",
+            },
+        },
+        "required": [],
+    },
+ 
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+ 
+ 
+# ---------------------------------------------------------------------------
+# 4. S3 List Objects
+# ---------------------------------------------------------------------------
+ 
+S3_LIST_OBJECTS_ACTIVITY = {
+    "activity_key": "s3_list_objects",
+    "activity_name": "S3 List Objects",
+    "category": "s3",
+    "description": "Lists objects available in an AWS S3 bucket.",
+    "version": "1.0",
+    "executor_type": "temporal",
+ 
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "prefix": {
+                "type": "string",
+                "x-label": "Prefix",
+                "x-widget": "text",
+                "default": "",
+            },
+            "max_keys": {
+                "type": "integer",
+                "x-label": "Maximum Keys",
+                "x-widget": "number",
+                "default": 100,
+            },
+            "bucket_name": {
+                "type": "string",
+                "x-label": "Bucket Name",
+                "x-widget": "text",
+            },
+        },
+        "required": [],
+    },
+ 
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "bucket": {
+                "type": "string",
+            },
+            "prefix": {
+                "type": "string",
+            },
+            "objects": {
+                "type": "array",
+            },
+            "count": {
+                "type": "integer",
+            },
+        },
+        "required": [
+            "objects",
+            "count",
+        ],
+    },
+ 
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+ 
+ 
+# ---------------------------------------------------------------------------
+# 5. S3 Delete Object
+# ---------------------------------------------------------------------------
+ 
+S3_DELETE_OBJECT_ACTIVITY = {
+    "activity_key": "s3_delete_object",
+    "activity_name": "S3 Delete Object",
+    "category": "s3",
+    "description": "Deletes an object from an AWS S3 bucket.",
+    "version": "1.0",
+    "executor_type": "temporal",
+ 
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "object_key": {
+                "type": "string",
+                "x-label": "Object Key",
+                "x-widget": "text",
+            },
+            "bucket_name": {
+                "type": "string",
+                "x-label": "Bucket Name",
+                "x-widget": "text",
+            },
+        },
+        "required": [
+            "object_key",
+        ],
+    },
+ 
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "bucket": {
+                "type": "string",
+            },
+            "object_key": {
+                "type": "string",
+            },
+        },
+        "required": [],
+    },
+ 
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+ 
+ 
+# ---------------------------------------------------------------------------
+# 6. S3 Create Presigned URL
+# ---------------------------------------------------------------------------
+ 
+S3_PRESIGNED_URL_ACTIVITY = {
+    "activity_key": "s3_create_presigned_url",
+    "activity_name": "S3 Create Presigned URL",
+    "category": "s3",
+    "description": "Generates a temporary presigned URL for downloading or uploading an S3 object.",
+    "version": "1.0",
+    "executor_type": "temporal",
+ 
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "object_key": {
+                "type": "string",
+                "x-label": "Object Key",
+                "x-widget": "text",
+            },
+            "expires_in": {
+                "type": "integer",
+                "x-label": "Expires In (seconds)",
+                "x-widget": "number",
+                "default": 3600,
+            },
+            "client_method": {
+                "type": "string",
+                "enum": [
+                    "get_object",
+                    "put_object",
+                ],
+                "x-label": "Client Method",
+                "x-widget": "select",
+                "default": "get_object",
+            },
+            "bucket_name": {
+                "type": "string",
+                "x-label": "Bucket Name",
+                "x-widget": "text",
+            },
+        },
+        "required": [
+            "object_key",
+        ],
+    },
+ 
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "bucket": {
+                "type": "string",
+            },
+            "object_key": {
+                "type": "string",
+            },
+            "presigned_url": {
+                "type": "string",
+                "x-label": "Presigned URL",
+            },
+            "expires_in": {
+                "type": "integer",
+            },
+            "client_method": {
+                "type": "string",
+            },
+        },
+        "required": [
+            "presigned_url",
+        ],
+    },
+ 
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+ 
+ 
+# ---------------------------------------------------------------------------
+# 7. S3 Get Object Metadata
+# ---------------------------------------------------------------------------
+ 
+S3_GET_OBJECT_ACTIVITY = {
+    "activity_key": "s3_get_object",
+    "activity_name": "S3 Get Object Metadata",
+    "category": "s3",
+    "description": "Retrieves metadata and attributes of an object stored in an AWS S3 bucket.",
+    "version": "1.0",
+    "executor_type": "temporal",
+ 
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "object_key": {
+                "type": "string",
+                "x-label": "Object Key",
+                "x-widget": "text",
+            },
+            "bucket_name": {
+                "type": "string",
+                "x-label": "Bucket Name",
+                "x-widget": "text",
+            },
+        },
+        "required": [
+            "object_key",
+        ],
+    },
+ 
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "content_length": {
+                "type": "integer",
+                "x-label": "Content Length",
+            },
+            "content_type": {
+                "type": "string",
+                "x-label": "Content Type",
+            },
+            "etag": {
+                "type": "string",
+                "x-label": "ETag",
+            },
+            "last_modified": {
+                "type": "string",
+                "x-label": "Last Modified",
+            },
+            "metadata": {
+                "type": "object",
+                "x-label": "Metadata",
+            },
+        },
+        "required": [],
+    },
+ 
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+ 
+ 
+# ---------------------------------------------------------------------------
+# 8. S3 Copy Object
+# ---------------------------------------------------------------------------
+ 
+S3_COPY_OBJECT_ACTIVITY = {
+    "activity_key": "s3_copy_object",
+    "activity_name": "S3 Copy Object",
+    "category": "s3",
+    "description": "Copies an object from one S3 location to another S3 location.",
+    "version": "1.0",
+    "executor_type": "temporal",
+ 
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "source_key": {
+                "type": "string",
+                "x-label": "Source Object Key",
+                "x-widget": "text",
+            },
+            "dest_key": {
+                "type": "string",
+                "x-label": "Destination Object Key",
+                "x-widget": "text",
+            },
+            "source_bucket": {
+                "type": "string",
+                "x-label": "Source Bucket",
+                "x-widget": "text",
+            },
+            "dest_bucket": {
+                "type": "string",
+                "x-label": "Destination Bucket",
+                "x-widget": "text",
+            },
+        },
+        "required": [
+            "source_key",
+            "dest_key",
+        ],
+    },
+ 
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "source_bucket": {
+                "type": "string",
+            },
+            "source_key": {
+                "type": "string",
+            },
+            "dest_bucket": {
+                "type": "string",
+            },
+            "dest_key": {
+                "type": "string",
+            },
+        },
+        "required": [],
+    },
+ 
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+
+BROWSER_OPEN_ACTIVITY = {
+    "activity_key": "browser_open",
+    "activity_name": "Open Browser",
+    "category": "browser",
+    "description": (
+        "Opens a Playwright browser session "
+        "for downstream browser automation activities"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "browser": {
+                "type": "string",
+                "enum": [
+                    "chromium",
+                    "firefox",
+                    "webkit",
+                ],
+                "default": "chromium",
+                "x-label": "Browser",
+                "x-widget": "select",
+            },
+
+            "headless": {
+                "type": "boolean",
+                "default": True,
+                "x-label": "Headless",
+                "x-widget": "checkbox",
+            },
+
+            "viewport_width": {
+                "type": "integer",
+                "default": 1280,
+                "minimum": 320,
+                "maximum": 7680,
+                "x-label": "Viewport Width",
+            },
+
+            "viewport_height": {
+                "type": "integer",
+                "default": 720,
+                "minimum": 240,
+                "maximum": 4320,
+                "x-label": "Viewport Height",
+            },
+
+            "timeout": {
+                "type": "integer",
                 "default": 30000,
                 "minimum": 1000,
                 "maximum": 300000,
@@ -465,16 +925,6 @@ S3_CONNECTION_ACTIVITY = {
     "created_by": None,
 }
 
-
-# ---------------------------------------------------------------------------
-# 2. S3 Upload
-# ---------------------------------------------------------------------------
-
-S3_UPLOAD_ACTIVITY = {
-    "activity_key": "s3_upload",
-    "activity_name": "S3 Upload",
-    "category": "s3",
-    "description": "Uploads a file or content to an AWS S3 bucket.",
 BROWSER_NAVIGATE_ACTIVITY = {
     "activity_key": "browser_navigate",
     "activity_name": "Navigate URL",
@@ -489,35 +939,6 @@ BROWSER_NAVIGATE_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "object_key": {
-                "type": "string",
-                "x-label": "Object Key",
-                "x-widget": "text",
-            },
-            "file_path": {
-                "type": "string",
-                "x-label": "File Path",
-                "x-widget": "text",
-            },
-            "content": {
-                "type": "string",
-                "x-label": "Content",
-                "x-widget": "textarea",
-            },
-            "bucket_name": {
-                "type": "string",
-                "x-label": "Bucket Name",
-                "x-widget": "text",
-            },
-            "content_type": {
-                "type": "string",
-                "x-label": "Content Type",
-                "x-widget": "text",
-            },
-        },
-        "required": [
-            "object_key",
-        ],
             "session_id": {
                 "type": "string",
                 "x-label": (
@@ -575,74 +996,6 @@ BROWSER_NAVIGATE_ACTIVITY = {
     "output_schema": {
         "type": "object",
         "properties": {
-            "bucket": {
-                "type": "string",
-            },
-            "object_key": {
-                "type": "string",
-            },
-        },
-        "required": [],
-    },
-
-    "config_schema": None,
-    "is_active": True,
-    "created_by": None,
-}
-
-
-# ---------------------------------------------------------------------------
-# 3. S3 Download
-# ---------------------------------------------------------------------------
-
-S3_DOWNLOAD_ACTIVITY = {
-    "activity_key": "s3_download",
-    "activity_name": "S3 Download",
-    "category": "s3",
-    "description": "Downloads an object from an AWS S3 bucket to a local file path.",
-    "version": "1.0",
-    "executor_type": "temporal",
-
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "object_key": {
-                "type": "string",
-                "x-label": "Object Key",
-                "x-widget": "text",
-            },
-            "dest_path": {
-                "type": "string",
-                "x-label": "Destination Path",
-                "x-widget": "text",
-            },
-            "bucket_name": {
-                "type": "string",
-                "x-label": "Bucket Name",
-                "x-widget": "text",
-            },
-        },
-        "required": [
-            "object_key",
-        ],
-    },
-
-    "output_schema": {
-        "type": "object",
-        "properties": {
-            "bucket": {
-                "type": "string",
-            },
-            "object_key": {
-                "type": "string",
-            },
-            "dest_path": {
-                "type": "string",
-            },
-        },
-        "required": [],
-    },
-
             "session_id": {
                 "type": "string",
             },
@@ -681,16 +1034,6 @@ S3_DOWNLOAD_ACTIVITY = {
     "created_by": None,
 }
 
-
-# ---------------------------------------------------------------------------
-# 4. S3 List Objects
-# ---------------------------------------------------------------------------
-
-S3_LIST_OBJECTS_ACTIVITY = {
-    "activity_key": "s3_list_objects",
-    "activity_name": "S3 List Objects",
-    "category": "s3",
-    "description": "Lists objects available in an AWS S3 bucket.",
 BROWSER_CLICK_ACTIVITY = {
     "activity_key": "browser_click",
     "activity_name": "Click Element",
@@ -704,85 +1047,6 @@ BROWSER_CLICK_ACTIVITY = {
 
     "input_schema": {
         "type": "object",
-        "properties": {
-            "prefix": {
-                "type": "string",
-                "x-label": "Prefix",
-                "x-widget": "text",
-                "default": "",
-            },
-            "max_keys": {
-                "type": "integer",
-                "x-label": "Maximum Keys",
-                "x-widget": "number",
-                "default": 100,
-            },
-            "bucket_name": {
-                "type": "string",
-                "x-label": "Bucket Name",
-                "x-widget": "text",
-            },
-        },
-        "required": [],
-    },
-
-    "output_schema": {
-        "type": "object",
-        "properties": {
-            "bucket": {
-                "type": "string",
-            },
-            "prefix": {
-                "type": "string",
-            },
-            "objects": {
-                "type": "array",
-            },
-            "count": {
-                "type": "integer",
-            },
-        },
-        "required": [
-            "objects",
-            "count",
-        ],
-    },
-
-    "config_schema": None,
-    "is_active": True,
-    "created_by": None,
-}
-
-
-# ---------------------------------------------------------------------------
-# 5. S3 Delete Object
-# ---------------------------------------------------------------------------
-
-S3_DELETE_OBJECT_ACTIVITY = {
-    "activity_key": "s3_delete_object",
-    "activity_name": "S3 Delete Object",
-    "category": "s3",
-    "description": "Deletes an object from an AWS S3 bucket.",
-    "version": "1.0",
-    "executor_type": "temporal",
-
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "object_key": {
-                "type": "string",
-                "x-label": "Object Key",
-                "x-widget": "text",
-            },
-            "bucket_name": {
-                "type": "string",
-                "x-label": "Bucket Name",
-                "x-widget": "text",
-            },
-        },
-        "required": [
-            "object_key",
-        ],
 
         "properties": {
 
@@ -862,92 +1126,6 @@ S3_DELETE_OBJECT_ACTIVITY = {
 
     "output_schema": {
         "type": "object",
-        "properties": {
-            "bucket": {
-                "type": "string",
-            },
-            "object_key": {
-                "type": "string",
-            },
-        },
-        "required": [],
-    },
-
-    "config_schema": None,
-    "is_active": True,
-    "created_by": None,
-}
-
-
-# ---------------------------------------------------------------------------
-# 6. S3 Create Presigned URL
-# ---------------------------------------------------------------------------
-
-S3_PRESIGNED_URL_ACTIVITY = {
-    "activity_key": "s3_create_presigned_url",
-    "activity_name": "S3 Create Presigned URL",
-    "category": "s3",
-    "description": "Generates a temporary presigned URL for downloading or uploading an S3 object.",
-    "version": "1.0",
-    "executor_type": "temporal",
-
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "object_key": {
-                "type": "string",
-                "x-label": "Object Key",
-                "x-widget": "text",
-            },
-            "expires_in": {
-                "type": "integer",
-                "x-label": "Expires In (seconds)",
-                "x-widget": "number",
-                "default": 3600,
-            },
-            "client_method": {
-                "type": "string",
-                "enum": [
-                    "get_object",
-                    "put_object",
-                ],
-                "x-label": "Client Method",
-                "x-widget": "select",
-                "default": "get_object",
-            },
-            "bucket_name": {
-                "type": "string",
-                "x-label": "Bucket Name",
-                "x-widget": "text",
-            },
-        },
-        "required": [
-            "object_key",
-        ],
-    },
-
-    "output_schema": {
-        "type": "object",
-        "properties": {
-            "bucket": {
-                "type": "string",
-            },
-            "object_key": {
-                "type": "string",
-            },
-            "presigned_url": {
-                "type": "string",
-                "x-label": "Presigned URL",
-            },
-            "expires_in": {
-                "type": "integer",
-            },
-            "client_method": {
-                "type": "string",
-            },
-        },
-        "required": [
-            "presigned_url",
 
         "properties": {
             "session_id": {
@@ -989,16 +1167,6 @@ S3_PRESIGNED_URL_ACTIVITY = {
     "created_by": None,
 }
 
-
-# ---------------------------------------------------------------------------
-# 7. S3 Get Object Metadata
-# ---------------------------------------------------------------------------
-
-S3_GET_OBJECT_ACTIVITY = {
-    "activity_key": "s3_get_object",
-    "activity_name": "S3 Get Object Metadata",
-    "category": "s3",
-    "description": "Retrieves metadata and attributes of an object stored in an AWS S3 bucket.",
 BROWSER_TYPE_ACTIVITY = {
     "activity_key": "browser_type",
     "activity_name": "Type Text",
@@ -1012,115 +1180,6 @@ BROWSER_TYPE_ACTIVITY = {
 
     "input_schema": {
         "type": "object",
-        "properties": {
-            "object_key": {
-                "type": "string",
-                "x-label": "Object Key",
-                "x-widget": "text",
-            },
-            "bucket_name": {
-                "type": "string",
-                "x-label": "Bucket Name",
-                "x-widget": "text",
-            },
-        },
-        "required": [
-            "object_key",
-        ],
-    },
-
-    "output_schema": {
-        "type": "object",
-        "properties": {
-            "content_length": {
-                "type": "integer",
-                "x-label": "Content Length",
-            },
-            "content_type": {
-                "type": "string",
-                "x-label": "Content Type",
-            },
-            "etag": {
-                "type": "string",
-                "x-label": "ETag",
-            },
-            "last_modified": {
-                "type": "string",
-                "x-label": "Last Modified",
-            },
-            "metadata": {
-                "type": "object",
-                "x-label": "Metadata",
-            },
-        },
-        "required": [],
-    },
-
-    "config_schema": None,
-    "is_active": True,
-    "created_by": None,
-}
-
-
-# ---------------------------------------------------------------------------
-# 8. S3 Copy Object
-# ---------------------------------------------------------------------------
-
-S3_COPY_OBJECT_ACTIVITY = {
-    "activity_key": "s3_copy_object",
-    "activity_name": "S3 Copy Object",
-    "category": "s3",
-    "description": "Copies an object from one S3 location to another S3 location.",
-    "version": "1.0",
-    "executor_type": "temporal",
-
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "source_key": {
-                "type": "string",
-                "x-label": "Source Object Key",
-                "x-widget": "text",
-            },
-            "dest_key": {
-                "type": "string",
-                "x-label": "Destination Object Key",
-                "x-widget": "text",
-            },
-            "source_bucket": {
-                "type": "string",
-                "x-label": "Source Bucket",
-                "x-widget": "text",
-            },
-            "dest_bucket": {
-                "type": "string",
-                "x-label": "Destination Bucket",
-                "x-widget": "text",
-            },
-        },
-        "required": [
-            "source_key",
-            "dest_key",
-        ],
-    },
-
-    "output_schema": {
-        "type": "object",
-        "properties": {
-            "source_bucket": {
-                "type": "string",
-            },
-            "source_key": {
-                "type": "string",
-            },
-            "dest_bucket": {
-                "type": "string",
-            },
-            "dest_key": {
-                "type": "string",
-            },
-        },
-        "required": [],
 
         "properties": {
 
@@ -1238,6 +1297,7 @@ S3_COPY_OBJECT_ACTIVITY = {
     "created_by": None,
 }
 
+
 ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
     S3_UPLOAD_ACTIVITY,
     S3_DOWNLOAD_ACTIVITY,
@@ -1245,9 +1305,9 @@ ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, HTTP_API_REQUEST_A
     S3_DELETE_OBJECT_ACTIVITY,
     S3_PRESIGNED_URL_ACTIVITY,
     S3_GET_OBJECT_ACTIVITY,
-    S3_COPY_OBJECT_ACTIVITY]
-ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, BROWSER_OPEN_ACTIVITY, 
-              BROWSER_NAVIGATE_ACTIVITY, BROWSER_CLICK_ACTIVITY, BROWSER_TYPE_ACTIVITY]
+    S3_COPY_OBJECT_ACTIVITY, 
+    BROWSER_OPEN_ACTIVITY, BROWSER_NAVIGATE_ACTIVITY, BROWSER_CLICK_ACTIVITY, BROWSER_TYPE_ACTIVITY]
+
 
 
 async def seed() -> None:
