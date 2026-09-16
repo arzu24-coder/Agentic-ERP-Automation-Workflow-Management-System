@@ -206,7 +206,7 @@ class HttpApiRequestActivity(BaseActivity):
                 "method": method,
                 "url": url,
                 "headers": headers,
-                "params": params,
+                "params": params if params else None,
             }
 
             if body_type == "JSON" and json_payload is not None:
@@ -244,20 +244,26 @@ class HttpApiRequestActivity(BaseActivity):
                 )
 
         # ------------------------------------------------------------------
-        # 8. Parse response
+        # 8. Parse response & normalize output structure
         # ------------------------------------------------------------------
-        try:
-            response_json = response.json()
-        except Exception:
-            response_json = response.text
+        content_type = response.headers.get("content-type", "").lower()
 
-        result_data = {
-            "status_code": response.status_code,
-            "response": response_json,
-            "headers": dict(response.headers),
-            "url": str(response.url),
-            "is_success": response.is_success,
-        }
+        if response.status_code == 204 or not response.content:
+            response_data = None
+        elif "application/json" in content_type:
+            try:
+                response_data = response.json()
+            except (ValueError, Exception):
+                response_data = response.text
+        else:
+            response_data = response.text
+
+        # Graceful fallback: if response_data is a JSON string, attempt parsing
+        if isinstance(response_data, str) and response_data.strip().startswith(("{", "[")):
+            try:
+                response_data = json.loads(response_data)
+            except Exception:
+                pass
 
         if response.is_success:
             logger.info(
@@ -265,25 +271,34 @@ class HttpApiRequestActivity(BaseActivity):
                 status_code=response.status_code,
                 url=safe_url,
             )
-            return build_result(
-                True,
-                data=result_data,
-                activity_key=self.activity_key,
-            )
+            return {
+                "success": True,
+                "data": response_data,
+                "status_code": response.status_code,
+                "is_success": True,
+                "url": str(response.url),
+                "headers": dict(response.headers),
+                "metadata": {"activity": self.activity_key},
+                "error": None,
+            }
         else:
-            snippet = str(response_json)[:300]
+            snippet = str(response_data)[:300]
             error_msg = f"HTTP {response.status_code} error from '{safe_url}': {snippet}"
             logger.warning(
                 "[HTTP_API_REQUEST] request returned error status",
                 status_code=response.status_code,
                 url=safe_url,
             )
-            return build_result(
-                False,
-                data=result_data,
-                error=error_msg,
-                activity_key=self.activity_key,
-            )
+            return {
+                "success": False,
+                "data": response_data,
+                "status_code": response.status_code,
+                "is_success": False,
+                "url": str(response.url),
+                "headers": dict(response.headers),
+                "metadata": {"activity": self.activity_key},
+                "error": error_msg,
+            }
 
     def _prepare_files(
         self,
