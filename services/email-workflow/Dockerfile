@@ -13,10 +13,15 @@ RUN pip install --upgrade pip
 
 RUN pip install --no-cache-dir /shared
 
-# EmailStr ke liye required dependency
+
 RUN pip install --no-cache-dir email-validator cryptography
 
 RUN pip install --no-cache-dir .
+
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
+RUN python -m playwright install --with-deps chromium && \
+    chmod -R 755 /ms-playwright
 
 USER appuser
 

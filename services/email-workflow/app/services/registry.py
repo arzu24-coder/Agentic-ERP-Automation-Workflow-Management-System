@@ -58,6 +58,10 @@ from app.activities.pdf_activities.stamp_pdf import StampPdfActivity
 from app.activities.pdf_activities.unlock_pdf import UnlockPdfActivity
 from app.activities.pdf_activities.watermark_pdf import WatermarkPdfActivity
 from app.activities.pdf_activities.word_to_pdf import WordToPdfActivity
+from app.activities.browser_activities.browser_open import BrowserOpenActivity 
+from app.activities.browser_activities.browser_navigate import BrowserNavigateActivity
+from app.activities.browser_activities.browser_click import BrowserClickActivity
+from app.activities.browser_activities.browser_type import BrowserTypeActivity
 
 
 ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
@@ -109,6 +113,10 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "watermark_pdf": WatermarkPdfActivity,
     "stamp_pdf": StampPdfActivity,
     "create_pdf": CreatePdfActivity,
+    "browser_open": BrowserOpenActivity,
+    "browser_navigate": BrowserNavigateActivity,
+    "browser_click": BrowserClickActivity,
+    "browser_type": BrowserTypeActivity,
 }
 
 
