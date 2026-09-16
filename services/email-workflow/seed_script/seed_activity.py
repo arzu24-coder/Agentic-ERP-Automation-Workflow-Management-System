@@ -1320,9 +1320,17 @@ async def seed() -> None:
             )
 
             if existing is not None:
-                for field, value in data.items():
-                    setattr(existing, field, value)
-                print(f"Updated: {data['activity_key']}")
+                changed_fields = [
+                    field for field, value in data.items()
+                    if getattr(existing, field) != value
+                ]
+
+                if changed_fields:
+                    for field in changed_fields:
+                        setattr(existing, field, data[field])
+                    print(f"Updated: {data['activity_key']} (changed: {', '.join(changed_fields)})")
+                else:
+                    print(f"Unchanged: {data['activity_key']}")
             else:
                 db.add(WorkflowActivity(**data))
                 print(f"Created: {data['activity_key']}")
