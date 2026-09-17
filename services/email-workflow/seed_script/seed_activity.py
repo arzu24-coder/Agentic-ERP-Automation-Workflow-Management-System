@@ -128,6 +128,265 @@ EMAIL_SEND_ACTIVITY = {
     "created_by": None,
 }
 
+EMAIL_RECEIVE_ACTIVITY = {
+    "activity_key": "email_receive",
+    "activity_name": "Receive Email",
+    "category": "email",
+    "description": (
+        "Searches an email mailbox for matching emails and "
+        "retrieves email details and attachments"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "connection_id": {
+                "type": "integer",
+                "x-label": "Email Connection",
+                "x-widget": "connection",
+                "description": (
+                    "ID of the email connection used to "
+                    "access the mailbox"
+                )
+            },
+
+            "folder": {
+                "type": "string",
+                "default": "INBOX",
+                "x-label": "Folder",
+                "x-widget": "text",
+                "description": (
+                    "Mailbox folder to search"
+                )
+            },
+
+            "subject_contains": {
+                "type": "string",
+                "x-label": "Subject Contains",
+                "x-widget": "text",
+                "description": (
+                    "Return emails whose subject contains "
+                    "this text"
+                )
+            },
+
+            "from": {
+                "type": "string",
+                "x-label": "From",
+                "x-widget": "text",
+                "description": (
+                    "Optional sender email address"
+                )
+            },
+
+            "to": {
+                "type": "string",
+                "x-label": "To",
+                "x-widget": "text",
+                "description": (
+                    "Optional recipient email address"
+                )
+            },
+
+            "body_contains": {
+                "type": "string",
+                "x-label": "Body Contains",
+                "x-widget": "text",
+                "description": (
+                    "Optional text that should be present "
+                    "in the email body"
+                )
+            },
+
+            "has_attachment": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Has Attachment",
+                "x-widget": "switch",
+                "description": (
+                    "Return only emails containing attachments"
+                )
+            },
+
+            "attachment_name_contains": {
+                "type": "string",
+                "x-label": "Attachment Name Contains",
+                "x-widget": "text",
+                "description": (
+                    "Optional text to match against "
+                    "attachment filenames"
+                )
+            },
+
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "default": 10,
+                "x-label": "Maximum Emails",
+                "x-widget": "number",
+                "description": (
+                    "Maximum number of matching emails to return"
+                )
+            },
+
+            "download_attachments": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Download Attachments",
+                "x-widget": "switch",
+                "description": (
+                    "Download matching email attachments "
+                    "to the configured local/shared storage"
+                )
+            },
+
+            "download_path": {
+                "type": "string",
+                "x-label": "Download Path",
+                "x-widget": "text",
+                "description": (
+                    "Directory where attachments should "
+                    "be stored when downloading is enabled"
+                )
+            }
+        },
+
+        "required": [
+            "connection_id"
+        ],
+
+        "additionalProperties": False
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "connection_id": {
+                "type": "integer"
+            },
+
+            "folder": {
+                "type": "string"
+            },
+
+            "count": {
+                "type": "integer"
+            },
+
+            "emails": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "message_id": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+
+                        "subject": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+
+                        "from": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+
+                        "to": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+
+                        "date": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+
+                        "body": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+
+                        "has_attachment": {
+                            "type": "boolean"
+                        },
+
+                        "attachments": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "filename": {
+                                        "type": "string"
+                                    },
+
+                                    "content_type": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
+                                    },
+
+                                    "size": {
+                                        "type": [
+                                            "integer",
+                                            "null"
+                                        ]
+                                    },
+
+                                    "local_path": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "EMAILS_FOUND",
+                    "NO_EMAILS_FOUND"
+                ]
+            }
+        },
+
+        "required": [
+            "connection_id",
+            "folder",
+            "count",
+            "emails",
+            "status"
+        ]
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None
+}
+
 HTTP_API_REQUEST_ACTIVITY = {
     "activity_key": "http_api_request",
     "activity_name": "HTTP API Request",
@@ -1298,7 +1557,573 @@ BROWSER_TYPE_ACTIVITY = {
 }
 
 
-ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
+BROWSER_FIND_ELEMENT_ACTIVITY = {
+    "activity_key": "browser_find_element",
+    "activity_name": "Find Element",
+    "category": "browser",
+    "description": (
+        "Finds an element in the current browser page "
+        "using CSS, XPath, text, label, placeholder, "
+        "role, test-id, or attribute selectors."
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "session_id": {
+                "type": "string",
+                "x-label": "Browser Session ID",
+                "x-widget": "text",
+                "description": (
+                    "Session ID returned by browser_open. "
+                    "Supports references such as "
+                    "{{open_browser_1.data.session_id}}."
+                ),
+            },
+
+            "target": {
+                "type": "object",
+                "x-label": "Element Target",
+                "x-widget": "selector",
+                "description": (
+                    "Defines how the element should be located."
+                ),
+                "properties": {
+                    "strategy": {
+                        "type": "string",
+                        "enum": [
+                            "css",
+                            "xpath",
+                            "text",
+                            "label",
+                            "placeholder",
+                            "role",
+                            "test_id",
+                            "attribute",
+                        ],
+                        "default": "css",
+                        "x-label": "Selector Strategy",
+                        "x-widget": "select",
+                    },
+
+                    "value": {
+                        "type": "string",
+                        "x-label": "Selector Value",
+                        "x-widget": "text",
+                    },
+
+                    "role": {
+                        "type": "string",
+                        "x-label": "ARIA Role",
+                        "x-widget": "text",
+                    },
+
+                    "name": {
+                        "type": "string",
+                        "x-label": "Accessible Name / Attribute Name",
+                        "x-widget": "text",
+                    },
+                },
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "default": 30000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+            },
+
+            "strict": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Strict Mode",
+                "x-widget": "switch",
+                "description": (
+                    "Requires exactly one matching element."
+                ),
+            },
+
+            "require_visible": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Require Visible",
+                "x-widget": "switch",
+                "description": (
+                    "Fails if the matched element is not visible."
+                ),
+            },
+        },
+
+        "required": [
+            "session_id",
+            "target",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "target": {
+                "type": "object",
+            },
+
+            "matched_count": {
+                "type": "integer",
+            },
+
+            "element": {
+                "type": "object",
+                "properties": {
+                    "tag": {
+                        "type": "string",
+                    },
+                    "id": {
+                        "type": [
+                            "string",
+                            "null",
+                        ],
+                    },
+                    "name": {
+                        "type": [
+                            "string",
+                            "null",
+                        ],
+                    },
+                    "type": {
+                        "type": [
+                            "string",
+                            "null",
+                        ],
+                    },
+                    "role": {
+                        "type": [
+                            "string",
+                            "null",
+                        ],
+                    },
+                    "aria_label": {
+                        "type": [
+                            "string",
+                            "null",
+                        ],
+                    },
+                    "placeholder": {
+                        "type": [
+                            "string",
+                            "null",
+                        ],
+                    },
+                    "text": {
+                        "type": "string",
+                    },
+                    "value": {
+                        "type": [
+                            "string",
+                            "null",
+                        ],
+                    },
+                    "attributes": {
+                        "type": "object",
+                    },
+                },
+            },
+
+            "visible": {
+                "type": "boolean",
+            },
+
+            "enabled": {
+                "type": "boolean",
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "FOUND",
+                ],
+            },
+        },
+
+        "required": [
+            "session_id",
+            "target",
+            "matched_count",
+            "element",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+
+BROWSER_DOUBLE_CLICK_ACTIVITY = {
+    "activity_key": "browser_double_click",
+    "activity_name": "Double Click Element",
+    "category": "browser",
+    "description": (
+        "Double-clicks an element in an existing "
+        "browser session using a Playwright selector"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "properties": {
+
+            "session_id": {
+                "type": "string",
+                "x-label": "Browser Session ID",
+                "x-widget": "text",
+                "description": (
+                    "Session ID returned by browser_open. "
+                    "Supports references such as "
+                    "{{open_browser_1.data.session_id}}."
+                ),
+            },
+
+            "selector": {
+                "type": "string",
+                "x-label": "Selector",
+                "x-widget": "text",
+                "description": (
+                    "Playwright selector for the element "
+                    "to double click, for example "
+                    "#file-row or "
+                    ".file-item."
+                ),
+            },
+
+            "button": {
+                "type": "string",
+                "enum": [
+                    "left",
+                    "middle",
+                    "right",
+                ],
+                "default": "left",
+                "x-label": "Mouse Button",
+                "x-widget": "select",
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "x-label": "Timeout (ms)",
+                "description": (
+                    "Optional double-click-specific "
+                    "timeout. If omitted, the browser "
+                    "session default timeout is used."
+                ),
+            },
+
+            "force": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Force Double Click",
+                "x-widget": "switch",
+                "description": (
+                    "Skip normal actionability checks. "
+                    "Use only when necessary."
+                ),
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "DOUBLE_CLICKED",
+                ],
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+
+            "button": {
+                "type": "string",
+            },
+
+            "force": {
+                "type": "boolean",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BROWSER_CLEAR_TEXT_ACTIVITY = {
+    "activity_key": "browser_clear_text",
+    "activity_name": "Clear Text",
+    "category": "browser",
+    "description": (
+        "Clears text or the current value from an "
+        "element in an existing browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "properties": {
+
+            "session_id": {
+                "type": "string",
+                "x-label": "Browser Session ID",
+                "x-widget": "text",
+                "description": (
+                    "Session ID returned by browser_open. "
+                    "Supports references such as "
+                    "{{open_browser_1.data.session_id}}."
+                ),
+            },
+
+            "selector": {
+                "type": "string",
+                "x-label": "Selector",
+                "x-widget": "text",
+                "description": (
+                    "Playwright selector for the input, "
+                    "textarea, or editable element to clear. "
+                    "For example #username or #password."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "x-label": "Timeout (ms)",
+                "description": (
+                    "Optional activity-specific timeout. "
+                    "If omitted, the browser session "
+                    "default timeout is used."
+                ),
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "CLEARED",
+                ],
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BROWSER_GET_TEXT_ACTIVITY = {
+    "activity_key": "browser_get_text",
+    "activity_name": "Get Text",
+    "category": "browser",
+    "description": (
+        "Gets the visible text from an element "
+        "in an existing browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "properties": {
+
+            "session_id": {
+                "type": "string",
+                "x-label": "Browser Session ID",
+                "x-widget": "text",
+                "description": (
+                    "Session ID returned by browser_open. "
+                    "Supports references such as "
+                    "{{open_browser_1.data.session_id}}."
+                ),
+            },
+
+            "selector": {
+                "type": "string",
+                "x-label": "Selector",
+                "x-widget": "text",
+                "description": (
+                    "Playwright selector for the element "
+                    "whose visible text should be retrieved. "
+                    "For example #flash or .message."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "x-label": "Timeout (ms)",
+                "description": (
+                    "Optional activity-specific timeout. "
+                    "If omitted, the browser session "
+                    "default timeout is used."
+                ),
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "TEXT_RETRIEVED",
+                ],
+            },
+
+            "text": {
+                "type": "string",
+            },
+
+            "text_length": {
+                "type": "integer",
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "status",
+            "text",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+
+
+
+
+ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
     S3_UPLOAD_ACTIVITY,
     S3_DOWNLOAD_ACTIVITY,
     S3_LIST_OBJECTS_ACTIVITY,
@@ -1306,7 +2131,9 @@ ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, HTTP_API_REQUEST_A
     S3_PRESIGNED_URL_ACTIVITY,
     S3_GET_OBJECT_ACTIVITY,
     S3_COPY_OBJECT_ACTIVITY, 
-    BROWSER_OPEN_ACTIVITY, BROWSER_NAVIGATE_ACTIVITY, BROWSER_CLICK_ACTIVITY, BROWSER_TYPE_ACTIVITY]
+    BROWSER_OPEN_ACTIVITY, BROWSER_NAVIGATE_ACTIVITY, BROWSER_CLICK_ACTIVITY, 
+    BROWSER_TYPE_ACTIVITY, BROWSER_FIND_ELEMENT_ACTIVITY, BROWSER_DOUBLE_CLICK_ACTIVITY,
+    BROWSER_CLEAR_TEXT_ACTIVITY, BROWSER_GET_TEXT_ACTIVITY, ]
 
 
 
