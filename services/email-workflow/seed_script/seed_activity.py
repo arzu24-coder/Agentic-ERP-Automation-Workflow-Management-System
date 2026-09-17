@@ -1680,221 +1680,6 @@ DELETE_PAGES_ACTIVITY = {
     "created_by": None,
 }
 
-BROWSER_FIND_ELEMENT_ACTIVITY = {
-    "activity_key": "browser_find_element",
-    "activity_name": "Find Element",
-    "category": "browser",
-    "description": (
-        "Finds an element in the current browser page "
-        "using CSS, XPath, text, label, placeholder, "
-        "role, test-id, or attribute selectors."
-    ),
-    "version": "1.0",
-    "executor_type": "temporal",
-
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open. "
-                    "Supports references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
-
-            "target": {
-                "type": "object",
-                "x-label": "Element Target",
-                "x-widget": "selector",
-                "description": (
-                    "Defines how the element should be located."
-                ),
-                "properties": {
-                    "strategy": {
-                        "type": "string",
-                        "enum": [
-                            "css",
-                            "xpath",
-                            "text",
-                            "label",
-                            "placeholder",
-                            "role",
-                            "test_id",
-                            "attribute",
-                        ],
-                        "default": "css",
-                        "x-label": "Selector Strategy",
-                        "x-widget": "select",
-                    },
-
-                    "value": {
-                        "type": "string",
-                        "x-label": "Selector Value",
-                        "x-widget": "text",
-                    },
-
-                    "role": {
-                        "type": "string",
-                        "x-label": "ARIA Role",
-                        "x-widget": "text",
-                    },
-
-                    "name": {
-                        "type": "string",
-                        "x-label": "Accessible Name / Attribute Name",
-                        "x-widget": "text",
-                    },
-                },
-            },
-
-            "timeout": {
-                "type": "integer",
-                "minimum": 1000,
-                "maximum": 300000,
-                "default": 30000,
-                "x-label": "Timeout (ms)",
-                "x-widget": "number",
-            },
-
-            "strict": {
-                "type": "boolean",
-                "default": False,
-                "x-label": "Strict Mode",
-                "x-widget": "switch",
-                "description": (
-                    "Requires exactly one matching element."
-                ),
-            },
-
-            "require_visible": {
-                "type": "boolean",
-                "default": False,
-                "x-label": "Require Visible",
-                "x-widget": "switch",
-                "description": (
-                    "Fails if the matched element is not visible."
-                ),
-            },
-        },
-
-        "required": [
-            "session_id",
-            "target",
-        ],
-
-        "additionalProperties": False,
-    },
-
-    "output_schema": {
-        "type": "object",
-
-        "properties": {
-            "session_id": {
-                "type": "string",
-            },
-
-            "target": {
-                "type": "object",
-            },
-
-            "matched_count": {
-                "type": "integer",
-            },
-
-            "element": {
-                "type": "object",
-                "properties": {
-                    "tag": {
-                        "type": "string",
-                    },
-                    "id": {
-                        "type": [
-                            "string",
-                            "null",
-                        ],
-                    },
-                    "name": {
-                        "type": [
-                            "string",
-                            "null",
-                        ],
-                    },
-                    "type": {
-                        "type": [
-                            "string",
-                            "null",
-                        ],
-                    },
-                    "role": {
-                        "type": [
-                            "string",
-                            "null",
-                        ],
-                    },
-                    "aria_label": {
-                        "type": [
-                            "string",
-                            "null",
-                        ],
-                    },
-                    "placeholder": {
-                        "type": [
-                            "string",
-                            "null",
-                        ],
-                    },
-                    "text": {
-                        "type": "string",
-                    },
-                    "value": {
-                        "type": [
-                            "string",
-                            "null",
-                        ],
-                    },
-                    "attributes": {
-                        "type": "object",
-                    },
-                },
-            },
-
-            "visible": {
-                "type": "boolean",
-            },
-
-            "enabled": {
-                "type": "boolean",
-            },
-
-            "url": {
-                "type": "string",
-            },
-
-            "title": {
-                "type": "string",
-            },
-
-            "status": {
-                "type": "string",
-                "enum": [
-                    "FOUND",
-                ],
-            },
-        },
-
-        "required": [
-            "session_id",
-            "target",
-            "matched_count",
-            "element",
-            "status",
-        ],
-    },
-
 ADD_PAGES_ACTIVITY = {
     "activity_key": "add_pages",
     "activity_name": "Add Pages",
@@ -1926,134 +1711,6 @@ ADD_PAGES_ACTIVITY = {
     "created_by": None,
 }
 
-
-BROWSER_DOUBLE_CLICK_ACTIVITY = {
-    "activity_key": "browser_double_click",
-    "activity_name": "Double Click Element",
-    "category": "browser",
-    "description": (
-        "Double-clicks an element in an existing "
-        "browser session using a Playwright selector"
-    ),
-    "version": "1.0",
-    "executor_type": "temporal",
-
-    "input_schema": {
-        "type": "object",
-
-        "properties": {
-
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open. "
-                    "Supports references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
-
-            "selector": {
-                "type": "string",
-                "x-label": "Selector",
-                "x-widget": "text",
-                "description": (
-                    "Playwright selector for the element "
-                    "to double click, for example "
-                    "#file-row or "
-                    ".file-item."
-                ),
-            },
-
-            "button": {
-                "type": "string",
-                "enum": [
-                    "left",
-                    "middle",
-                    "right",
-                ],
-                "default": "left",
-                "x-label": "Mouse Button",
-                "x-widget": "select",
-            },
-
-            "timeout": {
-                "type": "integer",
-                "minimum": 1000,
-                "maximum": 300000,
-                "x-label": "Timeout (ms)",
-                "description": (
-                    "Optional double-click-specific "
-                    "timeout. If omitted, the browser "
-                    "session default timeout is used."
-                ),
-            },
-
-            "force": {
-                "type": "boolean",
-                "default": False,
-                "x-label": "Force Double Click",
-                "x-widget": "switch",
-                "description": (
-                    "Skip normal actionability checks. "
-                    "Use only when necessary."
-                ),
-            },
-        },
-
-        "required": [
-            "session_id",
-            "selector",
-        ],
-
-        "additionalProperties": False,
-    },
-
-    "output_schema": {
-        "type": "object",
-
-        "properties": {
-
-            "session_id": {
-                "type": "string",
-            },
-
-            "selector": {
-                "type": "string",
-            },
-
-            "status": {
-                "type": "string",
-                "enum": [
-                    "DOUBLE_CLICKED",
-                ],
-            },
-
-            "url": {
-                "type": "string",
-            },
-
-            "title": {
-                "type": "string",
-            },
-
-            "button": {
-                "type": "string",
-            },
-
-            "force": {
-                "type": "boolean",
-            },
-        },
-
-        "required": [
-            "session_id",
-            "selector",
-            "status",
-        ],
-    },
-
 COMPRESS_PDF_ACTIVITY = {
     "activity_key": "compress_pdf",
     "activity_name": "Compress PDF",
@@ -2084,101 +1741,6 @@ COMPRESS_PDF_ACTIVITY = {
     "created_by": None,
 }
 
-BROWSER_CLEAR_TEXT_ACTIVITY = {
-    "activity_key": "browser_clear_text",
-    "activity_name": "Clear Text",
-    "category": "browser",
-    "description": (
-        "Clears text or the current value from an "
-        "element in an existing browser session"
-    ),
-    "version": "1.0",
-    "executor_type": "temporal",
-
-    "input_schema": {
-        "type": "object",
-
-        "properties": {
-
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open. "
-                    "Supports references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
-
-            "selector": {
-                "type": "string",
-                "x-label": "Selector",
-                "x-widget": "text",
-                "description": (
-                    "Playwright selector for the input, "
-                    "textarea, or editable element to clear. "
-                    "For example #username or #password."
-                ),
-            },
-
-            "timeout": {
-                "type": "integer",
-                "minimum": 1000,
-                "maximum": 300000,
-                "x-label": "Timeout (ms)",
-                "description": (
-                    "Optional activity-specific timeout. "
-                    "If omitted, the browser session "
-                    "default timeout is used."
-                ),
-            },
-        },
-
-        "required": [
-            "session_id",
-            "selector",
-        ],
-
-        "additionalProperties": False,
-    },
-
-    "output_schema": {
-        "type": "object",
-
-        "properties": {
-
-            "session_id": {
-                "type": "string",
-            },
-
-            "selector": {
-                "type": "string",
-            },
-
-            "status": {
-                "type": "string",
-                "enum": [
-                    "CLEARED",
-                ],
-            },
-
-            "url": {
-                "type": "string",
-            },
-
-            "title": {
-                "type": "string",
-            },
-        },
-
-        "required": [
-            "session_id",
-            "selector",
-            "status",
-        ],
-    },
-
 PROTECT_PDF_ACTIVITY = {
     "activity_key": "protect_pdf",
     "activity_name": "Protect PDF",
@@ -2206,110 +1768,6 @@ PROTECT_PDF_ACTIVITY = {
     "is_active": True,
     "created_by": None,
 }
-
-BROWSER_GET_TEXT_ACTIVITY = {
-    "activity_key": "browser_get_text",
-    "activity_name": "Get Text",
-    "category": "browser",
-    "description": (
-        "Gets the visible text from an element "
-        "in an existing browser session"
-    ),
-    "version": "1.0",
-    "executor_type": "temporal",
-
-    "input_schema": {
-        "type": "object",
-
-        "properties": {
-
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open. "
-                    "Supports references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
-
-            "selector": {
-                "type": "string",
-                "x-label": "Selector",
-                "x-widget": "text",
-                "description": (
-                    "Playwright selector for the element "
-                    "whose visible text should be retrieved. "
-                    "For example #flash or .message."
-                ),
-            },
-
-            "timeout": {
-                "type": "integer",
-                "minimum": 1000,
-                "maximum": 300000,
-                "x-label": "Timeout (ms)",
-                "description": (
-                    "Optional activity-specific timeout. "
-                    "If omitted, the browser session "
-                    "default timeout is used."
-                ),
-            },
-        },
-
-        "required": [
-            "session_id",
-            "selector",
-        ],
-
-        "additionalProperties": False,
-    },
-
-    "output_schema": {
-        "type": "object",
-
-        "properties": {
-
-            "session_id": {
-                "type": "string",
-            },
-
-            "selector": {
-                "type": "string",
-            },
-
-            "status": {
-                "type": "string",
-                "enum": [
-                    "TEXT_RETRIEVED",
-                ],
-            },
-
-            "text": {
-                "type": "string",
-            },
-
-            "text_length": {
-                "type": "integer",
-            },
-
-            "url": {
-                "type": "string",
-            },
-
-            "title": {
-                "type": "string",
-            },
-        },
-
-        "required": [
-            "session_id",
-            "selector",
-            "status",
-            "text",
-        ],
-    },
 
 UNLOCK_PDF_ACTIVITY = {
     "activity_key": "unlock_pdf",
@@ -2537,11 +1995,6 @@ GET_PDF_METADATA_ACTIVITY = {
     "created_by": None,
 }
 
-
-
-
-
-ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
 DIGITAL_SIGNATURE_ACTIVITY = {
     "activity_key": "digital_signature",
     "activity_name": "Digital Signature",
@@ -2670,44 +2123,600 @@ CREATE_PDF_ACTIVITY = {
     "created_by": None,
 }
 
-ACTIVITIES = [
-    EMAIL_CONNECTION_ACTIVITY,
-    EMAIL_SEND_ACTIVITY,
-    HTTP_API_REQUEST_ACTIVITY,
-    S3_CONNECTION_ACTIVITY,
+BROWSER_FIND_ELEMENT_ACTIVITY = {
+    "activity_key": "browser_find_element",
+    "activity_name": "Find Element",
+    "category": "browser",
+    "description": (
+        "Finds an element in the current browser page "
+        "using CSS, XPath, text, label, placeholder, "
+        "role, test-id, or attribute selectors."
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "session_id": {
+                "type": "string",
+                "x-label": "Browser Session ID",
+                "x-widget": "text",
+                "description": (
+                    "Session ID returned by browser_open. "
+                    "Supports references such as "
+                    "{{open_browser_1.data.session_id}}."
+                ),
+            },
+
+            "target": {
+                "type": "object",
+                "x-label": "Element Target",
+                "x-widget": "selector",
+                "description": (
+                    "Defines how the element should be located."
+                ),
+                "properties": {
+                    "strategy": {
+                        "type": "string",
+                        "enum": [
+                            "css",
+                            "xpath",
+                            "text",
+                            "label",
+                            "placeholder",
+                            "role",
+                            "test_id",
+                            "attribute",
+                        ],
+                        "default": "css",
+                        "x-label": "Selector Strategy",
+                        "x-widget": "select",
+                    },
+
+                    "value": {
+                        "type": "string",
+                        "x-label": "Selector Value",
+                        "x-widget": "text",
+                    },
+
+                    "role": {
+                        "type": "string",
+                        "x-label": "ARIA Role",
+                        "x-widget": "text",
+                    },
+
+                    "name": {
+                        "type": "string",
+                        "x-label": "Accessible Name / Attribute Name",
+                        "x-widget": "text",
+                    },
+                },
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "default": 30000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+            },
+
+            "strict": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Strict Mode",
+                "x-widget": "switch",
+                "description": (
+                    "Requires exactly one matching element."
+                ),
+            },
+
+            "require_visible": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Require Visible",
+                "x-widget": "switch",
+                "description": (
+                    "Fails if the matched element is not visible."
+                ),
+            },
+        },
+
+        "required": [
+            "session_id",
+            "target",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "target": {
+                "type": "object",
+            },
+
+            "matched_count": {
+                "type": "integer",
+            },
+
+            "element": {
+                "type": "object",
+                "properties": {
+                    "tag": {
+                        "type": "string",
+                    },
+                    "id": {
+                        "type": [
+                            "string",
+                            "null",
+                        ],
+                    },
+                    "name": {
+                        "type": [
+                            "string",
+                            "null",
+                        ],
+                    },
+                    "type": {
+                        "type": [
+                            "string",
+                            "null",
+                        ],
+                    },
+                    "role": {
+                        "type": [
+                            "string",
+                            "null",
+                        ],
+                    },
+                    "aria_label": {
+                        "type": [
+                            "string",
+                            "null",
+                        ],
+                    },
+                    "placeholder": {
+                        "type": [
+                            "string",
+                            "null",
+                        ],
+                    },
+                    "text": {
+                        "type": "string",
+                    },
+                    "value": {
+                        "type": [
+                            "string",
+                            "null",
+                        ],
+                    },
+                    "attributes": {
+                        "type": "object",
+                    },
+                },
+            },
+
+            "visible": {
+                "type": "boolean",
+            },
+
+            "enabled": {
+                "type": "boolean",
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "FOUND",
+                ],
+            },
+        },
+
+        "required": [
+            "session_id",
+            "target",
+            "matched_count",
+            "element",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+
+BROWSER_DOUBLE_CLICK_ACTIVITY = {
+    "activity_key": "browser_double_click",
+    "activity_name": "Double Click Element",
+    "category": "browser",
+    "description": (
+        "Double-clicks an element in an existing "
+        "browser session using a Playwright selector"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "properties": {
+
+            "session_id": {
+                "type": "string",
+                "x-label": "Browser Session ID",
+                "x-widget": "text",
+                "description": (
+                    "Session ID returned by browser_open. "
+                    "Supports references such as "
+                    "{{open_browser_1.data.session_id}}."
+                ),
+            },
+
+            "selector": {
+                "type": "string",
+                "x-label": "Selector",
+                "x-widget": "text",
+                "description": (
+                    "Playwright selector for the element "
+                    "to double click, for example "
+                    "#file-row or "
+                    ".file-item."
+                ),
+            },
+
+            "button": {
+                "type": "string",
+                "enum": [
+                    "left",
+                    "middle",
+                    "right",
+                ],
+                "default": "left",
+                "x-label": "Mouse Button",
+                "x-widget": "select",
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "x-label": "Timeout (ms)",
+                "description": (
+                    "Optional double-click-specific "
+                    "timeout. If omitted, the browser "
+                    "session default timeout is used."
+                ),
+            },
+
+            "force": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Force Double Click",
+                "x-widget": "switch",
+                "description": (
+                    "Skip normal actionability checks. "
+                    "Use only when necessary."
+                ),
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "DOUBLE_CLICKED",
+                ],
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+
+            "button": {
+                "type": "string",
+            },
+
+            "force": {
+                "type": "boolean",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BROWSER_CLEAR_TEXT_ACTIVITY = {
+    "activity_key": "browser_clear_text",
+    "activity_name": "Clear Text",
+    "category": "browser",
+    "description": (
+        "Clears text or the current value from an "
+        "element in an existing browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "properties": {
+
+            "session_id": {
+                "type": "string",
+                "x-label": "Browser Session ID",
+                "x-widget": "text",
+                "description": (
+                    "Session ID returned by browser_open. "
+                    "Supports references such as "
+                    "{{open_browser_1.data.session_id}}."
+                ),
+            },
+
+            "selector": {
+                "type": "string",
+                "x-label": "Selector",
+                "x-widget": "text",
+                "description": (
+                    "Playwright selector for the input, "
+                    "textarea, or editable element to clear. "
+                    "For example #username or #password."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "x-label": "Timeout (ms)",
+                "description": (
+                    "Optional activity-specific timeout. "
+                    "If omitted, the browser session "
+                    "default timeout is used."
+                ),
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "CLEARED",
+                ],
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BROWSER_GET_TEXT_ACTIVITY = {
+    "activity_key": "browser_get_text",
+    "activity_name": "Get Text",
+    "category": "browser",
+    "description": (
+        "Gets the visible text from an element "
+        "in an existing browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "properties": {
+
+            "session_id": {
+                "type": "string",
+                "x-label": "Browser Session ID",
+                "x-widget": "text",
+                "description": (
+                    "Session ID returned by browser_open. "
+                    "Supports references such as "
+                    "{{open_browser_1.data.session_id}}."
+                ),
+            },
+
+            "selector": {
+                "type": "string",
+                "x-label": "Selector",
+                "x-widget": "text",
+                "description": (
+                    "Playwright selector for the element "
+                    "whose visible text should be retrieved. "
+                    "For example #flash or .message."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "x-label": "Timeout (ms)",
+                "description": (
+                    "Optional activity-specific timeout. "
+                    "If omitted, the browser session "
+                    "default timeout is used."
+                ),
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "TEXT_RETRIEVED",
+                ],
+            },
+
+            "text": {
+                "type": "string",
+            },
+
+            "text_length": {
+                "type": "integer",
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "status",
+            "text",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
     S3_UPLOAD_ACTIVITY,
     S3_DOWNLOAD_ACTIVITY,
     S3_LIST_OBJECTS_ACTIVITY,
     S3_DELETE_OBJECT_ACTIVITY,
+    S3_PRESIGNED_URL_ACTIVITY,
     S3_GET_OBJECT_ACTIVITY,
     S3_COPY_OBJECT_ACTIVITY, 
+    #Browser activities
     BROWSER_OPEN_ACTIVITY, BROWSER_NAVIGATE_ACTIVITY, BROWSER_CLICK_ACTIVITY, 
     BROWSER_TYPE_ACTIVITY, BROWSER_FIND_ELEMENT_ACTIVITY, BROWSER_DOUBLE_CLICK_ACTIVITY,
-    BROWSER_CLEAR_TEXT_ACTIVITY, BROWSER_GET_TEXT_ACTIVITY, ]
-    S3_COPY_OBJECT_ACTIVITY,
-    # PDF Activities
+    BROWSER_CLEAR_TEXT_ACTIVITY, BROWSER_GET_TEXT_ACTIVITY,
+    #PDF activties
     MERGE_PDF_ACTIVITY,
-    SPLIT_PDF_ACTIVITY,
-    ROTATE_PDF_ACTIVITY,
-    DELETE_PAGES_ACTIVITY,
-    ADD_PAGES_ACTIVITY,
-    COMPRESS_PDF_ACTIVITY,
-    PROTECT_PDF_ACTIVITY,
-    UNLOCK_PDF_ACTIVITY,
-    CONVERT_PDF_ACTIVITY,
-    PDF_TO_WORD_ACTIVITY,
-    PDF_TO_EXCEL_ACTIVITY,
-    PDF_TO_IMAGE_ACTIVITY,
-    WORD_TO_PDF_ACTIVITY,
-    SEARCH_PDF_ACTIVITY,
-    GET_PDF_METADATA_ACTIVITY,
-    DIGITAL_SIGNATURE_ACTIVITY,
-    WATERMARK_PDF_ACTIVITY,
-    STAMP_PDF_ACTIVITY,
-    CREATE_PDF_ACTIVITY,
-    S3_PRESIGNED_URL_ACTIVITY,
-    EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, BROWSER_OPEN_ACTIVITY, 
-    BROWSER_NAVIGATE_ACTIVITY, BROWSER_CLICK_ACTIVITY, BROWSER_TYPE_ACTIVITY]
+        SPLIT_PDF_ACTIVITY,
+        ROTATE_PDF_ACTIVITY,
+        DELETE_PAGES_ACTIVITY,
+        ADD_PAGES_ACTIVITY,
+        COMPRESS_PDF_ACTIVITY,
+        PROTECT_PDF_ACTIVITY,
+        UNLOCK_PDF_ACTIVITY,
+        CONVERT_PDF_ACTIVITY,
+        PDF_TO_WORD_ACTIVITY,
+        PDF_TO_EXCEL_ACTIVITY,
+        PDF_TO_IMAGE_ACTIVITY,
+        WORD_TO_PDF_ACTIVITY,
+        SEARCH_PDF_ACTIVITY,
+        GET_PDF_METADATA_ACTIVITY,
+        DIGITAL_SIGNATURE_ACTIVITY,
+        WATERMARK_PDF_ACTIVITY,
+        STAMP_PDF_ACTIVITY,
+        CREATE_PDF_ACTIVITY,]
 
 # ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
 #     S3_UPLOAD_ACTIVITY,

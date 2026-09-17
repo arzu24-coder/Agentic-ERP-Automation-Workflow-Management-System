@@ -118,6 +118,8 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "watermark_pdf": WatermarkPdfActivity,
     "stamp_pdf": StampPdfActivity,
     "create_pdf": CreatePdfActivity,
+
+    #Browser
     "browser_open": BrowserOpenActivity,
     "browser_navigate": BrowserNavigateActivity,
     "browser_click": BrowserClickActivity,
