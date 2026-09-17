@@ -62,6 +62,11 @@ from app.activities.browser_activities.browser_open import BrowserOpenActivity
 from app.activities.browser_activities.browser_navigate import BrowserNavigateActivity
 from app.activities.browser_activities.browser_click import BrowserClickActivity
 from app.activities.browser_activities.browser_type import BrowserTypeActivity
+from app.activities.browser_activities.browser_find_element import BrowserFindElementActivity
+from app.activities.browser_activities.browser_double_click import BrowserDoubleClickActivity
+from app.activities.browser_activities.browser_clear_text import BrowserClearTextActivity
+from app.activities.browser_activities.browser_get_text import BrowserGetTextActivity
+
 
 
 ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
@@ -117,6 +122,11 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "browser_navigate": BrowserNavigateActivity,
     "browser_click": BrowserClickActivity,
     "browser_type": BrowserTypeActivity,
+    "browser_find_element": BrowserFindElementActivity,
+    "browser_double_click": BrowserDoubleClickActivity,
+    "browser_clear_text": BrowserClearTextActivity,
+    "browser_get_text": BrowserGetTextActivity,
+    
 }
 
 
