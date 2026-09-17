@@ -1556,6 +1556,129 @@ BROWSER_TYPE_ACTIVITY = {
     "created_by": None,
 }
 
+# ---------------------------------------------------------------------------
+# PDF Activities
+# ---------------------------------------------------------------------------
+
+MERGE_PDF_ACTIVITY = {
+    "activity_key": "merge_pdf",
+    "activity_name": "Merge PDF",
+    "category": "pdf",
+    "description": "Merge multiple PDF files into one PDF while preserving order.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "files": {
+                "type": "array",
+                "items": {"type": "string"},
+                "x-label": "Input Files",
+            },
+            "output_filename": {
+                "type": "string",
+                "x-label": "Output Filename",
+            },
+        },
+        "required": ["files"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "file": {"type": "string"},
+            "total_pages": {"type": "integer"},
+        },
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+SPLIT_PDF_ACTIVITY = {
+    "activity_key": "split_pdf",
+    "activity_name": "Split PDF",
+    "category": "pdf",
+    "description": "Split one PDF into multiple single-page or selected-page PDFs.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Input PDF"},
+            "pages": {"type": "array", "items": {"type": "integer"}, "x-label": "Pages (optional)"},
+        },
+        "required": ["file"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "files": {"type": "array", "items": {"type": "string"}},
+        },
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+ROTATE_PDF_ACTIVITY = {
+    "activity_key": "rotate_pdf",
+    "activity_name": "Rotate PDF",
+    "category": "pdf",
+    "description": "Rotate all or specific pages of a PDF by 90, 180, or 270 degrees.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Input PDF"},
+            "angle": {"type": "integer", "enum": [90, 180, 270], "x-label": "Angle"},
+            "pages": {"type": "string", "x-label": "Pages ('all' or array of numbers)"},
+            "output_filename": {"type": "string", "x-label": "Output Filename"},
+        },
+        "required": ["file", "angle"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "file": {"type": "string"},
+        },
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+DELETE_PAGES_ACTIVITY = {
+    "activity_key": "delete_pages",
+    "activity_name": "Delete Pages",
+    "category": "pdf",
+    "description": "Delete specified pages from a PDF and return modified file.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Input PDF"},
+            "pages": {"type": "array", "items": {"type": "integer"}, "x-label": "Pages to Delete"},
+            "output_filename": {"type": "string", "x-label": "Output Filename"},
+        },
+        "required": ["file", "pages"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "file": {"type": "string"},
+            "remaining_pages": {"type": "integer"},
+        },
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
 
 BROWSER_FIND_ELEMENT_ACTIVITY = {
     "activity_key": "browser_find_element",
@@ -1772,6 +1895,32 @@ BROWSER_FIND_ELEMENT_ACTIVITY = {
         ],
     },
 
+ADD_PAGES_ACTIVITY = {
+    "activity_key": "add_pages",
+    "activity_name": "Add Pages",
+    "category": "pdf",
+    "description": "Add or append pages from another PDF into an existing PDF.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Target PDF"},
+            "source_file": {"type": "string", "x-label": "Source PDF"},
+            "source_pages": {"type": "array", "items": {"type": "integer"}, "x-label": "Source Pages"},
+            "position": {"type": "string", "x-label": "Position ('beginning', 'end', or page number)"},
+            "output_filename": {"type": "string", "x-label": "Output Filename"},
+        },
+        "required": ["file", "source_file"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "file": {"type": "string"},
+            "total_pages": {"type": "integer"},
+        },
+    },
     "config_schema": None,
     "is_active": True,
     "created_by": None,
@@ -1905,6 +2054,31 @@ BROWSER_DOUBLE_CLICK_ACTIVITY = {
         ],
     },
 
+COMPRESS_PDF_ACTIVITY = {
+    "activity_key": "compress_pdf",
+    "activity_name": "Compress PDF",
+    "category": "pdf",
+    "description": "Compress PDF file by compressing content streams and removing duplicate objects.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Input PDF"},
+            "compression": {"type": "string", "enum": ["low", "medium", "high"], "x-label": "Compression Level"},
+            "output_filename": {"type": "string", "x-label": "Output Filename"},
+        },
+        "required": ["file"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "file": {"type": "string"},
+            "original_size": {"type": "integer"},
+            "compressed_size": {"type": "integer"},
+        },
+    },
     "config_schema": None,
     "is_active": True,
     "created_by": None,
@@ -2005,6 +2179,29 @@ BROWSER_CLEAR_TEXT_ACTIVITY = {
         ],
     },
 
+PROTECT_PDF_ACTIVITY = {
+    "activity_key": "protect_pdf",
+    "activity_name": "Protect PDF",
+    "category": "pdf",
+    "description": "Encrypt a PDF file with password protection.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Input PDF"},
+            "password": {"type": "string", "x-label": "Password", "x-widget": "password"},
+            "output_filename": {"type": "string", "x-label": "Output Filename"},
+        },
+        "required": ["file", "password"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "file": {"type": "string"},
+        },
+    },
     "config_schema": None,
     "is_active": True,
     "created_by": None,
@@ -2114,6 +2311,227 @@ BROWSER_GET_TEXT_ACTIVITY = {
         ],
     },
 
+UNLOCK_PDF_ACTIVITY = {
+    "activity_key": "unlock_pdf",
+    "activity_name": "Unlock PDF",
+    "category": "pdf",
+    "description": "Remove password protection from an encrypted PDF.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Input PDF"},
+            "password": {"type": "string", "x-label": "Password", "x-widget": "password"},
+            "output_filename": {"type": "string", "x-label": "Output Filename"},
+        },
+        "required": ["file", "password"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "file": {"type": "string"},
+        },
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+CONVERT_PDF_ACTIVITY = {
+    "activity_key": "convert_pdf",
+    "activity_name": "Convert PDF",
+    "category": "pdf",
+    "description": "Convert a PDF into other document formats (docx, xlsx, image, txt).",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Input PDF"},
+            "target_format": {"type": "string", "enum": ["docx", "xlsx", "image", "txt"], "x-label": "Target Format"},
+            "output_filename": {"type": "string", "x-label": "Output Filename"},
+        },
+        "required": ["file", "target_format"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "file": {"type": "string"},
+            "target_format": {"type": "string"},
+        },
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+PDF_TO_WORD_ACTIVITY = {
+    "activity_key": "pdf_to_word",
+    "activity_name": "PDF to Word",
+    "category": "pdf",
+    "description": "Convert PDF document content into a Microsoft Word (.docx) document.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Input PDF"},
+            "output_filename": {"type": "string", "x-label": "Output Filename"},
+        },
+        "required": ["file"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "file": {"type": "string"},
+            "pages_converted": {"type": "integer"},
+        },
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+PDF_TO_EXCEL_ACTIVITY = {
+    "activity_key": "pdf_to_excel",
+    "activity_name": "PDF to Excel",
+    "category": "pdf",
+    "description": "Extract tabular and structured data from a PDF into an Excel (.xlsx) file.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Input PDF"},
+            "output_filename": {"type": "string", "x-label": "Output Filename"},
+        },
+        "required": ["file"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "file": {"type": "string"},
+            "sheets_created": {"type": "integer"},
+        },
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+PDF_TO_IMAGE_ACTIVITY = {
+    "activity_key": "pdf_to_image",
+    "activity_name": "PDF to Image",
+    "category": "pdf",
+    "description": "Render PDF pages into image files (PNG or JPEG).",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Input PDF"},
+            "format": {"type": "string", "enum": ["png", "jpg"], "x-label": "Format"},
+            "dpi": {"type": "integer", "x-label": "DPI (resolution)"},
+            "pages": {"type": "string", "x-label": "Pages ('all' or array of numbers)"},
+        },
+        "required": ["file"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "files": {"type": "array", "items": {"type": "string"}},
+            "count": {"type": "integer"},
+        },
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+WORD_TO_PDF_ACTIVITY = {
+    "activity_key": "word_to_pdf",
+    "activity_name": "Word to PDF",
+    "category": "pdf",
+    "description": "Convert Microsoft Word (.docx) document into a standard PDF.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Input Word Document (.docx)"},
+            "output_filename": {"type": "string", "x-label": "Output Filename"},
+        },
+        "required": ["file"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "file": {"type": "string"},
+        },
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+SEARCH_PDF_ACTIVITY = {
+    "activity_key": "search_pdf",
+    "activity_name": "Search PDF",
+    "category": "pdf",
+    "description": "Search text within a PDF and return matching pages and contextual snippets.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Input PDF"},
+            "query": {"type": "string", "x-label": "Search Query"},
+            "case_sensitive": {"type": "boolean", "x-label": "Case Sensitive"},
+        },
+        "required": ["file", "query"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "found": {"type": "boolean"},
+            "total_matches": {"type": "integer"},
+            "matches": {"type": "array", "items": {"type": "object"}},
+        },
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+GET_PDF_METADATA_ACTIVITY = {
+    "activity_key": "get_pdf_metadata",
+    "activity_name": "Get PDF Metadata",
+    "category": "pdf",
+    "description": "Retrieve document metadata properties from a PDF file.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Input PDF"},
+        },
+        "required": ["file"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "metadata": {"type": "object"},
+        },
+    },
     "config_schema": None,
     "is_active": True,
     "created_by": None,
@@ -2124,16 +2542,181 @@ BROWSER_GET_TEXT_ACTIVITY = {
 
 
 ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
+DIGITAL_SIGNATURE_ACTIVITY = {
+    "activity_key": "digital_signature",
+    "activity_name": "Digital Signature",
+    "category": "pdf",
+    "description": "Cryptographically sign a PDF document using an RSA or ECDSA private key.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Input PDF"},
+            "private_key": {"type": "string", "x-label": "Private Key (PEM or path)", "x-widget": "password"},
+            "passphrase": {"type": "string", "x-label": "Passphrase (optional)", "x-widget": "password"},
+            "output_filename": {"type": "string", "x-label": "Output Filename"},
+        },
+        "required": ["file", "private_key"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "file": {"type": "string"},
+            "signature_file": {"type": "string"},
+            "signature": {"type": "string"},
+            "algorithm": {"type": "string"},
+            "document_hash": {"type": "string"},
+        },
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+WATERMARK_PDF_ACTIVITY = {
+    "activity_key": "watermark_pdf",
+    "activity_name": "Watermark PDF",
+    "category": "pdf",
+    "description": "Apply a text watermark across PDF pages with customizable opacity and rotation.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Input PDF"},
+            "text": {"type": "string", "x-label": "Watermark Text"},
+            "opacity": {"type": "number", "x-label": "Opacity (0.1 - 1.0)"},
+            "rotation": {"type": "number", "x-label": "Rotation (degrees)"},
+            "font_size": {"type": "integer", "x-label": "Font Size"},
+            "pages": {"type": "string", "x-label": "Pages ('all' or array)"},
+            "output_filename": {"type": "string", "x-label": "Output Filename"},
+        },
+        "required": ["file", "text"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "file": {"type": "string"},
+        },
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+STAMP_PDF_ACTIVITY = {
+    "activity_key": "stamp_pdf",
+    "activity_name": "Stamp PDF",
+    "category": "pdf",
+    "description": "Apply an approval or status stamp with border to a PDF page.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "file": {"type": "string", "x-label": "Input PDF"},
+            "text": {"type": "string", "x-label": "Stamp Text (e.g. APPROVED)"},
+            "page": {"type": "integer", "x-label": "Page Number (1-indexed)"},
+            "position": {"type": "string", "enum": ["top-right", "top-left", "bottom-right", "bottom-left", "center"], "x-label": "Position"},
+            "color": {"type": "string", "enum": ["red", "blue", "green", "black"], "x-label": "Color"},
+            "date": {"type": "string", "x-label": "Date Stamp"},
+            "output_filename": {"type": "string", "x-label": "Output Filename"},
+        },
+        "required": ["file", "text"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "file": {"type": "string"},
+            "stamped_page": {"type": "integer"},
+        },
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+CREATE_PDF_ACTIVITY = {
+    "activity_key": "create_pdf",
+    "activity_name": "Create PDF",
+    "category": "pdf",
+    "description": "Generate a new PDF document from structured text content.",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string", "x-label": "Document Title"},
+            "content": {"type": "string", "x-label": "Body Content"},
+            "page_size": {"type": "string", "enum": ["A4", "LETTER"], "x-label": "Page Size"},
+            "author": {"type": "string", "x-label": "Author"},
+            "output_filename": {"type": "string", "x-label": "Output Filename"},
+        },
+        "required": [],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "file": {"type": "string"},
+        },
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+ACTIVITIES = [
+    EMAIL_CONNECTION_ACTIVITY,
+    EMAIL_SEND_ACTIVITY,
+    HTTP_API_REQUEST_ACTIVITY,
+    S3_CONNECTION_ACTIVITY,
     S3_UPLOAD_ACTIVITY,
     S3_DOWNLOAD_ACTIVITY,
     S3_LIST_OBJECTS_ACTIVITY,
     S3_DELETE_OBJECT_ACTIVITY,
-    S3_PRESIGNED_URL_ACTIVITY,
     S3_GET_OBJECT_ACTIVITY,
     S3_COPY_OBJECT_ACTIVITY, 
     BROWSER_OPEN_ACTIVITY, BROWSER_NAVIGATE_ACTIVITY, BROWSER_CLICK_ACTIVITY, 
     BROWSER_TYPE_ACTIVITY, BROWSER_FIND_ELEMENT_ACTIVITY, BROWSER_DOUBLE_CLICK_ACTIVITY,
     BROWSER_CLEAR_TEXT_ACTIVITY, BROWSER_GET_TEXT_ACTIVITY, ]
+    S3_COPY_OBJECT_ACTIVITY,
+    # PDF Activities
+    MERGE_PDF_ACTIVITY,
+    SPLIT_PDF_ACTIVITY,
+    ROTATE_PDF_ACTIVITY,
+    DELETE_PAGES_ACTIVITY,
+    ADD_PAGES_ACTIVITY,
+    COMPRESS_PDF_ACTIVITY,
+    PROTECT_PDF_ACTIVITY,
+    UNLOCK_PDF_ACTIVITY,
+    CONVERT_PDF_ACTIVITY,
+    PDF_TO_WORD_ACTIVITY,
+    PDF_TO_EXCEL_ACTIVITY,
+    PDF_TO_IMAGE_ACTIVITY,
+    WORD_TO_PDF_ACTIVITY,
+    SEARCH_PDF_ACTIVITY,
+    GET_PDF_METADATA_ACTIVITY,
+    DIGITAL_SIGNATURE_ACTIVITY,
+    WATERMARK_PDF_ACTIVITY,
+    STAMP_PDF_ACTIVITY,
+    CREATE_PDF_ACTIVITY,
+    S3_PRESIGNED_URL_ACTIVITY,
+    EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, BROWSER_OPEN_ACTIVITY, 
+    BROWSER_NAVIGATE_ACTIVITY, BROWSER_CLICK_ACTIVITY, BROWSER_TYPE_ACTIVITY]
+
+# ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
+#     S3_UPLOAD_ACTIVITY,
+#     S3_DOWNLOAD_ACTIVITY,
+#     S3_LIST_OBJECTS_ACTIVITY,
+#     S3_DELETE_OBJECT_ACTIVITY,
+#     S3_GET_OBJECT_ACTIVITY,
+#     S3_COPY_OBJECT_ACTIVITY, 
+#     BROWSER_OPEN_ACTIVITY, BROWSER_NAVIGATE_ACTIVITY, BROWSER_CLICK_ACTIVITY, BROWSER_TYPE_ACTIVITY]
 
 
 
@@ -2147,9 +2730,17 @@ async def seed() -> None:
             )
 
             if existing is not None:
-                for field, value in data.items():
-                    setattr(existing, field, value)
-                print(f"Updated: {data['activity_key']}")
+                changed_fields = [
+                    field for field, value in data.items()
+                    if getattr(existing, field) != value
+                ]
+
+                if changed_fields:
+                    for field in changed_fields:
+                        setattr(existing, field, data[field])
+                    print(f"Updated: {data['activity_key']} (changed: {', '.join(changed_fields)})")
+                else:
+                    print(f"Unchanged: {data['activity_key']}")
             else:
                 db.add(WorkflowActivity(**data))
                 print(f"Created: {data['activity_key']}")

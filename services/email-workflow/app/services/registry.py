@@ -39,6 +39,25 @@ from app.activities.s3 import (
     S3UploadActivity,
 )
 from app.activities.http_request import HttpApiRequestActivity
+from app.activities.pdf_activities.add_pages import AddPagesActivity
+from app.activities.pdf_activities.compress_pdf import CompressPdfActivity
+from app.activities.pdf_activities.convert_pdf import ConvertPdfActivity
+from app.activities.pdf_activities.create_pdf import CreatePdfActivity
+from app.activities.pdf_activities.delete_pages import DeletePagesActivity
+from app.activities.pdf_activities.digital_signature import DigitalSignatureActivity
+from app.activities.pdf_activities.get_pdf_metadata import GetPdfMetadataActivity
+from app.activities.pdf_activities.merge_pdf import MergePdfActivity
+from app.activities.pdf_activities.pdf_to_excel import PdfToExcelActivity
+from app.activities.pdf_activities.pdf_to_image import PdfToImageActivity
+from app.activities.pdf_activities.pdf_to_word import PdfToWordActivity
+from app.activities.pdf_activities.protect_pdf import ProtectPdfActivity
+from app.activities.pdf_activities.rotate_pdf import RotatePdfActivity
+from app.activities.pdf_activities.search_pdf import SearchPdfActivity
+from app.activities.pdf_activities.split_pdf import SplitPdfActivity
+from app.activities.pdf_activities.stamp_pdf import StampPdfActivity
+from app.activities.pdf_activities.unlock_pdf import UnlockPdfActivity
+from app.activities.pdf_activities.watermark_pdf import WatermarkPdfActivity
+from app.activities.pdf_activities.word_to_pdf import WordToPdfActivity
 from app.activities.browser_activities.browser_open import BrowserOpenActivity 
 from app.activities.browser_activities.browser_navigate import BrowserNavigateActivity
 from app.activities.browser_activities.browser_click import BrowserClickActivity
@@ -79,6 +98,26 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "s3_get_object": S3GetObjectActivity,
     "s3_copy_object": S3CopyObjectActivity,
 
+    # PDF Activities
+    "merge_pdf": MergePdfActivity,
+    "split_pdf": SplitPdfActivity,
+    "rotate_pdf": RotatePdfActivity,
+    "delete_pages": DeletePagesActivity,
+    "add_pages": AddPagesActivity,
+    "compress_pdf": CompressPdfActivity,
+    "protect_pdf": ProtectPdfActivity,
+    "unlock_pdf": UnlockPdfActivity,
+    "convert_pdf": ConvertPdfActivity,
+    "pdf_to_word": PdfToWordActivity,
+    "pdf_to_excel": PdfToExcelActivity,
+    "pdf_to_image": PdfToImageActivity,
+    "word_to_pdf": WordToPdfActivity,
+    "search_pdf": SearchPdfActivity,
+    "get_pdf_metadata": GetPdfMetadataActivity,
+    "digital_signature": DigitalSignatureActivity,
+    "watermark_pdf": WatermarkPdfActivity,
+    "stamp_pdf": StampPdfActivity,
+    "create_pdf": CreatePdfActivity,
     "browser_open": BrowserOpenActivity,
     "browser_navigate": BrowserNavigateActivity,
     "browser_click": BrowserClickActivity,
