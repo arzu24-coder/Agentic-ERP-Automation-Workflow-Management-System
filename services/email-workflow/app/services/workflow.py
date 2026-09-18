@@ -7,6 +7,14 @@ import uuid
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import SQLAlchemyError, IntegrityError
+
+from docforensic_common.exceptions.http import (
+    InternalServerErrorException,
+    NotFoundException,
+    BadRequestException,
+    ConflictException,
+)
 
 from app.config import logger, settings
 from app.models.execution import WorkflowExecution
@@ -19,67 +27,220 @@ from app.services.registry import registered_types
 
 async def list_workflows(db: AsyncSession) -> list[Workflow]:
     """Return all workflows, newest first."""
-    result = await db.execute(select(Workflow).order_by(Workflow.created_at.desc()))
-    return list(result.scalars().all())
+    try:
+        result = await db.execute(select(Workflow).order_by(Workflow.created_at.desc()))
+
+        return list(result.scalars().all())
+
+    except SQLAlchemyError:
+        logger.exception(
+            "Database error while retrieving workflow list"
+        )
+
+        raise InternalServerErrorException(
+            message="Unable to retrieve workflows",
+            detail="An error occurred while retrieving workflows.",
+        )
 
 
 async def get_workflow_by_id(db: AsyncSession, workflow_id: int) -> Workflow:
     """Return a single workflow, raising 404 if it doesn't exist."""
-    result = await db.execute(select(Workflow).where(Workflow.id == workflow_id))
-    workflow = result.scalar_one_or_none()
+    try:
+        result = await db.execute(select(Workflow).where(Workflow.id == workflow_id))
+        workflow = result.scalar_one_or_none()
 
-    if not workflow:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workflow not found")
+    except SQLAlchemyError:
+        logger.exception(
+            "Database error while retrieving workflow: %s",
+            workflow_id,
+        )
+
+        raise InternalServerErrorException(
+            message="Unable to retrieve workflow",
+            detail="An error occurred while retrieving the workflow.",
+        )
+
+    if workflow is None:
+        raise NotFoundException(
+            message="Workflow not found",
+            detail=f"Workflow with ID '{workflow_id}' was not found.",
+        )
 
     return workflow
 
 
 def _validate_or_400(workflow_json: dict) -> list[str]:
     try:
-        return validate_workflow_definition(workflow_json, registered_types())
+        return validate_workflow_definition(
+            workflow_json,
+            registered_types(),
+        )   
+
     except WorkflowValidationError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise BadRequestException(
+            message="Invalid workflow definition",
+            detail=str(exc),
+        ) from exc
 
 
-async def create_workflow(db: AsyncSession, workflow: WorkflowCreate) -> Workflow:
-    """Create a generic workflow after validating name uniqueness and the graph itself."""
-    result = await db.execute(
-        select(Workflow).where(Workflow.workflow_name == workflow.workflow_name)
-    )
-    if result.scalar_one_or_none():
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Workflow with name '{workflow.workflow_name}' already exists.",
+async def create_workflow(
+    db: AsyncSession,
+    workflow: WorkflowCreate,
+) -> Workflow:
+    """Create a generic workflow after validating name uniqueness and graph."""
+
+    try:
+        # Check whether workflow with the same name already exists.
+        result = await db.execute(
+            select(Workflow).where(
+                Workflow.workflow_name == workflow.workflow_name
+            )
         )
 
-    _validate_or_400(workflow.workflow_json)
+        existing_workflow = result.scalar_one_or_none()
 
-    new_workflow = Workflow(
-        workflow_name=workflow.workflow_name,
-        description=workflow.description,
-        workflow_json=workflow.workflow_json,
-        status=workflow.status,
-        version=1,
-        created_by=workflow.created_by,
-    )
+        if existing_workflow:
+            raise ConflictException(
+                message="Workflow already exists",
+                detail=(
+                    f"Workflow with name "
+                    f"'{workflow.workflow_name}' already exists."
+                ),
+            )
 
-    db.add(new_workflow)
-    await db.commit()
-    await db.refresh(new_workflow)
+        # Validate workflow definition.
+        try:
+            validate_workflow_definition(
+                workflow.workflow_json,
+                registered_types(),
+            )
+        except WorkflowValidationError as exc:
+            raise BadRequestException(
+                message="Invalid workflow definition",
+                detail=str(exc),
+            ) from exc
 
-    return new_workflow
+        # Create workflow object.
+        new_workflow = Workflow(
+            workflow_name=workflow.workflow_name,
+            description=workflow.description,
+            workflow_json=workflow.workflow_json,
+            status=workflow.status,
+            version=1,
+            created_by=workflow.created_by,
+        )
+
+        db.add(new_workflow)
+
+        # Save workflow.
+        await db.commit()
+
+        # Load generated fields such as ID and timestamps.
+        await db.refresh(new_workflow)
+
+        return new_workflow
+
+    except ConflictException:
+        # Business-level duplicate error.
+        raise
+
+    except BadRequestException:
+        # Workflow definition validation error.
+        raise
+
+    except IntegrityError:
+        # Handles DB-level unique/foreign-key constraint violations.
+        await db.rollback()
+
+        logger.exception(
+            "Integrity error while creating workflow: %s",
+            workflow.workflow_name,
+        )
+
+        raise ConflictException(
+            message="Workflow already exists",
+            detail=(
+                f"Workflow with name "
+                f"'{workflow.workflow_name}' "
+                f"already exists."
+            ),
+        )
+
+    except SQLAlchemyError:
+        # Handles other database errors.
+        await db.rollback()
+
+        logger.exception(
+            "Database error while creating workflow: %s",
+            workflow.workflow_name,
+        )
+
+        raise InternalServerErrorException(
+            message="Unable to create workflow",
+            detail="An error occurred while creating the workflow.",
+        )
 
 
-async def run_workflow(db: AsyncSession, workflow_id: int) -> RunWorkflowResponse:
-    """Validate, persist an execution record, and start the Temporal DynamicWorkflow."""
-    # Imported lazily so importing this module never requires a Temporal connection.
+async def run_workflow(
+    db: AsyncSession,
+    workflow_id: int,
+) -> RunWorkflowResponse:
+    """Validate, persist an execution record, and start Temporal workflow."""
+
+    # Imported lazily so importing this module never requires
+    # a Temporal connection.
     from app.temporal.client import get_temporal_client
 
-    workflow = await get_workflow_by_id(db, workflow_id)
-    _validate_or_400(workflow.workflow_json)
+    # ---------------------------------------------------------
+    # Get workflow
+    # ---------------------------------------------------------
+    try:
+        result = await db.execute(
+            select(Workflow).where(
+                Workflow.id == workflow_id
+            )
+        )
 
+        workflow = result.scalar_one_or_none()
+
+    except SQLAlchemyError:
+        logger.exception(
+            "Database error while retrieving workflow for run: %s",
+            workflow_id,
+        )
+
+        raise InternalServerErrorException(
+            message="Unable to retrieve workflow",
+            detail="An error occurred while retrieving the workflow.",
+        )
+
+    if workflow is None:
+        raise NotFoundException(
+            message="Workflow not found",
+            detail=f"Workflow with ID '{workflow_id}' was not found.",
+        )
+
+    # ---------------------------------------------------------
+    # Validate workflow definition
+    # ---------------------------------------------------------
+    try:
+        validate_workflow_definition(
+            workflow.workflow_json,
+            registered_types(),
+        )
+    except WorkflowValidationError as exc:
+        raise BadRequestException(
+            message="Invalid workflow definition",
+            detail=str(exc),
+        ) from exc
+
+    # ---------------------------------------------------------
+    # Create execution
+    # ---------------------------------------------------------
     execution_key = f"exec_{uuid.uuid4().hex[:12]}"
-    temporal_workflow_id = f"workflow_{workflow_id}_{execution_key}"
+    temporal_workflow_id = (
+        f"workflow_{workflow_id}_{execution_key}"
+    )
 
     execution = WorkflowExecution(
         execution_key=execution_key,
@@ -89,14 +250,56 @@ async def run_workflow(db: AsyncSession, workflow_id: int) -> RunWorkflowRespons
         status="PENDING",
         input_data=workflow.workflow_json,
     )
-    db.add(execution)
-    await db.commit()
-    await db.refresh(execution)
-
-    logger.info("[WORKFLOW] starting workflow", workflow_id=workflow_id, execution_id=execution_key)
 
     try:
+        db.add(execution)
+
+        await db.commit()
+        await db.refresh(execution)
+
+    except IntegrityError:
+        await db.rollback()
+
+        logger.exception(
+            "Integrity error while creating execution "
+            "for workflow: %s",
+            workflow_id,
+        )
+
+        raise ConflictException(
+            message="Execution already exists",
+            detail="Unable to create a duplicate workflow execution.",
+        )
+
+    except SQLAlchemyError:
+        await db.rollback()
+
+        logger.exception(
+            "Database error while creating execution "
+            "for workflow: %s",
+            workflow_id,
+        )
+
+        raise InternalServerErrorException(
+            message="Unable to create workflow execution",
+            detail=(
+                "An error occurred while creating "
+                "the workflow execution."
+            ),
+        )
+
+    logger.info(
+        "[WORKFLOW] starting workflow",
+        workflow_id=workflow_id,
+        execution_id=execution_key,
+    )
+
+    # ---------------------------------------------------------
+    # Start Temporal workflow
+    # ---------------------------------------------------------
+    try:
         client = await get_temporal_client()
+
         handle = await client.start_workflow(
             "DynamicWorkflow",
             {
@@ -107,18 +310,58 @@ async def run_workflow(db: AsyncSession, workflow_id: int) -> RunWorkflowRespons
             id=temporal_workflow_id,
             task_queue=settings.temporal_task_queue,
         )
+
     except Exception as exc:
+        logger.exception(
+            "Failed to start Temporal workflow: %s",
+            temporal_workflow_id,
+        )
+
         execution.status = "FAILED"
-        execution.error = f"Failed to start Temporal workflow: {exc}"
-        await db.commit()
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Could not start Temporal workflow: {exc}",
+        execution.error = (
+            f"Failed to start Temporal workflow: {exc}"
+        )
+
+        try:
+            await db.commit()
+
+        except SQLAlchemyError:
+            await db.rollback()
+
+            logger.exception(
+                "Failed to update execution status to FAILED: %s",
+                execution_key,
+            )
+
+        raise InternalServerErrorException(
+            message="Unable to start workflow",
+            detail="The workflow execution could not be started.",
         ) from exc
 
+    # ---------------------------------------------------------
+    # Update execution to RUNNING
+    # ---------------------------------------------------------
     execution.status = "RUNNING"
     execution.temporal_run_id = handle.first_execution_run_id
-    await db.commit()
+
+    try:
+        await db.commit()
+
+    except SQLAlchemyError:
+        await db.rollback()
+
+        logger.exception(
+            "Database error while updating execution to RUNNING: %s",
+            execution_key,
+        )
+
+        raise InternalServerErrorException(
+            message="Unable to update workflow execution",
+            detail=(
+                "The workflow started, but its execution "
+                "status could not be updated."
+            ),
+        )
 
     return RunWorkflowResponse(
         execution_id=execution_key,
