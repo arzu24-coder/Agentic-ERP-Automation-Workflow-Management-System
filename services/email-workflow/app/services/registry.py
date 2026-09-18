@@ -62,6 +62,14 @@ from app.activities.browser_activities.browser_open import BrowserOpenActivity
 from app.activities.browser_activities.browser_navigate import BrowserNavigateActivity
 from app.activities.browser_activities.browser_click import BrowserClickActivity
 from app.activities.browser_activities.browser_type import BrowserTypeActivity
+from app.activities.browser_activities.browser_find_element import BrowserFindElementActivity
+from app.activities.browser_activities.browser_double_click import BrowserDoubleClickActivity
+from app.activities.browser_activities.browser_clear_text import BrowserClearTextActivity
+from app.activities.browser_activities.browser_get_text import BrowserGetTextActivity
+from app.activities.browser_activities.browser_upload_file import BrowserUploadFileActivity
+from app.activities.browser_activities.browser_download_file import BrowserDownloadFileActivity
+from app.activities.browser_activities.browser_screenshot import BrowserScreenshotActivity
+
 
 
 ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
@@ -113,10 +121,20 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "watermark_pdf": WatermarkPdfActivity,
     "stamp_pdf": StampPdfActivity,
     "create_pdf": CreatePdfActivity,
+
+    #Browser
     "browser_open": BrowserOpenActivity,
     "browser_navigate": BrowserNavigateActivity,
     "browser_click": BrowserClickActivity,
     "browser_type": BrowserTypeActivity,
+    "browser_find_element": BrowserFindElementActivity,
+    "browser_double_click": BrowserDoubleClickActivity,
+    "browser_clear_text": BrowserClearTextActivity,
+    "browser_get_text": BrowserGetTextActivity,
+    "browser_upload_file": BrowserUploadFileActivity,
+    "browser_download_file": BrowserDownloadFileActivity,
+    "browser_screenshot": BrowserScreenshotActivity,
+    
 }
 
 
