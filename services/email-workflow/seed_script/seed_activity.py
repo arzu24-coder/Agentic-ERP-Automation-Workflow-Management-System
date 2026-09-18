@@ -27,6 +27,7 @@ EMAIL_CONNECTION_ACTIVITY = {
             "connection_name": {
                 "type": "string",
                 "x-label": "Connection Name",
+                "x-widget": "text",
             },
             "email_address": {
                 "type": "string",
@@ -101,14 +102,17 @@ EMAIL_SEND_ACTIVITY = {
             "to": {
                 "type": "string",
                 "x-label": "To",
+                "x-widget": "email",
             },
             "subject": {
                 "type": "string",
                 "x-label": "Subject",
+                "x-widget": "text",
             },
             "body": {
                 "type": "string",
                 "x-label": "Body",
+                "x-widget": "textarea",
             },
         },
         "required": ["to", "subject"],
@@ -145,7 +149,7 @@ EMAIL_RECEIVE_ACTIVITY = {
             "connection_id": {
                 "type": "integer",
                 "x-label": "Email Connection",
-                "x-widget": "connection",
+                "x-widget": "select",
                 "description": (
                     "ID of the email connection used to "
                     "access the mailbox"
@@ -416,13 +420,13 @@ HTTP_API_REQUEST_ACTIVITY = {
             "url": {
                 "type": "string",
                 "x-label": "Request URL",
-                "x-widget": "text"
+                "x-widget": "url"
             },
 
             "headers": {
                 "type": "object",
                 "x-label": "Headers",
-                "x-widget": "key-value"
+                "x-widget": "textarea"
             },
 
             "query_params": {
@@ -447,7 +451,7 @@ HTTP_API_REQUEST_ACTIVITY = {
             "body": {
                 "type": "object",
                 "x-label": "Request Body",
-                "x-widget": "json"
+                "x-widget": "textarea"
             },
 
             "timeout": {
@@ -509,22 +513,26 @@ HTTP_API_REQUEST_ACTIVITY = {
                     "HEAD",
                     "OPTIONS"
                 ],
-                "x-label": "HTTP Method"
+                "x-label": "HTTP Method",
+                "x-widget": "select"
             },
 
             "url": {
                 "type": "string",
-                "x-label": "Request URL"
+                "x-label": "Request URL",
+                "x-widget": "url"
             },
 
             "headers": {
                 "type": "object",
-                "x-label": "Headers"
+                "x-label": "Headers",
+                "x-widget": "textarea"
             },
 
             "query_params": {
                 "type": "object",
-                "x-label": "Query Parameters"
+                "x-label": "Query Parameters",
+                "x-widget": "key-value"
             },
 
             "body_type": {
@@ -536,19 +544,22 @@ HTTP_API_REQUEST_ACTIVITY = {
                     "multipart",
                     "text"
                 ],
-                "x-label": "Body Type"
+                "x-label": "Body Type",
+                "x-widget": "select"
             },
 
             "body": {
                 "type": "object",
-                "x-label": "Request Body"
+                "x-label": "Request Body",
+                "x-widget": "textarea"
             },
 
             "timeout": {
                 "type": "integer",
                 "default": 30,
                 "minimum": 1,
-                "x-label": "Timeout (seconds)"
+                "x-label": "Timeout (seconds)",
+                "x-widget": "number"
             }
         }
     },
@@ -568,33 +579,15 @@ S3_CONNECTION_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "AWS_ACCESS_KEY_ID": {
-                "type": "string",
-                "x-label": "AWS Access Key ID",
-                "x-widget": "text",
-            },
-            "AWS_SECRET_ACCESS_KEY": {
-                "type": "string",
-                "x-label": "AWS Secret Access Key",
-                "x-widget": "password",
-            },
-            "AWS_REGION": {
-                "type": "string",
-                "x-label": "AWS Region",
-                "x-widget": "text",
-                "default": "ap-south-1",
-            },
-            "S3_BUCKET_NAME": {
-                "type": "string",
-                "x-label": "S3 Bucket Name",
-                "x-widget": "text",
+            "connection_id": {
+                "type": "integer",
+                "x-label": "S3 Connection",
+                "x-widget": "select",
+                "description": "Select stored S3 connection",
             },
         },
         "required": [
-            "AWS_ACCESS_KEY_ID",
-            "AWS_SECRET_ACCESS_KEY",
-            "AWS_REGION",
-            "S3_BUCKET_NAME",
+            "connection_id",
         ],
     },
  
@@ -1112,6 +1105,7 @@ BROWSER_OPEN_ACTIVITY = {
                 "minimum": 320,
                 "maximum": 7680,
                 "x-label": "Viewport Width",
+                "x-widget": "number",
             },
 
             "viewport_height": {
@@ -1120,6 +1114,7 @@ BROWSER_OPEN_ACTIVITY = {
                 "minimum": 240,
                 "maximum": 4320,
                 "x-label": "Viewport Height",
+                "x-widget": "number",
             },
 
             "timeout": {
@@ -1128,6 +1123,7 @@ BROWSER_OPEN_ACTIVITY = {
                 "minimum": 1000,
                 "maximum": 300000,
                 "x-label": "Timeout (ms)",
+                "x-widget": "number",
             },
         },
         "required": [],
@@ -1236,6 +1232,7 @@ BROWSER_NAVIGATE_ACTIVITY = {
                 "minimum": 1000,
                 "maximum": 300000,
                 "x-label": "Timeout (ms)",
+                "x-widget": "number",
                 "description": (
                     "Optional navigation-specific "
                     "timeout. If omitted, the browser "
@@ -1349,6 +1346,7 @@ BROWSER_CLICK_ACTIVITY = {
                 "maximum": 10,
                 "default": 1,
                 "x-label": "Click Count",
+                "x-widget": "number",
             },
 
             "timeout": {
@@ -1356,6 +1354,7 @@ BROWSER_CLICK_ACTIVITY = {
                 "minimum": 1000,
                 "maximum": 300000,
                 "x-label": "Timeout (ms)",
+                "x-widget": "number",
                 "description": (
                     "Optional click-specific timeout. "
                     "If omitted, the browser session "
@@ -1490,6 +1489,7 @@ BROWSER_TYPE_ACTIVITY = {
                 "minimum": 1000,
                 "maximum": 300000,
                 "x-label": "Timeout (ms)",
+                "x-widget": "number",
                 "description": (
                     "Optional activity-specific timeout. "
                     "If omitted, the browser session "
@@ -1574,10 +1574,12 @@ MERGE_PDF_ACTIVITY = {
                 "type": "array",
                 "items": {"type": "string"},
                 "x-label": "Input Files",
+                "x-widget": "multifile",
             },
             "output_filename": {
                 "type": "string",
                 "x-label": "Output Filename",
+                "x-widget": "text",
             },
         },
         "required": ["files"],
@@ -1605,8 +1607,9 @@ SPLIT_PDF_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Input PDF"},
-            "pages": {"type": "array", "items": {"type": "integer"}, "x-label": "Pages (optional)"},
+            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
+            "pages": {"type": "array", "items": {"type": "integer"}, "x-label": "Pages (optional)", "x-widget": "text"},
+            "output_prefix": {"type": "string", "x-label": "Output Prefix", "x-widget": "text"},
         },
         "required": ["file"],
     },
@@ -1632,10 +1635,10 @@ ROTATE_PDF_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Input PDF"},
-            "angle": {"type": "integer", "enum": [90, 180, 270], "x-label": "Angle"},
-            "pages": {"type": "string", "x-label": "Pages ('all' or array of numbers)"},
-            "output_filename": {"type": "string", "x-label": "Output Filename"},
+            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
+            "angle": {"type": "integer", "enum": [90, 180, 270], "x-label": "Angle", "x-widget": "select"},
+            "pages": {"type": "string", "x-label": "Pages ('all' or array of numbers)", "x-widget": "text"},
+            "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
         "required": ["file", "angle"],
     },
@@ -1661,9 +1664,9 @@ DELETE_PAGES_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Input PDF"},
-            "pages": {"type": "array", "items": {"type": "integer"}, "x-label": "Pages to Delete"},
-            "output_filename": {"type": "string", "x-label": "Output Filename"},
+            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
+            "pages": {"type": "array", "items": {"type": "integer"}, "x-label": "Pages to Delete", "x-widget": "text"},
+            "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
         "required": ["file", "pages"],
     },
@@ -1690,11 +1693,11 @@ ADD_PAGES_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Target PDF"},
-            "source_file": {"type": "string", "x-label": "Source PDF"},
-            "source_pages": {"type": "array", "items": {"type": "integer"}, "x-label": "Source Pages"},
-            "position": {"type": "string", "x-label": "Position ('beginning', 'end', or page number)"},
-            "output_filename": {"type": "string", "x-label": "Output Filename"},
+            "file": {"type": "string", "x-label": "Target PDF", "x-widget": "file"},
+            "source_file": {"type": "string", "x-label": "Source PDF", "x-widget": "file"},
+            "source_pages": {"type": "array", "items": {"type": "integer"}, "x-label": "Source Pages", "x-widget": "text"},
+            "position": {"type": "string", "x-label": "Position ('beginning', 'end', or page number)", "x-widget": "text"},
+            "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
         "required": ["file", "source_file"],
     },
@@ -1721,9 +1724,9 @@ COMPRESS_PDF_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Input PDF"},
-            "compression": {"type": "string", "enum": ["low", "medium", "high"], "x-label": "Compression Level"},
-            "output_filename": {"type": "string", "x-label": "Output Filename"},
+            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
+            "compression": {"type": "string", "enum": ["low", "medium", "high"], "x-label": "Compression Level", "x-widget": "select"},
+            "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
         "required": ["file"],
     },
@@ -1751,9 +1754,9 @@ PROTECT_PDF_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Input PDF"},
+            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
             "password": {"type": "string", "x-label": "Password", "x-widget": "password"},
-            "output_filename": {"type": "string", "x-label": "Output Filename"},
+            "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
         "required": ["file", "password"],
     },
@@ -1779,9 +1782,9 @@ UNLOCK_PDF_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Input PDF"},
+            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
             "password": {"type": "string", "x-label": "Password", "x-widget": "password"},
-            "output_filename": {"type": "string", "x-label": "Output Filename"},
+            "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
         "required": ["file", "password"],
     },
@@ -1807,9 +1810,9 @@ CONVERT_PDF_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Input PDF"},
-            "target_format": {"type": "string", "enum": ["docx", "xlsx", "image", "txt"], "x-label": "Target Format"},
-            "output_filename": {"type": "string", "x-label": "Output Filename"},
+            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
+            "target_format": {"type": "string", "enum": ["docx", "xlsx", "image", "txt"], "x-label": "Target Format", "x-widget": "select"},
+            "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
         "required": ["file", "target_format"],
     },
@@ -1836,8 +1839,8 @@ PDF_TO_WORD_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Input PDF"},
-            "output_filename": {"type": "string", "x-label": "Output Filename"},
+            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
+            "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
         "required": ["file"],
     },
@@ -1864,8 +1867,8 @@ PDF_TO_EXCEL_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Input PDF"},
-            "output_filename": {"type": "string", "x-label": "Output Filename"},
+            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
+            "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
         "required": ["file"],
     },
@@ -1892,10 +1895,10 @@ PDF_TO_IMAGE_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Input PDF"},
-            "format": {"type": "string", "enum": ["png", "jpg"], "x-label": "Format"},
-            "dpi": {"type": "integer", "x-label": "DPI (resolution)"},
-            "pages": {"type": "string", "x-label": "Pages ('all' or array of numbers)"},
+            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
+            "format": {"type": "string", "enum": ["png", "jpg"], "x-label": "Format", "x-widget": "select"},
+            "dpi": {"type": "integer", "x-label": "DPI (resolution)", "x-widget": "number"},
+            "pages": {"type": "string", "x-label": "Pages ('all' or array of numbers)", "x-widget": "text"},
         },
         "required": ["file"],
     },
@@ -1922,8 +1925,8 @@ WORD_TO_PDF_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Input Word Document (.docx)"},
-            "output_filename": {"type": "string", "x-label": "Output Filename"},
+            "file": {"type": "string", "x-label": "Input Word Document (.docx)", "x-widget": "file"},
+            "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
         "required": ["file"],
     },
@@ -1949,9 +1952,9 @@ SEARCH_PDF_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Input PDF"},
-            "query": {"type": "string", "x-label": "Search Query"},
-            "case_sensitive": {"type": "boolean", "x-label": "Case Sensitive"},
+            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
+            "query": {"type": "string", "x-label": "Search Query", "x-widget": "search"},
+            "case_sensitive": {"type": "boolean", "x-label": "Case Sensitive", "x-widget": "checkbox"},
         },
         "required": ["file", "query"],
     },
@@ -1979,7 +1982,7 @@ GET_PDF_METADATA_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Input PDF"},
+            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
         },
         "required": ["file"],
     },
@@ -2005,10 +2008,10 @@ DIGITAL_SIGNATURE_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Input PDF"},
+            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
             "private_key": {"type": "string", "x-label": "Private Key (PEM or path)", "x-widget": "password"},
             "passphrase": {"type": "string", "x-label": "Passphrase (optional)", "x-widget": "password"},
-            "output_filename": {"type": "string", "x-label": "Output Filename"},
+            "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
         "required": ["file", "private_key"],
     },
@@ -2038,13 +2041,13 @@ WATERMARK_PDF_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Input PDF"},
-            "text": {"type": "string", "x-label": "Watermark Text"},
-            "opacity": {"type": "number", "x-label": "Opacity (0.1 - 1.0)"},
-            "rotation": {"type": "number", "x-label": "Rotation (degrees)"},
-            "font_size": {"type": "integer", "x-label": "Font Size"},
-            "pages": {"type": "string", "x-label": "Pages ('all' or array)"},
-            "output_filename": {"type": "string", "x-label": "Output Filename"},
+            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
+            "text": {"type": "string", "x-label": "Watermark Text", "x-widget": "text"},
+            "opacity": {"type": "number", "x-label": "Opacity (0.1 - 1.0)", "x-widget": "number"},
+            "rotation": {"type": "number", "x-label": "Rotation (degrees)", "x-widget": "number"},
+            "font_size": {"type": "integer", "x-label": "Font Size", "x-widget": "number"},
+            "pages": {"type": "string", "x-label": "Pages ('all' or array)", "x-widget": "text"},
+            "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
         "required": ["file", "text"],
     },
@@ -2070,13 +2073,13 @@ STAMP_PDF_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "file": {"type": "string", "x-label": "Input PDF"},
-            "text": {"type": "string", "x-label": "Stamp Text (e.g. APPROVED)"},
-            "page": {"type": "integer", "x-label": "Page Number (1-indexed)"},
-            "position": {"type": "string", "enum": ["top-right", "top-left", "bottom-right", "bottom-left", "center"], "x-label": "Position"},
-            "color": {"type": "string", "enum": ["red", "blue", "green", "black"], "x-label": "Color"},
-            "date": {"type": "string", "x-label": "Date Stamp"},
-            "output_filename": {"type": "string", "x-label": "Output Filename"},
+            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
+            "text": {"type": "string", "x-label": "Stamp Text (e.g. APPROVED)", "x-widget": "text"},
+            "page": {"type": "integer", "x-label": "Page Number (1-indexed)", "x-widget": "number"},
+            "position": {"type": "string", "enum": ["top-right", "top-left", "bottom-right", "bottom-left", "center"], "x-label": "Position", "x-widget": "select"},
+            "color": {"type": "string", "enum": ["red", "blue", "green", "black"], "x-label": "Color", "x-widget": "select"},
+            "date": {"type": "string", "x-label": "Date Stamp", "x-widget": "date"},
+            "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
         "required": ["file", "text"],
     },
@@ -2103,11 +2106,11 @@ CREATE_PDF_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "title": {"type": "string", "x-label": "Document Title"},
-            "content": {"type": "string", "x-label": "Body Content"},
-            "page_size": {"type": "string", "enum": ["A4", "LETTER"], "x-label": "Page Size"},
-            "author": {"type": "string", "x-label": "Author"},
-            "output_filename": {"type": "string", "x-label": "Output Filename"},
+            "title": {"type": "string", "x-label": "Document Title", "x-widget": "text"},
+            "content": {"type": "string", "x-label": "Body Content", "x-widget": "textarea"},
+            "page_size": {"type": "string", "enum": ["A4", "LETTER"], "x-label": "Page Size", "x-widget": "select"},
+            "author": {"type": "string", "x-label": "Author", "x-widget": "text"},
+            "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
         "required": [],
     },
@@ -2400,6 +2403,7 @@ BROWSER_DOUBLE_CLICK_ACTIVITY = {
                 "minimum": 1000,
                 "maximum": 300000,
                 "x-label": "Timeout (ms)",
+                "x-widget": "number",
                 "description": (
                     "Optional double-click-specific "
                     "timeout. If omitted, the browser "
@@ -2519,6 +2523,7 @@ BROWSER_CLEAR_TEXT_ACTIVITY = {
                 "minimum": 1000,
                 "maximum": 300000,
                 "x-label": "Timeout (ms)",
+                "x-widget": "number",
                 "description": (
                     "Optional activity-specific timeout. "
                     "If omitted, the browser session "
@@ -2619,6 +2624,7 @@ BROWSER_GET_TEXT_ACTIVITY = {
                 "minimum": 1000,
                 "maximum": 300000,
                 "x-label": "Timeout (ms)",
+                "x-widget": "number",
                 "description": (
                     "Optional activity-specific timeout. "
                     "If omitted, the browser session "
@@ -2735,6 +2741,7 @@ BROWSER_UPLOAD_FILE_ACTIVITY = {
                 "minimum": 1000,
                 "maximum": 300000,
                 "x-label": "Timeout (ms)",
+                "x-widget": "number",
             },
         },
 
@@ -2849,6 +2856,7 @@ BROWSER_DOWNLOAD_FILE_ACTIVITY = {
                 "minimum": 1000,
                 "maximum": 300000,
                 "x-label": "Timeout (ms)",
+                "x-widget": "number",
             },
         },
 
@@ -2988,6 +2996,7 @@ BROWSER_SCREENSHOT_ACTIVITY = {
                 "minimum": 1000,
                 "maximum": 300000,
                 "x-label": "Timeout (ms)",
+                "x-widget": "number",
             },
         },
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from pypdf import PdfReader, PdfWriter
@@ -11,7 +12,9 @@ from app.activities.pdf_activities.utils import (
     get_output_path,
     normalize_page_indices,
     resolve_file_path,
+    sanitize_error_for_log,
 )
+from app.config import logger
 
 
 class AddPagesActivity(BaseActivity):
@@ -45,17 +48,27 @@ class AddPagesActivity(BaseActivity):
 
         target_path = resolve_file_path(target_input)
         if not target_path or not target_path.is_file():
+            safe_name = target_path.name if target_path else Path(str(target_input)).name
+            logger.error(
+                "[ADD_PAGES] target file not found",
+                file=safe_name,
+            )
             return build_result(
                 False,
-                error=f"Target file not found: {target_input}",
+                error=f"Target file not found: {safe_name}",
                 activity_key=self.activity_key,
             )
 
         source_path = resolve_file_path(source_input)
         if not source_path or not source_path.is_file():
+            safe_name = source_path.name if source_path else Path(str(source_input)).name
+            logger.error(
+                "[ADD_PAGES] source file not found",
+                file=safe_name,
+            )
             return build_result(
                 False,
-                error=f"Source file not found: {source_input}",
+                error=f"Source file not found: {safe_name}",
                 activity_key=self.activity_key,
             )
 
@@ -97,15 +110,34 @@ class AddPagesActivity(BaseActivity):
                     insert_idx = target_total
                 else:
                     try:
-                        insert_idx = int(pos_lower) - 1
+                        pos_int = int(pos_lower)
                     except ValueError:
                         return build_result(
                             False,
                             error=f"Invalid position value: {position!r}. Use 'beginning', 'end', or a 1-indexed page integer.",
                             activity_key=self.activity_key,
                         )
-            elif isinstance(position, int):
-                insert_idx = max(0, min(target_total, position - 1))
+                    if pos_int < 1 or pos_int > target_total + 1:
+                        return build_result(
+                            False,
+                            error=f"Invalid position: {pos_int}. Use a value from 1 to {target_total + 1}.",
+                            activity_key=self.activity_key,
+                        )
+                    insert_idx = pos_int - 1
+            elif isinstance(position, int) and not isinstance(position, bool):
+                if position < 1 or position > target_total + 1:
+                    return build_result(
+                        False,
+                        error=f"Invalid position: {position}. Use a value from 1 to {target_total + 1}.",
+                        activity_key=self.activity_key,
+                    )
+                insert_idx = position - 1
+            else:
+                return build_result(
+                    False,
+                    error=f"Invalid position value: {position!r}. Use 'beginning', 'end', or a 1-indexed page integer.",
+                    activity_key=self.activity_key,
+                )
 
             writer = PdfWriter()
             # Add target pages before insert_idx
@@ -121,7 +153,21 @@ class AddPagesActivity(BaseActivity):
                 writer.add_page(target_reader.pages[i])
 
             output_filename = payload.get("output_filename")
-            dest_path = get_output_path(output_filename, default_prefix="combined", extension=".pdf")
+            dest_path = get_output_path(
+                output_filename,
+                default_prefix="combined",
+                extension=".pdf",
+            )
+
+            if dest_path.resolve() in {
+                target_path.resolve(),
+                source_path.resolve(),
+            }:
+                return build_result(
+                    False,
+                    error="Output file cannot be the same as the target or source PDF.",
+                    activity_key=self.activity_key,
+                )
 
             with open(dest_path, "wb") as f_out:
                 writer.write(f_out)
@@ -137,8 +183,12 @@ class AddPagesActivity(BaseActivity):
                 activity_key=self.activity_key,
             )
         except Exception as exc:
+            logger.error(
+                "[ADD_PAGES] failed to add pages",
+                error=sanitize_error_for_log(exc),
+            )
             return build_result(
                 False,
-                error=f"Failed to add pages to PDF: {exc}",
+                error="Failed to add pages to the provided PDF.",
                 activity_key=self.activity_key,
             )
