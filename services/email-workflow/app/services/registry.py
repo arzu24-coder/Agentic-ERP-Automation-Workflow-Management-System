@@ -66,6 +66,9 @@ from app.activities.browser_activities.browser_find_element import BrowserFindEl
 from app.activities.browser_activities.browser_double_click import BrowserDoubleClickActivity
 from app.activities.browser_activities.browser_clear_text import BrowserClearTextActivity
 from app.activities.browser_activities.browser_get_text import BrowserGetTextActivity
+from app.activities.browser_activities.browser_upload_file import BrowserUploadFileActivity
+from app.activities.browser_activities.browser_download_file import BrowserDownloadFileActivity
+from app.activities.browser_activities.browser_screenshot import BrowserScreenshotActivity
 
 
 
@@ -128,6 +131,9 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "browser_double_click": BrowserDoubleClickActivity,
     "browser_clear_text": BrowserClearTextActivity,
     "browser_get_text": BrowserGetTextActivity,
+    "browser_upload_file": BrowserUploadFileActivity,
+    "browser_download_file": BrowserDownloadFileActivity,
+    "browser_screenshot": BrowserScreenshotActivity,
     
 }
 

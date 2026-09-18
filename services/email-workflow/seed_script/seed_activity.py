@@ -2685,6 +2685,384 @@ BROWSER_GET_TEXT_ACTIVITY = {
     "created_by": None,
 }
 
+
+BROWSER_UPLOAD_FILE_ACTIVITY = {
+    "activity_key": "browser_upload_file",
+    "activity_name": "Upload File",
+    "category": "browser",
+    "description": (
+        "Uploads a local file to a file input "
+        "element in an existing browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+                "x-label": "Browser Session ID",
+                "x-widget": "text",
+                "description": (
+                    "Session ID returned by browser_open."
+                ),
+            },
+
+            "selector": {
+                "type": "string",
+                "x-label": "File Input Selector",
+                "x-widget": "text",
+                "description": (
+                    "Selector for the HTML file input. "
+                    "Example: input[type='file']"
+                ),
+            },
+
+            "file_path": {
+                "type": "string",
+                "x-label": "File Path",
+                "x-widget": "text",
+                "description": (
+                    "Absolute path of the file available "
+                    "inside the Temporal worker."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "x-label": "Timeout (ms)",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "file_path",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "file_path": {
+                "type": "string",
+            },
+
+            "file_name": {
+                "type": "string",
+            },
+
+            "file_size": {
+                "type": "integer",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "UPLOADED",
+                ],
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "file_path",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BROWSER_DOWNLOAD_FILE_ACTIVITY = {
+    "activity_key": "browser_download_file",
+    "activity_name": "Download File",
+    "category": "browser",
+    "description": (
+        "Triggers a browser download and saves "
+        "the downloaded file locally"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+                "x-label": "Browser Session ID",
+                "x-widget": "text",
+                "description": (
+                    "Session ID returned by browser_open."
+                ),
+            },
+
+            "selector": {
+                "type": "string",
+                "x-label": "Download Element Selector",
+                "x-widget": "text",
+                "description": (
+                    "Selector of the element that "
+                    "triggers the download."
+                ),
+            },
+
+            "file_path": {
+                "type": "string",
+                "x-label": "Destination File Path",
+                "x-widget": "text",
+                "description": (
+                    "Path where the downloaded file "
+                    "will be saved inside the worker."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "x-label": "Timeout (ms)",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "file_path",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "file_path": {
+                "type": "string",
+            },
+
+            "file_name": {
+                "type": "string",
+            },
+
+            "file_size": {
+                "type": "integer",
+            },
+
+            "suggested_filename": {
+                "type": "string",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "DOWNLOADED",
+                ],
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "file_path",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BROWSER_SCREENSHOT_ACTIVITY = {
+    "activity_key": "browser_screenshot",
+    "activity_name": "Take Screenshot",
+    "category": "browser",
+    "description": (
+        "Captures a screenshot of the current browser page "
+        "or a specific element"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+                "x-label": "Browser Session ID",
+                "x-widget": "text",
+                "description": (
+                    "Session ID returned by browser_open."
+                ),
+            },
+
+            "screenshot_type": {
+                "type": "string",
+                "enum": [
+                    "page",
+                    "element",
+                ],
+                "default": "page",
+                "x-label": "Screenshot Type",
+                "x-widget": "select",
+            },
+
+            "selector": {
+                "type": "string",
+                "x-label": "Element Selector",
+                "x-widget": "text",
+                "description": (
+                    "Required when screenshot_type is "
+                    "element."
+                ),
+            },
+
+            "file_path": {
+                "type": "string",
+                "x-label": "Screenshot File Path",
+                "x-widget": "text",
+                "description": (
+                    "Path where the screenshot will "
+                    "be saved."
+                ),
+            },
+
+            "full_page": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Full Page",
+                "x-widget": "switch",
+                "description": (
+                    "Capture the complete scrollable page."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "x-label": "Timeout (ms)",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "file_path",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "screenshot_type": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": [
+                    "string",
+                    "null",
+                ],
+            },
+
+            "file_path": {
+                "type": "string",
+            },
+
+            "file_name": {
+                "type": "string",
+            },
+
+            "file_size": {
+                "type": "integer",
+            },
+
+            "full_page": {
+                "type": "boolean",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "SCREENSHOT_TAKEN",
+                ],
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "file_path",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+
 ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
     S3_UPLOAD_ACTIVITY,
     S3_DOWNLOAD_ACTIVITY,
@@ -2696,7 +3074,8 @@ ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTI
     #Browser activities
     BROWSER_OPEN_ACTIVITY, BROWSER_NAVIGATE_ACTIVITY, BROWSER_CLICK_ACTIVITY, 
     BROWSER_TYPE_ACTIVITY, BROWSER_FIND_ELEMENT_ACTIVITY, BROWSER_DOUBLE_CLICK_ACTIVITY,
-    BROWSER_CLEAR_TEXT_ACTIVITY, BROWSER_GET_TEXT_ACTIVITY,
+    BROWSER_CLEAR_TEXT_ACTIVITY, BROWSER_GET_TEXT_ACTIVITY, BROWSER_UPLOAD_FILE_ACTIVITY, BROWSER_DOWNLOAD_FILE_ACTIVITY,
+    BROWSER_SCREENSHOT_ACTIVITY,
     #PDF activties
     MERGE_PDF_ACTIVITY,
         SPLIT_PDF_ACTIVITY,
