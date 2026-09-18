@@ -60,6 +60,7 @@ async def list_activities(
     db: AsyncSession = Depends(get_db),
 ) -> list[WorkflowActivity]:
     """GET all active activities in the catalog."""
+
     return await activity_service.list_activities(db)
 
 
@@ -69,7 +70,11 @@ async def get_activity(
     db: AsyncSession = Depends(get_db),
 ) -> WorkflowActivity:
     """GET a single activity catalog entry by its key."""
-    return await activity_service.get_activity_by_key(db, activity_key)
+
+    return await activity_service.get_activity_by_key(
+        db,
+        activity_key,
+    )
 
 
 @router.post("/", response_model=ActivityOut, status_code=status.HTTP_201_CREATED)
