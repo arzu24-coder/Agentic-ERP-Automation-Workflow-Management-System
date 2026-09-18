@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from pypdf import PdfReader, PdfWriter
@@ -11,7 +12,9 @@ from app.activities.pdf_activities.utils import (
     get_output_path,
     normalize_page_indices,
     resolve_file_path,
+    sanitize_error_for_log,
 )
+from app.config import logger
 
 
 class DeletePagesActivity(BaseActivity):
@@ -37,9 +40,14 @@ class DeletePagesActivity(BaseActivity):
 
         resolved_path = resolve_file_path(file_input)
         if not resolved_path or not resolved_path.is_file():
+            safe_name = resolved_path.name if resolved_path else Path(str(file_input)).name
+            logger.error(
+                "[DELETE_PAGES] input file not found",
+                file=safe_name,
+            )
             return build_result(
                 False,
-                error=f"Input file not found: {file_input}",
+                error=f"Input file not found: {safe_name}",
                 activity_key=self.activity_key,
             )
 
@@ -90,8 +98,15 @@ class DeletePagesActivity(BaseActivity):
                 if idx not in del_set:
                     writer.add_page(page)
 
-            output_filename = payload.get("output_filename")
+            output_filename = payload.get("output_filename") or payload.get("output_path")
             dest_path = get_output_path(output_filename, default_prefix="modified", extension=".pdf")
+
+            if dest_path.resolve() == resolved_path.resolve():
+                return build_result(
+                    False,
+                    error="Output file cannot be the same as the input file.",
+                    activity_key=self.activity_key,
+                )
 
             with open(dest_path, "wb") as f_out:
                 writer.write(f_out)
@@ -110,8 +125,12 @@ class DeletePagesActivity(BaseActivity):
                 activity_key=self.activity_key,
             )
         except Exception as exc:
+            logger.error(
+                "[DELETE_PAGES] failed to delete pages",
+                error=sanitize_error_for_log(exc),
+            )
             return build_result(
                 False,
-                error=f"Failed to delete pages from PDF: {exc}",
+                error="Failed to delete pages from the provided PDF.",
                 activity_key=self.activity_key,
             )
