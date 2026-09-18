@@ -8,7 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.models.workflow import Workflow
 from app.schemas.execution import RunWorkflowResponse
-from app.schemas.workflow import WorkflowCreate, WorkflowOut
+from app.schemas.workflow import (
+    WorkflowCreate,
+    WorkflowDeleteRequest,
+    WorkflowDeleteResponse,
+    WorkflowOut,
+)
 from app.services import workflow as workflow_service
 
 router = APIRouter(tags=["Workflows"])
@@ -47,3 +52,13 @@ async def run_workflow(
 ) -> RunWorkflowResponse:
     """POST start a Temporal DynamicWorkflow execution for this workflow."""
     return await workflow_service.run_workflow(db, workflow_id)
+
+
+@router.delete("/", response_model=WorkflowDeleteResponse)
+async def delete_workflows(
+    payload: WorkflowDeleteRequest,
+    db: AsyncSession = Depends(get_db),
+) -> WorkflowDeleteResponse:
+    return await workflow_service.delete_workflows_by_ids(
+        db, payload.ids
+    )

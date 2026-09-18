@@ -6,11 +6,15 @@ from fastapi import (
     HTTPException,
     status,
 )
-from sqlalchemy import select
+from sqlalchemy import delete as sql_delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.activity import WorkflowActivity
-from app.schemas.activity import ActivityCreate
+from app.schemas.activity import (
+    ActivityCreate,
+    ActivityDeleteRequest,
+    ActivityDeleteResponse,
+)
 
 
 async def list_activities(
@@ -90,3 +94,53 @@ async def create_activity(
     await db.refresh(activity)
 
     return activity
+
+
+async def delete_activities_by_ids(
+    db: AsyncSession,
+    ids: list[int],
+) -> ActivityDeleteResponse:
+    """Delete one or multiple activities by their IDs in a single SQL delete operation.
+
+    Handles single and batch deletion with graceful non-existing ID handling.
+    """
+    unique_ids = list(dict.fromkeys(ids))
+    if not unique_ids:
+        return ActivityDeleteResponse(
+            status="success",
+            message="No activities found for deletion",
+            deleted_count=0,
+            deleted_ids=[],
+        )
+
+    result = await db.execute(
+        select(WorkflowActivity).where(WorkflowActivity.id.in_(unique_ids))
+    )
+    activities = list(result.scalars().all())
+
+    if not activities:
+        return ActivityDeleteResponse(
+            status="success",
+            message="No activities found for deletion",
+            deleted_count=0,
+            deleted_ids=[],
+        )
+
+    found_id_set = {act.id for act in activities}
+    found_ids = [act_id for act_id in unique_ids if act_id in found_id_set]
+
+    await db.execute(
+        sql_delete(WorkflowActivity).where(WorkflowActivity.id.in_(found_ids))
+    )
+    await db.commit()
+
+    return ActivityDeleteResponse(
+        status="success",
+        message="Activities deleted successfully",
+        deleted_count=len(found_ids),
+        deleted_ids=found_ids,
+    )
+
+
+# Alias for architecture diagram naming
+delete_by_ids = delete_activities_by_ids

@@ -5,14 +5,18 @@ from __future__ import annotations
 import uuid
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import delete as sql_delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import logger, settings
-from app.models.execution import WorkflowExecution
+from app.models.execution import ActivityExecution, WorkflowExecution
 from app.models.workflow import Workflow
 from app.schemas.execution import RunWorkflowResponse
-from app.schemas.workflow import WorkflowCreate
+from app.schemas.workflow import (
+    WorkflowCreate,
+    WorkflowDeleteRequest,
+    WorkflowDeleteResponse,
+)
 from app.services.graph import WorkflowValidationError, validate_workflow_definition
 from app.services.registry import registered_types
 
@@ -126,3 +130,69 @@ async def run_workflow(db: AsyncSession, workflow_id: int) -> RunWorkflowRespons
         temporal_workflow_id=temporal_workflow_id,
         status="RUNNING",
     )
+
+
+async def _delete_workflow_cascade(db: AsyncSession, workflow_ids: list[int]) -> None:
+    """Cleanly delete child execution records before deleting workflows."""
+    if not workflow_ids:
+        return
+    exec_res = await db.execute(
+        select(WorkflowExecution.id).where(WorkflowExecution.workflow_id.in_(workflow_ids))
+    )
+    exec_ids = list(exec_res.scalars().all())
+
+    if exec_ids:
+        await db.execute(
+            sql_delete(ActivityExecution).where(ActivityExecution.execution_id.in_(exec_ids))
+        )
+        await db.execute(
+            sql_delete(WorkflowExecution).where(WorkflowExecution.id.in_(exec_ids))
+        )
+
+
+async def delete_workflows_by_ids(
+    db: AsyncSession,
+    ids: list[int],
+) -> WorkflowDeleteResponse:
+    """Delete one or multiple workflows by their IDs in a single SQL delete operation.
+
+    Handles single and batch deletion with graceful non-existing ID handling.
+    """
+    unique_ids = list(dict.fromkeys(ids))
+    if not unique_ids:
+        return WorkflowDeleteResponse(
+            status="success",
+            message="No workflows found for deletion",
+            deleted_count=0,
+            deleted_ids=[],
+        )
+
+    result = await db.execute(select(Workflow).where(Workflow.id.in_(unique_ids)))
+    workflows = list(result.scalars().all())
+
+    if not workflows:
+        return WorkflowDeleteResponse(
+            status="success",
+            message="No workflows found for deletion",
+            deleted_count=0,
+            deleted_ids=[],
+        )
+
+    found_id_set = {wf.id for wf in workflows}
+    found_ids = [wf_id for wf_id in unique_ids if wf_id in found_id_set]
+
+    await _delete_workflow_cascade(db, found_ids)
+    await db.execute(sql_delete(Workflow).where(Workflow.id.in_(found_ids)))
+    await db.commit()
+
+    return WorkflowDeleteResponse(
+        status="success",
+        message="Workflows deleted successfully",
+        deleted_count=len(found_ids),
+        deleted_ids=found_ids,
+    )
+
+
+# Alias for architecture diagram naming
+delete_by_ids = delete_workflows_by_ids
+
