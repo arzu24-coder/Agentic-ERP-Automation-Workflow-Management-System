@@ -946,12 +946,30 @@ HTTP_API_REQUEST_ACTIVITY = {
             "body_type": {
                 "type": "string",
                 "enum": [
-                    "none",
-                    "json",
-                    "form",
-                    "multipart",
-                    "text"
+                    "NONE",
+                    "FORM_DATA",
+                    "FORM_URLENCODED",
+                    "RAW"
                 ],
+                "default": "NONE",
+                "options": [
+                    {"label": "none", "value": "NONE"},
+                    {"label": "form-data", "value": "FORM_DATA"},
+                    {"label": "x-www-form-urlencoded", "value": "FORM_URLENCODED"},
+                    {"label": "raw", "value": "RAW"}
+                ],
+                "x-options": [
+                    {"label": "none", "value": "NONE"},
+                    {"label": "form-data", "value": "FORM_DATA"},
+                    {"label": "x-www-form-urlencoded", "value": "FORM_URLENCODED"},
+                    {"label": "raw", "value": "RAW"}
+                ],
+                "x-enum-labels": {
+                    "NONE": "none",
+                    "FORM_DATA": "form-data",
+                    "FORM_URLENCODED": "x-www-form-urlencoded",
+                    "RAW": "raw"
+                },
                 "x-label": "Body Type",
                 "x-widget": "select"
             },
@@ -960,6 +978,12 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "type": "object",
                 "x-label": "Request Body",
                 "x-widget": "textarea"
+            },
+
+            "files": {
+                "type": "object",
+                "x-label": "Files",
+                "x-widget": "key-value"
             },
 
             "timeout": {
@@ -1046,12 +1070,30 @@ HTTP_API_REQUEST_ACTIVITY = {
             "body_type": {
                 "type": "string",
                 "enum": [
-                    "none",
-                    "json",
-                    "form",
-                    "multipart",
-                    "text"
+                    "NONE",
+                    "FORM_DATA",
+                    "FORM_URLENCODED",
+                    "RAW"
                 ],
+                "default": "NONE",
+                "options": [
+                    {"label": "none", "value": "NONE"},
+                    {"label": "form-data", "value": "FORM_DATA"},
+                    {"label": "x-www-form-urlencoded", "value": "FORM_URLENCODED"},
+                    {"label": "raw", "value": "RAW"}
+                ],
+                "x-options": [
+                    {"label": "none", "value": "NONE"},
+                    {"label": "form-data", "value": "FORM_DATA"},
+                    {"label": "x-www-form-urlencoded", "value": "FORM_URLENCODED"},
+                    {"label": "raw", "value": "RAW"}
+                ],
+                "x-enum-labels": {
+                    "NONE": "none",
+                    "FORM_DATA": "form-data",
+                    "FORM_URLENCODED": "x-www-form-urlencoded",
+                    "RAW": "raw"
+                },
                 "x-label": "Body Type",
                 "x-widget": "select"
             },
@@ -1060,6 +1102,12 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "type": "object",
                 "x-label": "Request Body",
                 "x-widget": "textarea"
+            },
+
+            "files": {
+                "type": "object",
+                "x-label": "Files",
+                "x-widget": "key-value"
             },
 
             "timeout": {

@@ -138,11 +138,29 @@ class DynamicWorkflow:
                 fields = data.get("fields") or []
 
                 if fields:
-                    field_values = {
-                        field.get("label"): field.get("value")
-                        for field in fields
-                        if field.get("label")
-                    }
+                    field_values: dict[str, Any] = {}
+                    for field in fields:
+                        if not isinstance(field, dict):
+                            continue
+                        val = field.get("value")
+                        # Priority for field identification:
+                        # 1. id
+                        # 2. name
+                        # 3. key
+                        # 4. label as last-resort backward compatibility
+                        primary_key = (
+                            field.get("id")
+                            or field.get("name")
+                            or field.get("key")
+                            or field.get("label")
+                        )
+                        if primary_key:
+                            field_values[str(primary_key)] = val
+
+                        # Keep label as fallback for older activities that might reference label
+                        label = field.get("label")
+                        if label and str(label) not in field_values:
+                            field_values[str(label)] = val
 
                     # Fields should be treated as activity input.
                     input_data = {
@@ -154,6 +172,108 @@ class DynamicWorkflow:
                         **field_values,
                         **config,
                     }
+
+                    if activity_key == "http_api_request":
+                        # Check whether an explicit body was already configured
+                        # in data.config, node.config, data.input, node.input, or
+                        # as a field specifically identifying "body" or "payload".
+                        has_explicit_body = (
+                            (isinstance(data.get("config"), dict) and data["config"].get("body") is not None)
+                            or (isinstance(node.get("config"), dict) and node["config"].get("body") is not None)
+                            or (isinstance(data.get("input"), dict) and data["input"].get("body") is not None)
+                            or (isinstance(node.get("input"), dict) and node["input"].get("body") is not None)
+                            or any(
+                                isinstance(f, dict)
+                                and str(
+                                    f.get("id")
+                                    or f.get("name")
+                                    or f.get("key")
+                                ).strip().lower()
+                                in ("body", "payload")
+                                for f in fields
+                            )
+                        )
+
+                        current_body_type = config.get("body_type") or input_data.get("body_type")
+                        normalized_btype = (
+                            str(current_body_type).strip().upper()
+                            if current_body_type
+                            else ""
+                        )
+
+                        http_config_keys = {
+                            "url",
+                            "method",
+                            "headers",
+                            "query_params",
+                            "params",
+                            "body_type",
+                            "timeout",
+                        }
+                        http_config_labels = {
+                            "request url",
+                            "http method",
+                            "query params",
+                            "query parameters",
+                            "body type",
+                            "timeout (seconds)",
+                        }
+
+                        http_body_rows: list[dict[str, Any]] = []
+                        for field in fields:
+                            if not isinstance(field, dict):
+                                continue
+                            pkey = (
+                                field.get("id")
+                                or field.get("name")
+                                or field.get("key")
+                                or field.get("label")
+                            )
+                            if not pkey:
+                                continue
+                            pkey_str = str(pkey).strip()
+                            plabel_str = str(field.get("label") or "").strip()
+                            ftype = str(field.get("type") or "text").strip().lower()
+
+                            # Skip HTTP configuration controls unless it's a file field
+                            if ftype not in ("file", "multifile"):
+                                if (
+                                    pkey_str.lower() in http_config_keys
+                                    or plabel_str.lower() in http_config_labels
+                                    or pkey_str.lower() in ("body", "payload")
+                                ):
+                                    continue
+
+                            row: dict[str, Any] = {
+                                "key": pkey_str,
+                                "value": field.get("value"),
+                                "type": ftype,
+                            }
+                            if field.get("id") is not None:
+                                row["id"] = field["id"]
+                            if field.get("label") is not None:
+                                row["label"] = field["label"]
+                            http_body_rows.append(row)
+
+                        if http_body_rows and not has_explicit_body:
+                            has_file_row = any(
+                                r.get("type") in ("file", "multifile")
+                                for r in http_body_rows
+                            )
+
+                            if not normalized_btype or normalized_btype in ("NONE", ""):
+                                if has_file_row:
+                                    config["body_type"] = "FORM_DATA"
+                                    input_data["body_type"] = "FORM_DATA"
+                                    normalized_btype = "FORM_DATA"
+
+                            if normalized_btype in ("FORM_DATA", "FORM_URLENCODED", "") or has_file_row:
+                                config["body"] = http_body_rows
+                                input_data["body"] = http_body_rows
+                                if has_file_row and normalized_btype != "FORM_DATA":
+                                    config["body_type"] = "FORM_DATA"
+                                    input_data["body_type"] = "FORM_DATA"
+
 
                 result = await workflow.execute_activity(
                     "execute_activity",
