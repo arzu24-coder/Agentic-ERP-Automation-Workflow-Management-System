@@ -3071,6 +3071,583 @@ BROWSER_SCREENSHOT_ACTIVITY = {
     "created_by": None,
 }
 
+BROWSER_HOVER_ACTIVITY = {
+    "activity_key": "browser_hover",
+    "activity_name": "Hover",
+    "category": "browser",
+    "description": (
+        "Moves the mouse pointer over an element "
+        "in an existing browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+                "x-label": "Browser Session ID",
+                "x-widget": "text",
+                "description": (
+                    "Session ID returned by browser_open."
+                ),
+            },
+
+            "selector": {
+                "type": "string",
+                "x-label": "Element Selector",
+                "x-widget": "text",
+                "description": (
+                    "Playwright selector of the element "
+                    "to hover over."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "default": 30000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+            },
+
+            "force": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Force",
+                "x-widget": "switch",
+                "description": (
+                    "Force the hover even when Playwright "
+                    "would normally consider the element "
+                    "not actionable."
+                ),
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "force": {
+                "type": "boolean",
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "HOVERED",
+                ],
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BROWSER_SCROLL_ACTIVITY = {
+    "activity_key": "browser_scroll",
+    "activity_name": "Scroll",
+    "category": "browser",
+    "description": (
+        "Scrolls the browser page by pixels or "
+        "scrolls to a specific element"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+                "x-label": "Browser Session ID",
+                "x-widget": "text",
+                "description": (
+                    "Session ID returned by browser_open."
+                ),
+            },
+
+            "mode": {
+                "type": "string",
+                "enum": [
+                    "pixels",
+                    "element"
+                ],
+                "default": "pixels",
+                "x-label": "Scroll Mode",
+                "x-widget": "select",
+                "description": (
+                    "pixels scrolls by an amount; "
+                    "element scrolls to a selector."
+                ),
+            },
+
+            "direction": {
+                "type": "string",
+                "enum": [
+                    "up",
+                    "down",
+                    "left",
+                    "right"
+                ],
+                "default": "down",
+                "x-label": "Direction",
+                "x-widget": "select",
+            },
+
+            "amount": {
+                "type": "integer",
+                "minimum": 1,
+                "default": 500,
+                "x-label": "Scroll Amount (px)",
+                "x-widget": "number",
+                "description": (
+                    "Number of pixels to scroll when "
+                    "mode is pixels."
+                ),
+            },
+
+            "selector": {
+                "type": "string",
+                "x-label": "Element Selector",
+                "x-widget": "text",
+                "description": (
+                    "Selector of the target element when "
+                    "mode is element."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "default": 30000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+            },
+        },
+
+        "required": [
+            "session_id"
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "mode": {
+                "type": "string",
+            },
+
+            "direction": {
+                "type": "string",
+            },
+
+            "amount": {
+                "type": "integer",
+            },
+
+            "selector": {
+                "type": [
+                    "string",
+                    "null",
+                ],
+            },
+
+            "scroll_position": {
+                "type": [
+                    "object",
+                    "null",
+                ],
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+
+            "status": {
+                "type": "string",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "mode",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BROWSER_REFRESH_ACTIVITY = {
+    "activity_key": "browser_refresh",
+    "activity_name": "Refresh",
+    "category": "browser",
+    "description": (
+        "Refreshes the current browser page "
+        "in an existing browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+                "x-label": "Browser Session ID",
+                "x-widget": "text",
+                "description": (
+                    "Session ID returned by browser_open."
+                ),
+            },
+
+            "wait_until": {
+                "type": "string",
+                "enum": [
+                    "commit",
+                    "domcontentloaded",
+                    "load",
+                    "networkidle"
+                ],
+                "default": "load",
+                "x-label": "Wait Until",
+                "x-widget": "select",
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "default": 30000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+            },
+        },
+
+        "required": [
+            "session_id"
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+
+            "wait_until": {
+                "type": "string",
+            },
+
+            "http_status": {
+                "type": [
+                    "integer",
+                    "null"
+                ],
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "REFRESHED"
+                ],
+            },
+        },
+
+        "required": [
+            "session_id",
+            "url",
+            "status"
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BROWSER_BACK_ACTIVITY = {
+    "activity_key": "browser_back",
+    "activity_name": "Back",
+    "category": "browser",
+    "description": (
+        "Navigates the current browser page back "
+        "to the previous page in browser history."
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+                "x-label": "Browser Session ID",
+                "x-widget": "text",
+                "description": (
+                    "Session ID returned by browser_open."
+                ),
+            },
+
+            "wait_until": {
+                "type": "string",
+                "enum": [
+                    "commit",
+                    "domcontentloaded",
+                    "load",
+                    "networkidle",
+                ],
+                "default": "load",
+                "x-label": "Wait Until",
+                "x-widget": "select",
+                "description": (
+                    "When navigation should be considered complete."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "default": 30000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+            },
+        },
+
+        "required": [
+            "session_id",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "previous_url": {
+                "type": "string",
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+
+            "wait_until": {
+                "type": "string",
+            },
+
+            "http_status": {
+                "type": [
+                    "integer",
+                    "null",
+                ],
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "BACK_NAVIGATED",
+                    "NO_HISTORY",
+                ],
+            },
+        },
+
+        "required": [
+            "session_id",
+            "url",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BROWSER_FORWARD_ACTIVITY = {
+    "activity_key": "browser_forward",
+    "activity_name": "Forward",
+    "category": "browser",
+    "description": (
+        "Navigates the current browser page forward "
+        "to the next page in browser history."
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+                "x-label": "Browser Session ID",
+                "x-widget": "text",
+                "description": (
+                    "Session ID returned by browser_open."
+                ),
+            },
+
+            "wait_until": {
+                "type": "string",
+                "enum": [
+                    "commit",
+                    "domcontentloaded",
+                    "load",
+                    "networkidle",
+                ],
+                "default": "load",
+                "x-label": "Wait Until",
+                "x-widget": "select",
+                "description": (
+                    "When navigation should be considered complete."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "default": 30000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+            },
+        },
+
+        "required": [
+            "session_id",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "previous_url": {
+                "type": "string",
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+
+            "wait_until": {
+                "type": "string",
+            },
+
+            "http_status": {
+                "type": [
+                    "integer",
+                    "null",
+                ],
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "FORWARD_NAVIGATED",
+                    "NO_FORWARD_HISTORY",
+                ],
+            },
+        },
+
+        "required": [
+            "session_id",
+            "url",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
 
 ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
     S3_UPLOAD_ACTIVITY,
@@ -3084,7 +3661,8 @@ ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTI
     BROWSER_OPEN_ACTIVITY, BROWSER_NAVIGATE_ACTIVITY, BROWSER_CLICK_ACTIVITY, 
     BROWSER_TYPE_ACTIVITY, BROWSER_FIND_ELEMENT_ACTIVITY, BROWSER_DOUBLE_CLICK_ACTIVITY,
     BROWSER_CLEAR_TEXT_ACTIVITY, BROWSER_GET_TEXT_ACTIVITY, BROWSER_UPLOAD_FILE_ACTIVITY, BROWSER_DOWNLOAD_FILE_ACTIVITY,
-    BROWSER_SCREENSHOT_ACTIVITY,
+    BROWSER_SCREENSHOT_ACTIVITY, BROWSER_HOVER_ACTIVITY, BROWSER_SCROLL_ACTIVITY, BROWSER_REFRESH_ACTIVITY, BROWSER_BACK_ACTIVITY,
+    BROWSER_FORWARD_ACTIVITY,
     #PDF activties
     MERGE_PDF_ACTIVITY,
         SPLIT_PDF_ACTIVITY,
