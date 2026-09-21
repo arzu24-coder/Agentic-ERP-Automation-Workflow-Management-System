@@ -19,6 +19,9 @@ with workflow.unsafe.imports_passed_through():
         find_s3_connection_node,
     )
 
+BROWSER_ACTIVITY_PREFIX = "browser_"
+BROWSER_OPEN_ACTIVITY_KEY = "browser_open"
+
 
 @workflow.defn(name="DynamicWorkflow")
 class DynamicWorkflow:
@@ -47,6 +50,7 @@ class DynamicWorkflow:
         workflow.logger.info(
             f"[WORKFLOW] starting "
             f"workflow_id={payload.get('workflow_id')} "
+            f"execution_id={execution_id} "
             f"nodes={order}"
         )
 
@@ -58,9 +62,30 @@ class DynamicWorkflow:
             ),
         )
 
+         # ---------------------------------------------------------
+        # Runtime context
+        # ---------------------------------------------------------
+        #
+        # This context exists only for this workflow execution.
+        #
+        # It is NOT saved as part of the workflow definition.
+        #
+        # Example:
+        #
+        # {
+        #     "browser_session_id": "browser_abc123"
+        # }
+        #
+        # browser_open creates the session.
+        # Every following browser activity receives the same session.
+        #
+
         context: dict[str, Any] = {}
 
+        browser_session_id: str | None = None
+
         try:
+
             for node_id in order:
 
                 node = nodes[node_id]
@@ -75,10 +100,22 @@ class DynamicWorkflow:
                     or node.get("type")
                 )
 
+                if not activity_key:
+                    raise ApplicationError(
+                        f"Node '{node_id}' does not contain "
+                        "activity_key or type",
+                        non_retryable=True,
+                    )
+
                 workflow.logger.info(
                     f"[WORKFLOW] executing node: "
-                    f"{node_id}"
+                    f"node_id={node_id} "
+                    f"activity={activity_key}"
                 )
+
+                # -------------------------------------------------
+                # Email connection handling
+                # -------------------------------------------------
 
                 email_connection_node_id = None
                 if activity_key in EMAIL_ACTIVITY_KEYS:
@@ -102,6 +139,10 @@ class DynamicWorkflow:
                             node_id,
                         )
                     )
+
+                # -------------------------------------------------
+                # S3 connection handling
+                # -------------------------------------------------
 
                 s3_connection_node_id = None
                 if activity_key in S3_ACTIVITY_KEYS:
@@ -164,6 +205,10 @@ class DynamicWorkflow:
                         "input_data": input_data,
                         "config": config,
                         "context": context,
+                        # Runtime-only value.
+                        "browser_session_id": (
+                            browser_session_id
+                        ),
                         "email_connection_node_id": (
                             email_connection_node_id
                         ),
@@ -187,6 +232,77 @@ class DynamicWorkflow:
                         f"({activity_key}) failed: "
                         f"{result.get('error')}",
                         non_retryable=True,
+                    )
+
+                # -------------------------------------------------
+                # Browser session propagation
+                # -------------------------------------------------
+                #
+                # browser_open creates the browser.
+                #
+                # Example result:
+                #
+                # {
+                #     "success": true,
+                #     "data": {
+                #         "session_id": "browser_abc123"
+                #     }
+                # }
+                #
+                # Store it in runtime memory.
+                #
+                # The NEXT activity automatically receives it.
+                #
+
+                if activity_key == BROWSER_OPEN_ACTIVITY_KEY:
+
+                    browser_data = (
+                        result.get("data")
+                        or {}
+                    )
+
+                    created_session_id = (
+                        browser_data.get(
+                            "session_id"
+                        )
+                    )
+
+                    if (
+                        not isinstance(
+                            created_session_id,
+                            str,
+                        )
+                        or not created_session_id.strip()
+                    ):
+
+                        raise ApplicationError(
+                            "browser_open completed successfully "
+                            "but did not return a valid session_id",
+                            non_retryable=True,
+                        )
+
+                    browser_session_id = (
+                        created_session_id.strip()
+                    )
+
+                    workflow.logger.info(
+                        f"[WORKFLOW] browser session created "
+                        f"execution_id={execution_id} "
+                        f"session_id={browser_session_id}"
+                    )
+
+                # -------------------------------------------------
+                # Log browser session propagation
+                # -------------------------------------------------
+
+                elif activity_key.startswith(
+                    BROWSER_ACTIVITY_PREFIX
+                ):
+
+                    workflow.logger.info(
+                        f"[WORKFLOW] browser activity completed "
+                        f"node_id={node_id} "
+                        f"session_id={browser_session_id}"
                     )
 
         except Exception as exc:
@@ -221,6 +337,7 @@ class DynamicWorkflow:
 
         workflow.logger.info(
             "[WORKFLOW] workflow completed"
+            f"execution_id={execution_id}"
         )
 
         return context

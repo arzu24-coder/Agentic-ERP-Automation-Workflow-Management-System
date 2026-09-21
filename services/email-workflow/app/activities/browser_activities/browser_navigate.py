@@ -5,8 +5,13 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlparse
 
-from app.activities.base import BaseActivity, build_result
-from app.services.browser import browser_session_manager
+from app.activities.base import (
+    BaseActivity,
+    build_result,
+)
+from app.services.browser import (
+    browser_session_manager,
+)
 
 
 DEFAULT_WAIT_UNTIL = "load"
@@ -30,15 +35,22 @@ def _as_int(
     *,
     field_name: str,
 ) -> int:
+
     if isinstance(value, bool):
+
         raise ValueError(
             f"{field_name} must be an integer"
         )
 
     try:
+
         return int(value)
 
-    except (TypeError, ValueError) as exc:
+    except (
+        TypeError,
+        ValueError,
+    ) as exc:
+
         raise ValueError(
             f"{field_name} must be an integer"
         ) from exc
@@ -47,10 +59,12 @@ def _as_int(
 def _validate_url(
     url: Any,
 ) -> str:
+
     if (
         not isinstance(url, str)
         or not url.strip()
     ):
+
         raise ValueError(
             "url is required and must be "
             "a non-empty string"
@@ -58,20 +72,29 @@ def _validate_url(
 
     url = url.strip()
 
-    parsed = urlparse(url)
+    parsed = urlparse(
+        url
+    )
 
-    scheme = parsed.scheme.lower()
+    scheme = (
+        parsed.scheme.lower()
+    )
 
     if scheme not in ALLOWED_SCHEMES:
+
         raise ValueError(
             "url must use one of the supported "
             "schemes: http, https, or about"
         )
 
     if (
-        scheme in {"http", "https"}
+        scheme in {
+            "http",
+            "https",
+        }
         and not parsed.netloc
     ):
+
         raise ValueError(
             "url must contain a valid host"
         )
@@ -82,34 +105,40 @@ def _validate_url(
 def _validate_wait_until(
     value: Any,
 ) -> str:
-    if not isinstance(value, str):
+
+    if not isinstance(
+        value,
+        str,
+    ):
+
         raise ValueError(
             "wait_until must be a string"
         )
 
-    wait_until = value.strip().lower()
+    wait_until = (
+        value.strip().lower()
+    )
 
-    if wait_until not in SUPPORTED_WAIT_UNTIL:
+    if (
+        wait_until
+        not in SUPPORTED_WAIT_UNTIL
+    ):
+
         raise ValueError(
             "wait_until must be one of: "
             + ", ".join(
-                sorted(SUPPORTED_WAIT_UNTIL)
+                sorted(
+                    SUPPORTED_WAIT_UNTIL
+                )
             )
         )
 
     return wait_until
 
 
-class BrowserNavigateActivity(BaseActivity):
-    """Navigate an existing browser session.
-
-    The session must have been created by
-    ``browser_open`` in the same workflow execution.
-
-    Example:
-
-        {{open_browser_1.data.session_id}}
-    """
+class BrowserNavigateActivity(
+    BaseActivity
+):
 
     activity_key = "browser_navigate"
 
@@ -126,33 +155,53 @@ class BrowserNavigateActivity(BaseActivity):
         }
 
         try:
+
+            # -----------------------------------------------------
+            # session_id is expected here.
+            #
+            # It is NOT expected from frontend.
+            #
+            # app/temporal/activities.py automatically injects it.
+            # -----------------------------------------------------
+
             session_id = payload.get(
                 "session_id"
             )
 
             if (
-                not isinstance(session_id, str)
+                not isinstance(
+                    session_id,
+                    str,
+                )
                 or not session_id.strip()
             ):
+
                 raise ValueError(
                     "session_id is required. "
-                    "Use the session_id returned "
-                    "by browser_open."
+                    "No active browser session was found. "
+                    "Make sure browser_open runs before "
+                    "browser_navigate."
                 )
 
             url = _validate_url(
-                payload.get("url")
-            )
-
-            wait_until = _validate_wait_until(
                 payload.get(
-                    "wait_until",
-                    DEFAULT_WAIT_UNTIL,
+                    "url"
                 )
             )
 
-            timeout_value = payload.get(
-                "timeout"
+            wait_until = (
+                _validate_wait_until(
+                    payload.get(
+                        "wait_until",
+                        DEFAULT_WAIT_UNTIL,
+                    )
+                )
+            )
+
+            timeout_value = (
+                payload.get(
+                    "timeout"
+                )
             )
 
             timeout_ms = None
@@ -168,6 +217,7 @@ class BrowserNavigateActivity(BaseActivity):
                     timeout_ms < 1_000
                     or timeout_ms > 300_000
                 ):
+
                     raise ValueError(
                         "timeout must be between "
                         "1000 and 300000 milliseconds"
@@ -176,6 +226,11 @@ class BrowserNavigateActivity(BaseActivity):
             execution_id = context.get(
                 "__execution_id"
             )
+
+            # -----------------------------------------------------
+            # Get the SAME browser session created by
+            # browser_open.
+            # -----------------------------------------------------
 
             session = (
                 browser_session_manager.get_session(
@@ -203,7 +258,9 @@ class BrowserNavigateActivity(BaseActivity):
                     )
                 )
 
-            final_url = session.page.url
+            final_url = (
+                session.page.url
+            )
 
             title = (
                 await session.page.title()

@@ -77,18 +77,15 @@ def _as_int(
         return int(value)
 
     except (TypeError, ValueError) as exc:
+
         raise ValueError(
             f"{field_name} must be an integer"
         ) from exc
 
 
-class BrowserOpenActivity(BaseActivity):
-    """Launch a browser session for downstream browser activities.
-
-    This activity deliberately does not navigate, click, type, or close the
-    browser. It only creates the browser/context/page session and returns a
-    serializable session ID.
-    """
+class BrowserOpenActivity(
+    BaseActivity
+):
 
     activity_key = "browser_open"
 
@@ -145,6 +142,8 @@ class BrowserOpenActivity(BaseActivity):
                 field_name="timeout",
             )
 
+            # This value is injected by the Temporal
+            # activity dispatcher.
             execution_id = context.get(
                 "__execution_id"
             )
