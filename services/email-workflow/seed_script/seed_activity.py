@@ -4142,3 +4142,4 @@ async def seed() -> None:
 
 if __name__ == "__main__":
     asyncio.run(seed())
+    print('hello Arif')
