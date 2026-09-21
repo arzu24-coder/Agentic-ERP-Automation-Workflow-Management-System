@@ -10,6 +10,7 @@ from app.services.graph import (
     S3_ACTIVITY_KEYS,
     compute_execution_order,
     find_email_connection_node,
+    find_email_receive_node,
     find_s3_connection_node,
 )
 from app.services.registry import (
@@ -67,6 +68,61 @@ def _inject_email_connection(
 
     if provider is not None:
         merged_config["provider"] = provider
+
+    return merged_config
+
+
+def _inject_email_receive_messages(
+    *,
+    node_id: str,
+    activity_key: str,
+    workflow_json: dict[str, Any],
+    config: dict[str, Any],
+    context: dict[str, Any],
+) -> dict[str, Any]:
+    """Inject the nearest upstream email_receive node's messages into
+    email_reply/email_forward/email_move/email_delete, so the frontend
+    never has to bind them explicitly."""
+
+    if activity_key not in (
+        "email_reply",
+        "email_forward",
+        "email_move",
+        "email_delete",
+    ):
+        return config
+
+    if config.get("messages") is not None:
+        # Explicitly provided (e.g. legacy workflows) — don't override.
+        return config
+
+    receive_node_id = find_email_receive_node(
+        workflow_json,
+        node_id,
+    )
+
+    if receive_node_id is None:
+        return config
+
+    receive_result = context.get(
+        receive_node_id
+    ) or {}
+
+    receive_data = (
+        receive_result.get("data") or {}
+    )
+
+    messages = receive_data.get("messages")
+
+    if messages is None:
+        return config
+
+    merged_config = dict(config)
+
+    # Backend-owned value.
+    # The frontend does not need to bind email_receive's output
+    # to email_reply's messages field.
+    merged_config["messages"] = messages
 
     return merged_config
 
@@ -167,6 +223,14 @@ async def execute_node(
         }
 
     config = _inject_email_connection(
+        node_id=node_id,
+        activity_key=activity_key,
+        workflow_json=workflow_json,
+        config=config,
+        context=context,
+    )
+
+    config = _inject_email_receive_messages(
         node_id=node_id,
         activity_key=activity_key,
         workflow_json=workflow_json,

@@ -149,6 +149,8 @@ class IMAPEmailConnector(EmailConnector):
                         "folder": folder,
                         "from": message.get("From"),
                         "to": message.get("To"),
+                        "cc": message.get("Cc"),
+                        "bcc": message.get("Bcc"),
                         "subject": message.get("Subject"),
                         "date": message.get("Date"),
                         "body_text": self._body_text(message),
@@ -473,4 +475,29 @@ class IMAPEmailConnector(EmailConnector):
     ) -> dict[str, Any]:
         return await asyncio.to_thread(
             self._delete_message_sync, folder, message_id, hard
+        )
+
+    def _set_seen_sync(
+        self, folder: str, message_id: str, read: bool
+    ) -> dict[str, Any]:
+        client = self._connect()
+        try:
+            status, _ = client.select(folder, readonly=False)
+            if status != "OK":
+                raise EmailConnectorError(f"Unable to select mailbox folder {folder!r}")
+            uid = self._find_uid(client, message_id)
+            sign = "+FLAGS" if read else "-FLAGS"
+            client.uid("STORE", uid, sign, "(\\Seen)")
+            return {"message_id": message_id, "read": read}
+        except (imaplib.IMAP4.error, OSError) as exc:
+            raise EmailConnectorError(f"Unable to update read status: {exc}") from exc
+        finally:
+            with suppress(Exception):
+                client.logout()
+
+    async def set_seen(
+        self, folder: str, message_id: str, *, read: bool = True
+    ) -> dict[str, Any]:
+        return await asyncio.to_thread(
+            self._set_seen_sync, folder, message_id, read
         )

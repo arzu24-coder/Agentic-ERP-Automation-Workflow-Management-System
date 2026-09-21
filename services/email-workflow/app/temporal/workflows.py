@@ -15,6 +15,7 @@ with workflow.unsafe.imports_passed_through():
         S3_ACTIVITY_KEYS,
         compute_execution_order,
         find_email_connection_node,
+        find_email_receive_node,
         find_s3_connection_node,
     )
 
@@ -88,6 +89,20 @@ class DynamicWorkflow:
                         )
                     )
 
+                email_receive_node_id = None
+                if activity_key in (
+                    "email_reply",
+                    "email_forward",
+                    "email_move",
+                    "email_delete",
+                ):
+                    email_receive_node_id = (
+                        find_email_receive_node(
+                            workflow_definition,
+                            node_id,
+                        )
+                    )
+
                 s3_connection_node_id = None
                 if activity_key in S3_ACTIVITY_KEYS:
                     s3_connection_node_id = (
@@ -151,6 +166,9 @@ class DynamicWorkflow:
                         "context": context,
                         "email_connection_node_id": (
                             email_connection_node_id
+                        ),
+                        "email_receive_node_id": (
+                            email_receive_node_id
                         ),
                         "s3_connection_node_id": (
                             s3_connection_node_id

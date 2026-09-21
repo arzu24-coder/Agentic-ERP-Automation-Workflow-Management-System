@@ -1,7 +1,13 @@
 """Delete Email activity.
 
-Deletes a message (resolved by its RFC822 ``message_id``). By default this is
-a soft delete (move to Trash); ``hard=True`` expunges it permanently.
+Deletes one or more messages (each resolved by its RFC822 ``message_id``).
+Accepts ``messages`` — a single message object or a list of them,
+auto-injected from the nearest upstream ``email_receive`` node's output —
+plus ``hard``, the only user-authored field. By default (``hard=False``)
+each message is soft-deleted (moved to Trash, recoverable); ``hard=True``
+permanently expunges each message with no recovery path. A single legacy
+``message_id``/``folder`` pair is still accepted for backward
+compatibility.
 """
 
 from __future__ import annotations
@@ -44,12 +50,15 @@ class EmailDeleteActivity(BaseActivity):
                 activity_key=self.activity_key,
             )
 
-        message_id = payload.get("message_id")
-
-        if not message_id:
+        messages = self._normalize_messages(payload)
+        if not messages:
             return build_result(
                 False,
-                error="'message_id' is required for email_delete",
+                error=(
+                    "email_delete requires an upstream email_receive "
+                    "node with at least one matching message (or a "
+                    "legacy 'message_id')"
+                ),
                 activity_key=self.activity_key,
             )
 
@@ -63,18 +72,92 @@ class EmailDeleteActivity(BaseActivity):
                 activity_key=self.activity_key,
             )
 
+        hard = bool(payload.get("hard", False))
+
         try:
             connector = get_connector(provider, connection)
-            data = await connector.delete_message(
-                payload.get("folder", "INBOX"),
-                message_id,
-                hard=bool(payload.get("hard", False)),
-            )
         except Exception as exc:
             return build_result(
                 False,
-                error=f"Failed to delete email: {exc}",
+                error=f"Failed to resolve email connector: {exc}",
                 activity_key=self.activity_key,
             )
 
-        return build_result(True, data=data, activity_key=self.activity_key)
+        deletions: list[dict[str, Any]] = []
+        success_count = 0
+
+        for message in messages:
+            message_id = message["message_id"]
+            folder = message["folder"]
+            try:
+                data = await connector.delete_message(
+                    folder,
+                    message_id,
+                    hard=hard,
+                )
+            except Exception as exc:
+                deletions.append(
+                    {
+                        "message_id": message_id,
+                        "success": False,
+                        "error": f"Failed to delete email: {exc}",
+                    }
+                )
+                continue
+
+            success_count += 1
+            deletions.append(
+                {
+                    "message_id": message_id,
+                    "success": True,
+                    "data": data,
+                }
+            )
+
+        return build_result(
+            success_count > 0,
+            data={
+                "deletions": deletions,
+                "count": len(deletions),
+                "success_count": success_count,
+            },
+            error=None if success_count > 0 else "All deletions failed",
+            activity_key=self.activity_key,
+        )
+
+    @staticmethod
+    def _normalize_messages(payload: dict[str, Any]) -> list[dict[str, Any]]:
+        """Resolve 'messages' (or the legacy 'message_id'/'folder' pair) into
+        a list of {"message_id", "folder"} dicts, dropping entries without a
+        message_id."""
+
+        raw = payload.get("messages")
+
+        if raw is None:
+            message_id = payload.get("message_id")
+            if not message_id:
+                return []
+            raw = [
+                {
+                    "message_id": message_id,
+                    "folder": payload.get("folder", "INBOX"),
+                }
+            ]
+        elif isinstance(raw, dict):
+            raw = [raw]
+
+        normalized: list[dict[str, Any]] = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            message_id = entry.get("message_id")
+            if not message_id:
+                continue
+            normalized.append(
+                {
+                    "message_id": message_id,
+                    "folder": entry.get("folder") or "INBOX",
+                }
+            )
+
+        return normalized

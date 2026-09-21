@@ -11,6 +11,7 @@ class WorkflowValidationError(ValueError):
 
 
 EMAIL_CONNECTION_ACTIVITY_KEY = "email_connection"
+EMAIL_RECEIVE_ACTIVITY_KEY = "email_receive"
 
 EMAIL_ACTIVITY_KEYS = {
     "email_send",
@@ -264,6 +265,88 @@ def find_email_connection_node(
         raise WorkflowValidationError(
             f"Email activity '{target_node_id}' has "
             f"multiple possible email_connection nodes: "
+            f"{sorted(matches)}"
+        )
+
+    return matches[0] if matches else None
+
+
+def find_email_receive_node(
+    workflow_json: dict[str, Any],
+    target_node_id: str,
+) -> str | None:
+    """Find the nearest upstream email_receive node.
+
+    Mirrors ``find_email_connection_node``: used to auto-inject the
+    messages an ``email_receive`` node found into a downstream
+    ``email_reply`` node, without the frontend needing to bind them
+    explicitly.
+
+    If multiple nearest email_receive nodes are found at the same
+    distance, validation fails because the source would be ambiguous.
+    """
+
+    nodes = workflow_json.get("nodes") or []
+
+    node_map = {
+        node["id"]: node
+        for node in nodes
+    }
+
+    if target_node_id not in node_map:
+        raise WorkflowValidationError(
+            f"Unknown node '{target_node_id}'"
+        )
+
+    incoming = get_incoming_nodes(workflow_json)
+
+    queue = deque(
+        (parent_id, 1)
+        for parent_id in incoming.get(
+            target_node_id,
+            [],
+        )
+    )
+
+    visited: set[str] = set()
+
+    current_distance: int | None = None
+    matches: list[str] = []
+
+    while queue:
+        node_id, distance = queue.popleft()
+
+        if node_id in visited:
+            continue
+
+        visited.add(node_id)
+
+        if (
+            current_distance is not None
+            and distance > current_distance
+            and matches
+        ):
+            break
+
+        node = node_map[node_id]
+
+        if (
+            node.get("type")
+            == EMAIL_RECEIVE_ACTIVITY_KEY
+        ):
+            current_distance = distance
+            matches.append(node_id)
+            continue
+
+        for parent_id in incoming.get(node_id, []):
+            queue.append(
+                (parent_id, distance + 1)
+            )
+
+    if len(matches) > 1:
+        raise WorkflowValidationError(
+            f"Email activity '{target_node_id}' has "
+            f"multiple possible email_receive nodes: "
             f"{sorted(matches)}"
         )
 

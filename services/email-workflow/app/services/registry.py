@@ -27,6 +27,7 @@ from app.activities.email_reply import EmailReplyActivity
 from app.activities.email_forward import EmailForwardActivity
 from app.activities.email_move import EmailMoveActivity
 from app.activities.email_delete import EmailDeleteActivity
+from app.activities.email_mark_read import EmailMarkReadActivity
 from app.activities.pan_verification import PANVerificationActivity
 from app.activities.s3 import (
     S3ConnectionActivity,
@@ -91,6 +92,7 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "email_forward": EmailForwardActivity,
     "email_move": EmailMoveActivity,
     "email_delete": EmailDeleteActivity,
+    "email_mark_read": EmailMarkReadActivity,
 
     "s3_connection": S3ConnectionActivity,
     "s3_upload": S3UploadActivity,

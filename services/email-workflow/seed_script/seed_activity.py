@@ -314,6 +314,20 @@ EMAIL_RECEIVE_ACTIVITY = {
                             ]
                         },
 
+                        "cc": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+
+                        "bcc": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        },
+
                         "date": {
                             "type": [
                                 "string",
@@ -383,6 +397,500 @@ EMAIL_RECEIVE_ACTIVITY = {
             "count",
             "emails",
             "status"
+        ]
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None
+}
+
+EMAIL_REPLY_ACTIVITY = {
+    "activity_key": "email_reply",
+    "activity_name": "Reply to Email",
+    "category": "email",
+    "description": (
+        "Replies to every email found by the connected Email "
+        "Receive activity, deriving recipients, subject, "
+        "folder, and threading from each original message"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "connection_id": {
+                "type": "integer",
+                "x-label": "Email Connection",
+                "x-widget": "connection",
+                "description": (
+                    "ID of the email connection used to "
+                    "send the reply"
+                )
+            },
+
+            "reply_all": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Reply All",
+                "x-widget": "switch",
+                "description": (
+                    "Reply to all original recipients, not "
+                    "just the sender"
+                )
+            },
+
+            "body": {
+                "type": "string",
+                "x-label": "Reply Body",
+                "x-widget": "textarea",
+                "description": (
+                    "Body text to send as the reply, applied "
+                    "to every message in the batch"
+                )
+            }
+        },
+
+        "required": [
+            "connection_id",
+            "body"
+        ],
+
+        "additionalProperties": False
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "replies": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "message_id": {
+                            "type": ["string", "null"]
+                        },
+
+                        "success": {
+                            "type": "boolean"
+                        },
+
+                        "data": {
+                            "type": ["object", "null"]
+                        },
+
+                        "error": {
+                            "type": ["string", "null"]
+                        }
+                    }
+                }
+            },
+
+            "count": {
+                "type": "integer"
+            },
+
+            "success_count": {
+                "type": "integer"
+            }
+        },
+
+        "required": [
+            "replies",
+            "count",
+            "success_count"
+        ]
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None
+}
+
+EMAIL_FORWARD_ACTIVITY = {
+    "activity_key": "email_forward",
+    "activity_name": "Forward Email",
+    "category": "email",
+    "description": (
+        "Forwards every email found by the connected Email "
+        "Receive activity to new recipients"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "connection_id": {
+                "type": "integer",
+                "x-label": "Email Connection",
+                "x-widget": "connection",
+                "description": (
+                    "ID of the email connection used to "
+                    "send the forward"
+                )
+            },
+
+            "to": {
+                "type": "string",
+                "x-label": "Forward To",
+                "x-widget": "text",
+                "description": (
+                    "Recipient(s) to forward the email to"
+                )
+            },
+
+            "comment": {
+                "type": "string",
+                "x-label": "Comment",
+                "x-widget": "textarea",
+                "description": (
+                    "Optional note prepended above the "
+                    "quoted forwarded message"
+                )
+            },
+
+            "include_attachments": {
+                "type": "boolean",
+                "default": True,
+                "x-label": "Include Attachments",
+                "x-widget": "switch",
+                "description": (
+                    "Carry over the original message's "
+                    "attachments"
+                )
+            }
+        },
+
+        "required": [
+            "connection_id",
+            "to"
+        ],
+
+        "additionalProperties": False
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "forwards": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "message_id": {
+                            "type": ["string", "null"]
+                        },
+
+                        "success": {
+                            "type": "boolean"
+                        },
+
+                        "data": {
+                            "type": ["object", "null"]
+                        },
+
+                        "error": {
+                            "type": ["string", "null"]
+                        }
+                    }
+                }
+            },
+
+            "count": {
+                "type": "integer"
+            },
+
+            "success_count": {
+                "type": "integer"
+            }
+        },
+
+        "required": [
+            "forwards",
+            "count",
+            "success_count"
+        ]
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None
+}
+
+EMAIL_MOVE_ACTIVITY = {
+    "activity_key": "email_move",
+    "activity_name": "Move Email",
+    "category": "email",
+    "description": (
+        "Moves every email found by the connected Email "
+        "Receive activity into a different folder"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "connection_id": {
+                "type": "integer",
+                "x-label": "Email Connection",
+                "x-widget": "connection",
+                "description": (
+                    "ID of the email connection used to "
+                    "move the message"
+                )
+            },
+
+            "dest_folder": {
+                "type": "string",
+                "x-label": "Destination Folder",
+                "x-widget": "text",
+                "description": (
+                    "Folder to move matching messages into "
+                    "(e.g. Archive, Trash, a custom label)"
+                )
+            }
+        },
+
+        "required": [
+            "connection_id",
+            "dest_folder"
+        ],
+
+        "additionalProperties": False
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "moves": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "message_id": {
+                            "type": ["string", "null"]
+                        },
+
+                        "success": {
+                            "type": "boolean"
+                        },
+
+                        "data": {
+                            "type": ["object", "null"]
+                        },
+
+                        "error": {
+                            "type": ["string", "null"]
+                        }
+                    }
+                }
+            },
+
+            "count": {
+                "type": "integer"
+            },
+
+            "success_count": {
+                "type": "integer"
+            }
+        },
+
+        "required": [
+            "moves",
+            "count",
+            "success_count"
+        ]
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None
+}
+
+EMAIL_DELETE_ACTIVITY = {
+    "activity_key": "email_delete",
+    "activity_name": "Delete Email",
+    "category": "email",
+    "description": (
+        "Deletes every email found by the connected Email "
+        "Receive activity — moves to Trash by default, or "
+        "permanently deletes when Hard Delete is enabled"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "connection_id": {
+                "type": "integer",
+                "x-label": "Email Connection",
+                "x-widget": "connection",
+                "description": (
+                    "ID of the email connection used to "
+                    "delete the message"
+                )
+            },
+
+            "hard": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Hard Delete",
+                "x-widget": "switch",
+                "description": (
+                    "Permanently expunge the message instead "
+                    "of moving it to Trash. This cannot be "
+                    "undone."
+                )
+            }
+        },
+
+        "required": [
+            "connection_id"
+        ],
+
+        "additionalProperties": False
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "deletions": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "message_id": {
+                            "type": ["string", "null"]
+                        },
+
+                        "success": {
+                            "type": "boolean"
+                        },
+
+                        "data": {
+                            "type": ["object", "null"]
+                        },
+
+                        "error": {
+                            "type": ["string", "null"]
+                        }
+                    }
+                }
+            },
+
+            "count": {
+                "type": "integer"
+            },
+
+            "success_count": {
+                "type": "integer"
+            }
+        },
+
+        "required": [
+            "deletions",
+            "count",
+            "success_count"
+        ]
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None
+}
+
+EMAIL_MARK_READ_ACTIVITY = {
+    "activity_key": "email_mark_read",
+    "activity_name": "Mark Read/Unread",
+    "category": "email",
+    "description": (
+        "Marks every email found by the connected Email "
+        "Receive activity as read or unread"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "connection_id": {
+                "type": "integer",
+                "x-label": "Email Connection",
+                "x-widget": "connection",
+                "description": (
+                    "ID of the email connection used to "
+                    "update the message"
+                )
+            },
+
+            "read": {
+                "type": "boolean",
+                "default": True,
+                "x-label": "Mark As Read",
+                "x-widget": "switch",
+                "description": (
+                    "True marks matching messages as read; "
+                    "False marks them as unread"
+                )
+            }
+        },
+
+        "required": [
+            "connection_id"
+        ],
+
+        "additionalProperties": False
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "updates": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "message_id": {
+                            "type": ["string", "null"]
+                        },
+
+                        "success": {
+                            "type": "boolean"
+                        },
+
+                        "data": {
+                            "type": ["object", "null"]
+                        },
+
+                        "error": {
+                            "type": ["string", "null"]
+                        }
+                    }
+                }
+            },
+
+            "count": {
+                "type": "integer"
+            },
+
+            "success_count": {
+                "type": "integer"
+            }
+        },
+
+        "required": [
+            "updates",
+            "count",
+            "success_count"
         ]
     },
 
@@ -3072,7 +3580,7 @@ BROWSER_SCREENSHOT_ACTIVITY = {
 }
 
 
-ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
+ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTIVITY, EMAIL_REPLY_ACTIVITY, EMAIL_FORWARD_ACTIVITY, EMAIL_MOVE_ACTIVITY, EMAIL_DELETE_ACTIVITY, EMAIL_MARK_READ_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
     S3_UPLOAD_ACTIVITY,
     S3_DOWNLOAD_ACTIVITY,
     S3_LIST_OBJECTS_ACTIVITY,
