@@ -70,6 +70,12 @@ from app.activities.browser_activities.browser_get_text import BrowserGetTextAct
 from app.activities.browser_activities.browser_upload_file import BrowserUploadFileActivity
 from app.activities.browser_activities.browser_download_file import BrowserDownloadFileActivity
 from app.activities.browser_activities.browser_screenshot import BrowserScreenshotActivity
+from app.activities.browser_activities.browser_hover import BrowserHoverActivity
+from app.activities.browser_activities.browser_scroll import BrowserScrollActivity
+from app.activities.browser_activities.browser_refresh import BrowserRefreshActivity
+from app.activities.browser_activities.browser_back import BrowserBackActivity
+from app.activities.browser_activities.browser_forward import BrowserForwardActivity
+
 
 
 
@@ -136,6 +142,12 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "browser_upload_file": BrowserUploadFileActivity,
     "browser_download_file": BrowserDownloadFileActivity,
     "browser_screenshot": BrowserScreenshotActivity,
+    "browser_hover": BrowserHoverActivity,
+    "browser_scroll": BrowserScrollActivity,
+    "browser_refresh": BrowserRefreshActivity,
+    "browser_back": BrowserBackActivity,
+    "browser_forward": BrowserForwardActivity,
+
     
 }
 
