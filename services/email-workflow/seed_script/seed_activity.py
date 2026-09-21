@@ -1701,20 +1701,7 @@ BROWSER_NAVIGATE_ACTIVITY = {
 
     "input_schema": {
         "type": "object",
-        "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": (
-                    "Browser Session ID"
-                ),
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by "
-                    "browser_open. Supports workflow "
-                    "references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
+        "properties": {           
 
             "url": {
                 "type": "string",
@@ -1750,7 +1737,6 @@ BROWSER_NAVIGATE_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
             "url",
         ],
 
@@ -1814,17 +1800,6 @@ BROWSER_CLICK_ACTIVITY = {
 
         "properties": {
 
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open. "
-                    "Supports references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
-
             "selector": {
                 "type": "string",
                 "x-label": "Selector",
@@ -1883,7 +1858,6 @@ BROWSER_CLICK_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
             "selector",
         ],
 
@@ -1949,17 +1923,6 @@ BROWSER_TYPE_ACTIVITY = {
 
         "properties": {
 
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open. "
-                    "Supports references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
-
             "selector": {
                 "type": "string",
                 "x-label": "Selector",
@@ -2007,7 +1970,6 @@ BROWSER_TYPE_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
             "selector",
             "text",
         ],
@@ -2649,16 +2611,6 @@ BROWSER_FIND_ELEMENT_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open. "
-                    "Supports references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
 
             "target": {
                 "type": "object",
@@ -2736,7 +2688,7 @@ BROWSER_FIND_ELEMENT_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
             "target",
         ],
 
@@ -2871,17 +2823,6 @@ BROWSER_DOUBLE_CLICK_ACTIVITY = {
 
         "properties": {
 
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open. "
-                    "Supports references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
-
             "selector": {
                 "type": "string",
                 "x-label": "Selector",
@@ -2932,7 +2873,7 @@ BROWSER_DOUBLE_CLICK_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
             "selector",
         ],
 
@@ -3004,17 +2945,6 @@ BROWSER_CLEAR_TEXT_ACTIVITY = {
 
         "properties": {
 
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open. "
-                    "Supports references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
-
             "selector": {
                 "type": "string",
                 "x-label": "Selector",
@@ -3041,7 +2971,7 @@ BROWSER_CLEAR_TEXT_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
             "selector",
         ],
 
@@ -3104,18 +3034,6 @@ BROWSER_GET_TEXT_ACTIVITY = {
         "type": "object",
 
         "properties": {
-
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open. "
-                    "Supports references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
-
             "selector": {
                 "type": "string",
                 "x-label": "Selector",
@@ -3142,7 +3060,7 @@ BROWSER_GET_TEXT_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
             "selector",
         ],
 
@@ -3215,14 +3133,7 @@ BROWSER_UPLOAD_FILE_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open."
-                ),
-            },
+            
 
             "selector": {
                 "type": "string",
@@ -3254,7 +3165,7 @@ BROWSER_UPLOAD_FILE_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
             "selector",
             "file_path",
         ],
@@ -3330,14 +3241,7 @@ BROWSER_DOWNLOAD_FILE_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open."
-                ),
-            },
+            
 
             "selector": {
                 "type": "string",
@@ -3369,7 +3273,7 @@ BROWSER_DOWNLOAD_FILE_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
             "selector",
             "file_path",
         ],
@@ -3449,14 +3353,7 @@ BROWSER_SCREENSHOT_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open."
-                ),
-            },
+            
 
             "screenshot_type": {
                 "type": "string",
@@ -3509,7 +3406,7 @@ BROWSER_SCREENSHOT_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
             "file_path",
         ],
 
@@ -3594,14 +3491,7 @@ BROWSER_HOVER_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open."
-                ),
-            },
+            
 
             "selector": {
                 "type": "string",
@@ -3636,7 +3526,7 @@ BROWSER_HOVER_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
             "selector",
         ],
 
@@ -3702,14 +3592,7 @@ BROWSER_SCROLL_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open."
-                ),
-            },
+            
 
             "mode": {
                 "type": "string",
@@ -3772,7 +3655,7 @@ BROWSER_SCROLL_ACTIVITY = {
         },
 
         "required": [
-            "session_id"
+            
         ],
 
         "additionalProperties": False,
@@ -3852,15 +3735,7 @@ BROWSER_REFRESH_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open."
-                ),
-            },
-
+            
             "wait_until": {
                 "type": "string",
                 "enum": [
@@ -3885,7 +3760,7 @@ BROWSER_REFRESH_ACTIVITY = {
         },
 
         "required": [
-            "session_id"
+            
         ],
 
         "additionalProperties": False,
@@ -3953,14 +3828,7 @@ BROWSER_BACK_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open."
-                ),
-            },
+            
 
             "wait_until": {
                 "type": "string",
@@ -3989,7 +3857,7 @@ BROWSER_BACK_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
         ],
 
         "additionalProperties": False,
@@ -4062,14 +3930,7 @@ BROWSER_FORWARD_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open."
-                ),
-            },
+            
 
             "wait_until": {
                 "type": "string",
@@ -4098,7 +3959,7 @@ BROWSER_FORWARD_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
         ],
 
         "additionalProperties": False,
