@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -121,9 +122,13 @@ async def receive_emails(
             ):
                 continue
 
+            safe_message_id = re.sub(
+                r"[^A-Za-z0-9_-]+", "_", message["message_id"]
+            ).strip("_") or "unknown"
+
             storage_directory = (
                 attachment_directory
-                / message["message_id"].strip("<>")
+                / safe_message_id
             )
 
             item["storage_path"] = (
