@@ -74,6 +74,10 @@ from app.activities.browser_activities.browser_scroll import BrowserScrollActivi
 from app.activities.browser_activities.browser_refresh import BrowserRefreshActivity
 from app.activities.browser_activities.browser_back import BrowserBackActivity
 from app.activities.browser_activities.browser_forward import BrowserForwardActivity
+from app.activities.browser_activities.browser_get_attribute import BrowserGetAttributeActivity
+from app.activities.browser_activities.browser_set_attribute import BrowserSetAttributeActivity
+from app.activities.browser_activities.browser_select_dropdown import BrowserSelectDropdownActivity
+from app.activities.browser_activities.browser_check_checkbox import BrowserCheckCheckboxActivity
 
 
 
@@ -145,6 +149,10 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "browser_refresh": BrowserRefreshActivity,
     "browser_back": BrowserBackActivity,
     "browser_forward": BrowserForwardActivity,
+    "browser_get_attribute": BrowserGetAttributeActivity,
+    "browser_set_attribute": BrowserSetAttributeActivity,
+    "browser_select_dropdown": BrowserSelectDropdownActivity,
+    "browser_check_checkbox": BrowserCheckCheckboxActivity,
 
     
 }

@@ -4080,6 +4080,480 @@ BROWSER_FORWARD_ACTIVITY = {
     "created_by": None,
 }
 
+BROWSER_GET_ATTRIBUTE_ACTIVITY = {
+    "activity_key": "browser_get_attribute",
+    "activity_name": "Get Attribute",
+    "category": "browser",
+    "description": (
+        "Gets the value of an HTML attribute from an element "
+        "in an existing browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "x-runtime-injected-fields": ["session_id"],
+
+        "properties": {
+            "selector": {
+                "type": "string",
+                "x-label": "Selector",
+                "x-widget": "text",
+                "description": (
+                    "Playwright selector for the element whose "
+                    "attribute should be retrieved."
+                ),
+            },
+
+            "attribute": {
+                "type": "string",
+                "x-label": "Attribute",
+                "x-widget": "text",
+                "description": (
+                    "HTML attribute name to retrieve, for example "
+                    "href, value, class, id, title, or data-*"
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+                "description": (
+                    "Optional activity-specific timeout. If omitted, "
+                    "the browser session default timeout is used."
+                ),
+            },
+        },
+
+        "required": [
+            "selector",
+            "attribute",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "attribute": {
+                "type": "string",
+            },
+
+            "value": {
+                "type": [
+                    "string",
+                    "null",
+                ],
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "ATTRIBUTE_RETRIEVED",
+                ],
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "attribute",
+            "value",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BROWSER_SET_ATTRIBUTE_ACTIVITY = {
+    "activity_key": "browser_set_attribute",
+    "activity_name": "Set Attribute",
+    "category": "browser",
+    "description": (
+        "Sets the value of an HTML attribute on an element "
+        "in an existing browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "x-runtime-injected-fields": ["session_id"],
+
+        "properties": {
+            "selector": {
+                "type": "string",
+                "x-label": "Selector",
+                "x-widget": "text",
+                "description": (
+                    "Playwright selector for the element whose "
+                    "attribute should be changed."
+                ),
+            },
+
+            "attribute": {
+                "type": "string",
+                "x-label": "Attribute",
+                "x-widget": "text",
+                "description": (
+                    "HTML attribute name to set, for example "
+                    "href, value, class, id, title, or data-*"
+                ),
+            },
+
+            "value": {
+                "type": "string",
+                "x-label": "Value",
+                "x-widget": "text",
+                "description": (
+                    "New value for the HTML attribute."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+                "description": (
+                    "Optional activity-specific timeout. If omitted, "
+                    "the browser session default timeout is used."
+                ),
+            },
+        },
+
+        "required": [
+            "selector",
+            "attribute",
+            "value",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "attribute": {
+                "type": "string",
+            },
+
+            "value": {
+                "type": [
+                    "string",
+                    "null",
+                ],
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "ATTRIBUTE_SET",
+                ],
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "attribute",
+            "value",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BROWSER_SELECT_DROPDOWN_ACTIVITY = {
+    "activity_key": "browser_select_dropdown",
+    "activity_name": "Select Dropdown",
+    "category": "browser",
+    "description": (
+        "Selects an option from a native HTML select element "
+        "in an existing browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "x-runtime-injected-fields": ["session_id"],
+
+        "properties": {
+            "selector": {
+                "type": "string",
+                "x-label": "Dropdown Selector",
+                "x-widget": "text",
+                "description": (
+                    "Playwright selector for the HTML select element. "
+                    "Example: #country"
+                ),
+            },
+
+            "select_by": {
+                "type": "string",
+                "enum": [
+                    "value",
+                    "label",
+                    "index",
+                ],
+                "default": "value",
+                "x-label": "Select By",
+                "x-widget": "select",
+            },
+
+            "option": {
+                "type": "string",
+                "x-label": "Option",
+                "x-widget": "text",
+                "description": (
+                    "Option value or visible label. "
+                    "Required when Select By is value or label."
+                ),
+            },
+
+            "index": {
+                "type": "integer",
+                "minimum": 0,
+                "x-label": "Option Index",
+                "x-widget": "number",
+                "description": (
+                    "Zero-based option index. "
+                    "Required when Select By is index."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "default": 30000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+            },
+        },
+
+        "required": [
+            "selector",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+            "selector": {
+                "type": "string",
+            },
+            "select_by": {
+                "type": "string",
+            },
+            "option": {
+                "type": [
+                    "string",
+                    "null",
+                ],
+            },
+            "index": {
+                "type": [
+                    "integer",
+                    "null",
+                ],
+            },
+            "selected_values": {
+                "type": "array",
+                "items": {
+                    "type": "string",
+                },
+            },
+            "selected_labels": {
+                "type": "array",
+                "items": {
+                    "type": "string",
+                },
+            },
+            "status": {
+                "type": "string",
+                "enum": [
+                    "DROPDOWN_SELECTED",
+                ],
+            },
+            "url": {
+                "type": "string",
+            },
+            "title": {
+                "type": "string",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "select_by",
+            "selected_values",
+            "selected_labels",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BROWSER_CHECK_CHECKBOX_ACTIVITY = {
+    "activity_key": "browser_check_checkbox",
+    "activity_name": "Check Checkbox",
+    "category": "browser",
+    "description": (
+        "Checks a checkbox in an existing browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "x-runtime-injected-fields": ["session_id"],
+
+        "properties": {
+            "selector": {
+                "type": "string",
+                "x-label": "Checkbox Selector",
+                "x-widget": "text",
+                "description": (
+                    "Playwright selector for the checkbox. "
+                    "Example: #terms or input[type='checkbox']"
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "default": 30000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+            },
+
+            "force": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Force Check",
+                "x-widget": "switch",
+                "description": (
+                    "Force the checkbox operation when normal "
+                    "actionability checks prevent it."
+                ),
+            },
+        },
+
+        "required": [
+            "selector",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "checked": {
+                "type": "boolean",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "CHECKED",
+                ],
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+
+            "force": {
+                "type": "boolean",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "checked",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
 
 ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTIVITY, EMAIL_REPLY_ACTIVITY, EMAIL_FORWARD_ACTIVITY, EMAIL_MOVE_ACTIVITY, EMAIL_DELETE_ACTIVITY, EMAIL_MARK_READ_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
     S3_UPLOAD_ACTIVITY,
@@ -4094,7 +4568,8 @@ ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTI
     BROWSER_TYPE_ACTIVITY, BROWSER_FIND_ELEMENT_ACTIVITY, BROWSER_DOUBLE_CLICK_ACTIVITY,
     BROWSER_CLEAR_TEXT_ACTIVITY, BROWSER_GET_TEXT_ACTIVITY, BROWSER_UPLOAD_FILE_ACTIVITY, BROWSER_DOWNLOAD_FILE_ACTIVITY,
     BROWSER_SCREENSHOT_ACTIVITY, BROWSER_HOVER_ACTIVITY, BROWSER_SCROLL_ACTIVITY, BROWSER_REFRESH_ACTIVITY, BROWSER_BACK_ACTIVITY,
-    BROWSER_FORWARD_ACTIVITY,
+    BROWSER_FORWARD_ACTIVITY, BROWSER_GET_ATTRIBUTE_ACTIVITY, BROWSER_SET_ATTRIBUTE_ACTIVITY, BROWSER_SELECT_DROPDOWN_ACTIVITY,
+    BROWSER_CHECK_CHECKBOX_ACTIVITY,
     #PDF activties
     MERGE_PDF_ACTIVITY,
         SPLIT_PDF_ACTIVITY,
