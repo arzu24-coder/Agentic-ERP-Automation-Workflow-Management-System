@@ -170,7 +170,7 @@ class S3ConnectionActivity(BaseActivity):
 # 2. S3 Upload Activity
 # ---------------------------------------------------------------------------
 class S3UploadActivity(BaseActivity):
-    """Upload a file or raw content to an AWS S3 bucket."""
+    """Upload a file to an AWS S3 bucket."""
 
     activity_key = "s3_upload"
 
@@ -181,29 +181,28 @@ class S3UploadActivity(BaseActivity):
         context: dict[str, Any],
     ) -> dict[str, Any]:
         connection_id = config.get("connection_id") or input_data.get("connection_id")
-        object_key = _extract_key(input_data, config, "object_key")
         file_path = input_data.get("file_path") or config.get("file_path")
-        content = input_data.get("content") or config.get("content")
+        object_key = _extract_key(input_data, config, "object_key")
+        bucket_name = input_data.get("bucket_name") or config.get("bucket_name")
         content_type = input_data.get("content_type") or config.get("content_type")
 
+        if not file_path:
+            return build_result(False, error="'file_path' is required for s3_upload", activity_key=self.activity_key)
         if not object_key:
             return build_result(False, error="'object_key' is required for s3_upload", activity_key=self.activity_key)
-        if not file_path and content is None:
-            return build_result(False, error="Either 'file_path' or 'content' is required for s3_upload", activity_key=self.activity_key)
 
         connection, s3, err = await resolve_s3_connection_and_client(connection_id)
         if err or connection is None or s3 is None:
             return build_result(False, error=err, activity_key=self.activity_key)
 
-        bucket = input_data.get("bucket_name") or config.get("bucket_name") or connection.bucket_name
+        bucket = bucket_name or connection.bucket_name
 
         try:
             result = s3_upload(
                 s3,
                 bucket=bucket,
                 object_key=object_key,
-                file_path=file_path,
-                content=content,
+                file_path=str(file_path),
                 content_type=content_type,
             )
             return build_result(True, data=result, activity_key=self.activity_key)
@@ -422,26 +421,55 @@ class S3CopyObjectActivity(BaseActivity):
         context: dict[str, Any],
     ) -> dict[str, Any]:
         connection_id = config.get("connection_id") or input_data.get("connection_id")
-        source_key = input_data.get("source_key") or config.get("source_key") or input_data.get("key")
-        dest_key = input_data.get("dest_key") or config.get("dest_key")
+        source_object_key = (
+            input_data.get("source_object_key")
+            or config.get("source_object_key")
+            or input_data.get("source_key")
+            or config.get("source_key")
+            or input_data.get("key")
+        )
+        destination_object_key = (
+            input_data.get("destination_object_key")
+            or config.get("destination_object_key")
+            or input_data.get("dest_key")
+            or config.get("dest_key")
+        )
 
-        if not source_key or not dest_key:
-            return build_result(False, error="'source_key' and 'dest_key' are required for s3_copy_object", activity_key=self.activity_key)
+        if not source_object_key:
+            return build_result(False, error="'source_object_key' is required for s3_copy_object", activity_key=self.activity_key)
+        if not destination_object_key:
+            return build_result(False, error="'destination_object_key' is required for s3_copy_object", activity_key=self.activity_key)
 
         connection, s3, err = await resolve_s3_connection_and_client(connection_id)
         if err or connection is None or s3 is None:
             return build_result(False, error=err, activity_key=self.activity_key)
 
-        source_bucket = input_data.get("source_bucket") or config.get("source_bucket") or connection.bucket_name
-        dest_bucket = input_data.get("dest_bucket") or config.get("dest_bucket") or connection.bucket_name
+        source_bucket_name = (
+            input_data.get("source_bucket_name")
+            or config.get("source_bucket_name")
+            or input_data.get("source_bucket")
+            or config.get("source_bucket")
+            or config.get("bucket_name")
+            or input_data.get("bucket_name")
+            or (connection.bucket_name if connection else None)
+        )
+        destination_bucket_name = (
+            input_data.get("destination_bucket_name")
+            or config.get("destination_bucket_name")
+            or input_data.get("dest_bucket")
+            or config.get("dest_bucket")
+            or config.get("bucket_name")
+            or input_data.get("bucket_name")
+            or (connection.bucket_name if connection else None)
+        )
 
         try:
             result = s3_copy_object(
                 s3,
-                source_bucket=source_bucket,
-                source_key=source_key,
-                dest_bucket=dest_bucket,
-                dest_key=dest_key,
+                source_bucket=source_bucket_name,
+                source_key=source_object_key,
+                dest_bucket=destination_bucket_name,
+                dest_key=destination_object_key,
             )
             return build_result(True, data=result, activity_key=self.activity_key)
         except Exception as exc:

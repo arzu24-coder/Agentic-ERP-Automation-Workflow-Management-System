@@ -105,6 +105,7 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "s3_list_objects": S3ListObjectsActivity,
     "s3_delete_object": S3DeleteObjectActivity,
     "s3_create_presigned_url": S3PresignedUrlActivity,
+    "s3_presigned_url": S3PresignedUrlActivity,
     "s3_get_object": S3GetObjectActivity,
     "s3_copy_object": S3CopyObjectActivity,
 
