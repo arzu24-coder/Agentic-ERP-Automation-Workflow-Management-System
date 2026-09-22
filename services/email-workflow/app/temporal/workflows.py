@@ -155,77 +155,18 @@ class DynamicWorkflow:
 
                 # Build input/config from the workflow node.
                 #
-                # Frontend workflow nodes may store their values inside:
-                # 1. data.fields (array of {id/name/key/label, value} OR dict)
-                # 2. data.parameters / data.params / data.values / data.form / data.properties
-                # 3. node.parameters / node.params
-                # 4. directly as properties on data (e.g. data["files"])
-                # 5. data.input / node.input
-                # 6. data.config / node.config
+                # Frontend workflow nodes currently store their
+                # values inside:
+                #
+                # data.fields = [
+                #     {"label": "...", "value": "..."},
+                #     ...
+                # ]
+                #
+                # Keep support for the existing input/config structure
+                # (both on ``data`` and at the node top level) so older
+                # workflows continue working.
 
-                SYSTEM_KEYS = {
-                    "id", "type", "activity_key", "label", "name", "description",
-                    "category", "executor_type", "version", "icon", "color",
-                    "fields", "input", "config", "parameters", "params", "values",
-                    "form", "properties", "custom_node_fields", "is_configured",
-                    "position", "positionAbsolute", "width", "height", "selected",
-                    "dragging", "sourcePosition", "targetPosition",
-                }
-
-                extracted_data: dict[str, Any] = {}
-
-                # 1. Direct properties on data (e.g. data["files"], data["output_filename"])
-                if isinstance(data, dict):
-                    for k, v in data.items():
-                        if k not in SYSTEM_KEYS and v is not None:
-                            extracted_data[k] = v
-
-                # 2. Intermediate parameter containers
-                for container in (
-                    node.get("parameters"),
-                    node.get("params"),
-                    data.get("parameters"),
-                    data.get("params"),
-                    data.get("values"),
-                    data.get("form"),
-                    data.get("properties"),
-                ):
-                    if isinstance(container, dict):
-                        for k, v in container.items():
-                            if v is not None:
-                                extracted_data[k] = v
-
-                # 3. Frontend fields (supports both list of field objects and dict)
-                fields = data.get("fields") or []
-                if isinstance(fields, dict):
-                    for k, v in fields.items():
-                        if v is not None:
-                            extracted_data[str(k)] = v
-                elif isinstance(fields, list):
-                    field_values: dict[str, Any] = {}
-                    for field in fields:
-                        if not isinstance(field, dict):
-                            continue
-                        val = field.get("value")
-                        if val is None and "default" in field:
-                            val = field.get("default")
-
-                        keys_to_set = set()
-                        for attr in ("id", "name", "key", "label"):
-                            k = field.get(attr)
-                            if k:
-                                k_str = str(k).strip()
-                                keys_to_set.add(k_str)
-                                norm_k = k_str.lower().replace(" ", "_").replace("-", "_")
-                                keys_to_set.add(norm_k)
-                                if norm_k in ("input_files", "input_file"):
-                                    keys_to_set.add("files" if "files" in norm_k else "file")
-                        for k_to_set in keys_to_set:
-                            field_values[k_to_set] = val
-
-                    extracted_data.update(field_values)
-
-                # 4. Explicit input & config from data or node
                 input_data = dict(data.get("input") or {})
                 if isinstance(node.get("input"), dict):
                     input_data.update(node["input"])
@@ -234,16 +175,44 @@ class DynamicWorkflow:
                 if isinstance(node.get("config"), dict):
                     config.update(node["config"])
 
-                # Combine: extracted_data is base, explicit input/config overrides
-                input_data = {
-                    **extracted_data,
-                    **input_data,
-                }
+                # Convert frontend fields into a dictionary.
+                fields = data.get("fields") or []
 
-                config = {
-                    **extracted_data,
-                    **config,
-                }
+                if fields:
+                    field_values: dict[str, Any] = {}
+                    for field in fields:
+                        if not isinstance(field, dict):
+                            continue
+                        val = field.get("value")
+                        # Priority for field identification:
+                        # 1. id
+                        # 2. name
+                        # 3. key
+                        # 4. label as last-resort backward compatibility
+                        primary_key = (
+                            field.get("id")
+                            or field.get("name")
+                            or field.get("key")
+                            or field.get("label")
+                        )
+                        if primary_key:
+                            field_values[str(primary_key)] = val
+
+                        # Keep label as fallback for older activities that might reference label
+                        label = field.get("label")
+                        if label and str(label) not in field_values:
+                            field_values[str(label)] = val
+
+                    # Fields should be treated as activity input.
+                    input_data = {
+                        **field_values,
+                        **input_data,
+                    }
+
+                    config = {
+                        **field_values,
+                        **config,
+                    }
 
                     if activity_key == "http_api_request":
                         # Check whether an explicit body was already configured
