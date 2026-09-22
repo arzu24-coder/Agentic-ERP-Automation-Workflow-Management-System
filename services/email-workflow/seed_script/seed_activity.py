@@ -980,11 +980,14 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "x-widget": "textarea"
             },
 
-            "file": {
-                "type": "string",
+            "files": {
+                "type": "array",
+                "items": {
+                    "type": "string"
+                },
                 "x-label": "File / Multimedia",
-                "x-widget": "file",
-                "description": "Select an image, PDF, document, or multimedia file for multipart upload."
+                "x-widget": "multifile",
+                "description": "Select one or multiple images, PDFs, documents, or multimedia files for multipart upload."
             },
 
             "file_field_name": {
@@ -993,16 +996,6 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "x-widget": "text",
                 "default": "file",
                 "description": "Multipart form field name expected by the target API, for example file, image, avatar, or document."
-            },
-
-            "files": {
-                "type": "array",
-                "items": {
-                    "type": "string"
-                },
-                "x-label": "Multiple Files / Multimedia",
-                "x-widget": "multifile",
-                "description": "Select multiple files for multipart upload."
             },
 
             "timeout": {
@@ -1123,11 +1116,14 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "x-widget": "textarea"
             },
 
-            "file": {
-                "type": "string",
+            "files": {
+                "type": "array",
+                "items": {
+                    "type": "string"
+                },
                 "x-label": "File / Multimedia",
-                "x-widget": "file",
-                "description": "Select an image, PDF, document, or multimedia file for multipart upload."
+                "x-widget": "multifile",
+                "description": "Select one or multiple images, PDFs, documents, or multimedia files for multipart upload."
             },
 
             "file_field_name": {
@@ -1136,16 +1132,6 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "x-widget": "text",
                 "default": "file",
                 "description": "Multipart form field name expected by the target API, for example file, image, avatar, or document."
-            },
-
-            "files": {
-                "type": "array",
-                "items": {
-                    "type": "string"
-                },
-                "x-label": "Multiple Files / Multimedia",
-                "x-widget": "multifile",
-                "description": "Select multiple files for multipart upload."
             },
 
             "timeout": {
@@ -1173,15 +1159,36 @@ S3_CONNECTION_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "connection_id": {
-                "type": "integer",
-                "x-label": "S3 Connection",
-                "x-widget": "select",
-                "description": "Select stored S3 connection",
+            "bucket_name": {
+                "type": "string",
+                "x-label": "Bucket Name",
+                "x-widget": "text",
+                "description": "AWS S3 bucket name",
+            },
+            "region": {
+                "type": "string",
+                "x-label": "AWS Region",
+                "x-widget": "text",
+                "description": "AWS Region (e.g. us-east-1)",
+            },
+            "access_key_id": {
+                "type": "string",
+                "x-label": "Access Key ID",
+                "x-widget": "text",
+                "description": "AWS Access Key ID",
+            },
+            "secret_access_key": {
+                "type": "string",
+                "x-label": "Secret Access Key",
+                "x-widget": "password",
+                "description": "AWS Secret Access Key",
             },
         },
         "required": [
-            "connection_id",
+            "bucket_name",
+            "region",
+            "access_key_id",
+            "secret_access_key",
         ],
     },
  
@@ -2174,35 +2181,6 @@ SPLIT_PDF_ACTIVITY = {
         "properties": {
             "status": {"type": "string"},
             "files": {"type": "array", "items": {"type": "string"}},
-        },
-    },
-    "config_schema": None,
-    "is_active": True,
-    "created_by": None,
-}
-
-ROTATE_PDF_ACTIVITY = {
-    "activity_key": "rotate_pdf",
-    "activity_name": "Rotate PDF",
-    "category": "pdf",
-    "description": "Rotate all or specific pages of a PDF by 90, 180, or 270 degrees.",
-    "version": "1.0",
-    "executor_type": "temporal",
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
-            "angle": {"type": "integer", "enum": [90, 180, 270], "x-label": "Angle", "x-widget": "select"},
-            "pages": {"type": "string", "x-label": "Pages ('all' or array of numbers)", "x-widget": "text"},
-            "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
-        },
-        "required": ["file", "angle"],
-    },
-    "output_schema": {
-        "type": "object",
-        "properties": {
-            "status": {"type": "string"},
-            "file": {"type": "string"},
         },
     },
     "config_schema": None,
@@ -4121,7 +4099,6 @@ ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTI
     #PDF activties
     MERGE_PDF_ACTIVITY,
         SPLIT_PDF_ACTIVITY,
-        ROTATE_PDF_ACTIVITY,
         DELETE_PAGES_ACTIVITY,
         ADD_PAGES_ACTIVITY,
         COMPRESS_PDF_ACTIVITY,

@@ -453,15 +453,12 @@ class HttpApiRequestActivity(BaseActivity):
             for k, v in body_val.items():
                 if v is not None:
                     form_data[str(k)] = cls._format_scalar_value(v)
-        elif isinstance(body_val, str) and "=" in body_val:
-            try:
-                parsed_qs = urllib.parse.parse_qsl(body_val, keep_blank_values=True)
-                for k, v in parsed_qs:
-                    form_data[str(k)] = str(v)
-            except Exception:
-                pass
+        elif isinstance(body_val, str):
+            kv_dict = cls._parse_key_value_string(body_val)
+            for k, v in kv_dict.items():
+                form_data[str(k)] = str(v)
 
-        # 2. Extract from single_file (direct frontend single file selector)
+        # 2. Extract from single_file (backward compatibility for direct single file selector)
         if single_file not in (None, ""):
             if isinstance(single_file, str) and single_file.strip():
                 file_specs.append((default_field, single_file.strip()))
@@ -474,7 +471,7 @@ class HttpApiRequestActivity(BaseActivity):
                     elif item not in (None, ""):
                         file_specs.append((default_field, item))
 
-        # 3. Extract from raw_files (direct frontend multiple files selector or dict/list)
+        # 3. Extract from raw_files (unified files array or dict/list)
         files_val = raw_files
         if isinstance(files_val, str) and files_val.strip().startswith(("{", "[")):
             try:
@@ -498,7 +495,13 @@ class HttpApiRequestActivity(BaseActivity):
                     file_specs.append((default_field, item.strip()))
                 elif isinstance(item, dict):
                     k = item.get("key") or item.get("id") or item.get("name") or item.get("field") or item.get("label")
-                    v = item.get("value") or item.get("path") or item.get("file_path")
+                    v = (
+                        item.get("value")
+                        or item.get("path")
+                        or item.get("file_path")
+                        or item.get("storage_path")
+                        or item.get("file_url")
+                    )
                     if k and v:
                         if isinstance(v, list):
                             for sub_v in v:
@@ -507,12 +510,53 @@ class HttpApiRequestActivity(BaseActivity):
                             file_specs.append((str(k), v))
                     elif v:
                         file_specs.append((default_field, v))
-                    elif "path" in item or "file_path" in item:
+                    elif "path" in item or "file_path" in item or "storage_path" in item:
                         file_specs.append((default_field, item))
                 elif isinstance(item, (list, tuple)) and len(item) >= 2:
                     file_specs.append((str(item[0]), item[1]))
 
         return form_data, file_specs, None
+
+    @classmethod
+    def _parse_key_value_string(cls, text: str) -> dict[str, str]:
+        """Parse key-value text from multiline (key = value, key=value, key: value) or URL query-string."""
+        if not text or not isinstance(text, str):
+            return {}
+
+        raw_str = text.strip()
+        lines = [line.strip() for line in raw_str.splitlines() if line.strip()]
+        result: dict[str, str] = {}
+
+        # If multiline or clean key=value / key: value without URL-query '&'
+        if len(lines) > 1 or (len(lines) == 1 and "&" not in raw_str and ("=" in raw_str or ":" in raw_str)):
+            line_matches = []
+            for line in lines:
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    line_matches.append((k.strip(), v.strip()))
+                elif ":" in line:
+                    k, v = line.split(":", 1)
+                    line_matches.append((k.strip(), v.strip()))
+                else:
+                    line_matches = []
+                    break
+
+            if line_matches:
+                for k, v in line_matches:
+                    if k:
+                        result[str(k)] = str(v)
+                return result
+
+        # Fallback to standard URL query string (e.g. name=Arzu&role=developer)
+        if "=" in raw_str:
+            try:
+                parsed_qs = urllib.parse.parse_qsl(raw_str, keep_blank_values=True)
+                for k, v in parsed_qs:
+                    result[str(k).strip()] = str(v).strip()
+            except Exception:
+                pass
+
+        return result
 
     @classmethod
     def _normalize_form_urlencoded(cls, raw_body: Any) -> tuple[dict[str, str] | None, bool]:
@@ -544,12 +588,10 @@ class HttpApiRequestActivity(BaseActivity):
         if isinstance(body_val, dict):
             return {str(k): cls._format_scalar_value(v) for k, v in body_val.items()}, False
 
-        if isinstance(body_val, str) and "=" in body_val:
-            try:
-                parsed_qs = urllib.parse.parse_qsl(body_val, keep_blank_values=True)
-                return {str(k): str(v) for k, v in parsed_qs}, False
-            except Exception:
-                pass
+        if isinstance(body_val, str):
+            kv_dict = cls._parse_key_value_string(body_val)
+            if kv_dict:
+                return kv_dict, False
 
         return None, False
 

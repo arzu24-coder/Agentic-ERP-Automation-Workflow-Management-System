@@ -52,7 +52,6 @@ from app.activities.pdf_activities.pdf_to_excel import PdfToExcelActivity
 from app.activities.pdf_activities.pdf_to_image import PdfToImageActivity
 from app.activities.pdf_activities.pdf_to_word import PdfToWordActivity
 from app.activities.pdf_activities.protect_pdf import ProtectPdfActivity
-from app.activities.pdf_activities.rotate_pdf import RotatePdfActivity
 from app.activities.pdf_activities.search_pdf import SearchPdfActivity
 from app.activities.pdf_activities.split_pdf import SplitPdfActivity
 from app.activities.pdf_activities.stamp_pdf import StampPdfActivity
@@ -112,7 +111,6 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     # PDF Activities
     "merge_pdf": MergePdfActivity,
     "split_pdf": SplitPdfActivity,
-    "rotate_pdf": RotatePdfActivity,
     "delete_pages": DeletePagesActivity,
     "add_pages": AddPagesActivity,
     "compress_pdf": CompressPdfActivity,

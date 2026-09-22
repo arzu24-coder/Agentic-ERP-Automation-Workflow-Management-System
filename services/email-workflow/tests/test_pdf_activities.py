@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import tempfile
@@ -27,7 +28,6 @@ from app.activities.pdf_activities.pdf_to_excel import PdfToExcelActivity
 from app.activities.pdf_activities.pdf_to_image import PdfToImageActivity
 from app.activities.pdf_activities.pdf_to_word import PdfToWordActivity
 from app.activities.pdf_activities.protect_pdf import ProtectPdfActivity
-from app.activities.pdf_activities.rotate_pdf import RotatePdfActivity
 from app.activities.pdf_activities.search_pdf import SearchPdfActivity
 from app.activities.pdf_activities.split_pdf import SplitPdfActivity
 from app.activities.pdf_activities.stamp_pdf import StampPdfActivity
@@ -102,11 +102,10 @@ def sample_rsa_key():
 # ---------------------------------------------------------------------------
 # 1. Registry tests
 # ---------------------------------------------------------------------------
-def test_all_19_pdf_activities_registered():
+def test_all_18_pdf_activities_registered():
     expected_keys = [
         "merge_pdf",
         "split_pdf",
-        "rotate_pdf",
         "delete_pages",
         "add_pages",
         "compress_pdf",
@@ -285,6 +284,90 @@ async def test_merge_pdf_validation(sample_pdf_1):
     assert "At least two" in res["error"]
 
 
+@pytest.mark.asyncio
+async def test_merge_pdf_multi_file_formats(sample_pdf_1, sample_pdf_2, temp_dir):
+    """Verify multi-file works with JSON array strings, comma-delimited strings, and dict objects."""
+    act = MergePdfActivity()
+
+    # 1. JSON-encoded array string
+    json_files = json.dumps([str(sample_pdf_1), str(sample_pdf_2)])
+    out_json = temp_dir / "merged_from_json.pdf"
+    res1 = await act.run({"files": json_files, "output_filename": str(out_json)}, {}, {})
+    assert res1["success"] is True
+    assert res1["data"]["merged_count"] == 2
+    assert Path(res1["data"]["file"]).is_file()
+    assert PdfReader(str(out_json)).pages
+
+    # 2. Comma-delimited string
+    comma_files = f"{sample_pdf_1}, {sample_pdf_2}"
+    out_comma = temp_dir / "merged_from_comma.pdf"
+    res2 = await act.run({"files": comma_files, "output_filename": str(out_comma)}, {}, {})
+    assert res2["success"] is True
+    assert res2["data"]["merged_count"] == 2
+    assert Path(res2["data"]["file"]).is_file()
+
+    # 3. List of dict objects (e.g. from multifile upload widgets)
+    dict_files = [{"path": str(sample_pdf_1)}, {"file": str(sample_pdf_2)}]
+    out_dict = temp_dir / "merged_from_dict.pdf"
+    res3 = await act.run({"files": dict_files, "output_filename": str(out_dict)}, {}, {})
+    assert res3["success"] is True
+    assert res3["data"]["merged_count"] == 2
+    assert Path(res3["data"]["file"]).is_file()
+
+
+@pytest.mark.asyncio
+async def test_merge_pdf_alternative_keys(sample_pdf_1, sample_pdf_2, temp_dir):
+    """Verify multi-file works with 'Input Files', 'input_files', and numbered fields."""
+    act = MergePdfActivity()
+
+    # 1. 'Input Files' label as key
+    res1 = await act.run(
+        {"Input Files": [str(sample_pdf_1), str(sample_pdf_2)], "output_filename": str(temp_dir / "out_label.pdf")},
+        {},
+        {},
+    )
+    assert res1["success"] is True
+    assert res1["data"]["merged_count"] == 2
+
+    # 2. 'input_files' key
+    res2 = await act.run(
+        {"input_files": [str(sample_pdf_1), str(sample_pdf_2)], "output_filename": str(temp_dir / "out_snake.pdf")},
+        {},
+        {},
+    )
+    assert res2["success"] is True
+    assert res2["data"]["merged_count"] == 2
+
+    # 3. Numbered fields 'file1' and 'file2'
+    res3 = await act.run(
+        {"file1": str(sample_pdf_1), "file2": str(sample_pdf_2), "output_filename": str(temp_dir / "out_numbered.pdf")},
+        {},
+        {},
+    )
+    assert res3["success"] is True
+    assert res3["data"]["merged_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_merge_pdf_context_fallback(sample_pdf_1, sample_pdf_2, temp_dir):
+    """Verify merge_pdf gathers files from upstream nodes in context when payload files are omitted."""
+    act = MergePdfActivity()
+    context = {
+        "node_prev_1": {
+            "success": True,
+            "data": {"file": str(sample_pdf_1)},
+        },
+        "node_prev_2": {
+            "success": True,
+            "data": {"file": str(sample_pdf_2)},
+        },
+    }
+    res = await act.run({"output_filename": str(temp_dir / "out_context.pdf")}, {}, context)
+    assert res["success"] is True
+    assert res["data"]["merged_count"] == 2
+    assert Path(res["data"]["file"]).is_file()
+
+
 def test_sanitize_error_for_log_redacts_credentials():
     """Verify that sensitive credentials, passwords, and tokens are masked before logging."""
     # Embedded URL password
@@ -407,208 +490,7 @@ async def test_split_pdf_corrupt_file_safe_error(temp_dir):
 
 
 # ---------------------------------------------------------------------------
-# ---------------------------------------------------------------------------
-# 5. Activity: rotate_pdf
-# ---------------------------------------------------------------------------
-@pytest.mark.asyncio
-async def test_rotate_pdf_all_pages(sample_pdf_1, temp_dir):
-    """Verify all pages rotate by 90 degrees and contract matches."""
-    act = RotatePdfActivity()
-    res = await act.run(
-        {
-            "file": str(sample_pdf_1),
-            "angle": 90,
-            "pages": "all",
-        },
-        {},
-        {},
-    )
-    assert res["success"] is True
-    assert res["data"]["status"] == "success"
-    assert res["data"]["angle"] == 90
-    assert res["data"]["total_pages"] >= 1
-    assert res["data"]["rotated_pages"] == list(range(1, res["data"]["total_pages"] + 1))
-
-    out_path = Path(res["data"]["file"])
-    assert out_path.is_file()
-    reader = PdfReader(str(out_path))
-    for page in reader.pages:
-        assert page.get("/Rotate", 0) == 90
-
-
-@pytest.mark.asyncio
-async def test_rotate_pdf_selected_pages(sample_pdf_1, sample_pdf_2, temp_dir):
-    """Verify only selected pages are rotated and unselected remain unchanged."""
-    # Create 2-page PDF
-    merge_act = MergePdfActivity()
-    two_page = temp_dir / "two_page_for_rotate.pdf"
-    await merge_act.run(
-        {"files": [str(sample_pdf_1), str(sample_pdf_2)], "output_filename": str(two_page)},
-        {},
-        {},
-    )
-
-    act = RotatePdfActivity()
-    res = await act.run(
-        {
-            "file_path": str(two_page),
-            "angle": 180,
-            "pages": [2],
-        },
-        {},
-        {},
-    )
-    assert res["success"] is True
-    assert res["data"]["status"] == "success"
-    assert res["data"]["total_pages"] == 2
-    assert res["data"]["rotated_pages"] == [2]
-    assert res["data"]["angle"] == 180
-
-    reader = PdfReader(res["data"]["file"])
-    assert len(reader.pages) == 2
-    assert reader.pages[0].get("/Rotate", 0) == 0
-    assert reader.pages[1].get("/Rotate", 0) == 180
-
-
-@pytest.mark.asyncio
-async def test_rotate_pdf_invalid_angles(sample_pdf_1):
-    """Verify 0, negative, 45, 360, booleans, and non-ints are rejected."""
-    act = RotatePdfActivity()
-    invalid_angles = [0, -90, 45, 360, True, False, "invalid", None]
-    for angle in invalid_angles:
-        res = await act.run(
-            {"file": str(sample_pdf_1), "angle": angle},
-            {},
-            {},
-        )
-        assert res["success"] is False, f"Angle {angle!r} should have been rejected"
-        assert "Rotation angle must be one of: 90, 180, 270." in res["error"]
-
-
-@pytest.mark.asyncio
-async def test_rotate_pdf_missing_file_safe_error():
-    """Verify non-existent file returns safe filename-only error."""
-    act = RotatePdfActivity()
-    res = await act.run(
-        {"file": "/sensitive/root/path/to/missing_rotate_doc.pdf", "angle": 90},
-        {},
-        {},
-    )
-    assert res["success"] is False
-    assert res["error"] == "Input file not found: missing_rotate_doc.pdf"
-    assert "/sensitive/root" not in res["error"]
-
-
-@pytest.mark.asyncio
-async def test_rotate_pdf_corrupt_file_safe_error(temp_dir):
-    """Verify corrupted PDF returns safe generic error."""
-    corrupt_file = temp_dir / "corrupted_rotate.pdf"
-    with open(corrupt_file, "wb") as f:
-        f.write(b"%PDF-1.4\nCORRUPT_BYTES_FOR_ROTATE_TEST\n%%EOF")
-
-    act = RotatePdfActivity()
-    res = await act.run(
-        {"file": str(corrupt_file), "angle": 90},
-        {},
-        {},
-    )
-    assert res["success"] is False
-    assert res["error"] == "Failed to rotate the provided PDF."
-    assert "Traceback" not in res["error"]
-
-
-@pytest.mark.asyncio
-async def test_rotate_pdf_pages_1_and_3_and_invalid_page(temp_dir):
-    """Verify pages: [1, 3] on a 3-page PDF and pages: [999] validation error."""
-    create_act = CreatePdfActivity()
-    p1 = temp_dir / "p1.pdf"
-    p2 = temp_dir / "p2.pdf"
-    p3 = temp_dir / "p3.pdf"
-    three_page = temp_dir / "three_page_rotate.pdf"
-    await create_act.run({"title": "Page 1", "content": "P1", "output_filename": str(p1)}, {}, {})
-    await create_act.run({"title": "Page 2", "content": "P2", "output_filename": str(p2)}, {}, {})
-    await create_act.run({"title": "Page 3", "content": "P3", "output_filename": str(p3)}, {}, {})
-    merge_act = MergePdfActivity()
-    await merge_act.run({"files": [str(p1), str(p2), str(p3)], "output_filename": str(three_page)}, {}, {})
-
-    act = RotatePdfActivity()
-
-    # Case 2: Rotate selected pages [1, 3] by 180 degrees
-    res = await act.run(
-        {"file": str(three_page), "pages": [1, 3], "angle": 180},
-        {},
-        {},
-    )
-    assert res["success"] is True
-    assert res["data"]["rotated_pages"] == [1, 3]
-    assert res["data"]["total_pages"] == 3
-    assert res["data"]["angle"] == 180
-    reader = PdfReader(res["data"]["file"])
-    assert reader.pages[0].get("/Rotate", 0) == 180
-    assert reader.pages[1].get("/Rotate", 0) == 0
-    assert reader.pages[2].get("/Rotate", 0) == 180
-
-    # Case 4: Invalid page [999]
-    res_inv = await act.run(
-        {"file": str(three_page), "pages": [999], "angle": 90},
-        {},
-        {},
-    )
-    assert res_inv["success"] is False
-    assert "out of range" in res_inv["error"].lower()
-
-
-@pytest.mark.asyncio
-async def test_rotate_pdf_duplicate_execution_non_overwrite(sample_pdf_1, temp_dir):
-    """Case 5: Run activity twice with same output_filename and verify second does not overwrite."""
-    act = RotatePdfActivity()
-    target_name = "test_rotated_dedup.pdf"
-
-    # Execution 1
-    res1 = await act.run(
-        {"file": str(sample_pdf_1), "pages": "all", "angle": 90, "output_filename": target_name},
-        {},
-        {},
-    )
-    assert res1["success"] is True
-    file1 = Path(res1["data"]["file"])
-    assert file1.is_file()
-
-    # Write marker or check modification
-    file1_bytes = file1.read_bytes()
-
-    # Execution 2 with the EXACT same output_filename
-    res2 = await act.run(
-        {"file": str(sample_pdf_1), "pages": "all", "angle": 90, "output_filename": target_name},
-        {},
-        {},
-    )
-    assert res2["success"] is True
-    file2 = Path(res2["data"]["file"])
-    assert file2.is_file()
-
-    # Verify file 1 was NOT overwritten and file 2 is a separate file
-    assert str(file1) != str(file2)
-    assert file1.exists()
-    assert file1.read_bytes() == file1_bytes
-
-
-@pytest.mark.asyncio
-async def test_rotate_pdf_output_filename_without_extension(sample_pdf_1):
-    """Verify output_filename without .pdf extension gets .pdf added."""
-    act = RotatePdfActivity()
-    res = await act.run(
-        {"file": str(sample_pdf_1), "angle": 90, "output_filename": "rotated_without_extension"},
-        {},
-        {},
-    )
-    assert res["success"] is True
-    assert res["data"]["file"].endswith(".pdf")
-    assert Path(res["data"]["file"]).is_file()
-
-
-# ---------------------------------------------------------------------------
-# 6. Activity: delete_pages
+# 5. Activity: delete_pages
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_delete_pages(sample_pdf_1, sample_pdf_2, temp_dir):

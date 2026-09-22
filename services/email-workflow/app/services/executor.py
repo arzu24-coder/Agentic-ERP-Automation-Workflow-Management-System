@@ -192,6 +192,68 @@ async def execute_node(
 
     data = node.get("data", {}) or {}
 
+    SYSTEM_KEYS = {
+        "id", "type", "activity_key", "label", "name", "description",
+        "category", "executor_type", "version", "icon", "color",
+        "fields", "input", "config", "parameters", "params", "values",
+        "form", "properties", "custom_node_fields", "is_configured",
+        "position", "positionAbsolute", "width", "height", "selected",
+        "dragging", "sourcePosition", "targetPosition",
+    }
+
+    extracted_data: dict[str, Any] = {}
+
+    # 1. Direct properties on data (e.g. data["files"], data["output_filename"])
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if k not in SYSTEM_KEYS and v is not None:
+                extracted_data[k] = v
+
+    # 2. Intermediate parameter containers
+    for container in (
+        node.get("parameters"),
+        node.get("params"),
+        data.get("parameters"),
+        data.get("params"),
+        data.get("values"),
+        data.get("form"),
+        data.get("properties"),
+    ):
+        if isinstance(container, dict):
+            for k, v in container.items():
+                if v is not None:
+                    extracted_data[k] = v
+
+    # 3. Frontend fields (supports both list of field objects and dict)
+    fields = data.get("fields") or []
+    if isinstance(fields, dict):
+        for k, v in fields.items():
+            if v is not None:
+                extracted_data[str(k)] = v
+    elif isinstance(fields, list):
+        field_values: dict[str, Any] = {}
+        for field in fields:
+            if not isinstance(field, dict):
+                continue
+            val = field.get("value")
+            if val is None and "default" in field:
+                val = field.get("default")
+
+            keys_to_set = set()
+            for attr in ("id", "name", "key", "label"):
+                k = field.get(attr)
+                if k:
+                    k_str = str(k).strip()
+                    keys_to_set.add(k_str)
+                    norm_k = k_str.lower().replace(" ", "_").replace("-", "_")
+                    keys_to_set.add(norm_k)
+                    if norm_k in ("input_files", "input_file"):
+                        keys_to_set.add("files" if "files" in norm_k else "file")
+            for k_to_set in keys_to_set:
+                field_values[k_to_set] = val
+
+        extracted_data.update(field_values)
+
     raw_input = dict(data.get("input") or {})
     if isinstance(node.get("input"), dict):
         raw_input.update(node["input"])
@@ -199,6 +261,9 @@ async def execute_node(
     raw_config = dict(data.get("config") or {})
     if isinstance(node.get("config"), dict):
         raw_config.update(node["config"])
+
+    raw_input = {**extracted_data, **raw_input}
+    raw_config = {**extracted_data, **raw_config}
 
     try:
         input_data = resolve_value(
