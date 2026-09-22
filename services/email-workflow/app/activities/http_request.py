@@ -150,9 +150,11 @@ class HttpApiRequestActivity(BaseActivity):
         if raw_body is None:
             raw_body = payload.get("payload")
 
-        raw_files = payload.get("files") or payload.get("file")
+        raw_files = payload.get("files")
+        single_file = payload.get("file")
+        file_field_name = str(payload.get("file_field_name") or "file").strip() or "file"
 
-        has_files_input = bool(raw_files)
+        has_files_input = bool(raw_files) or bool(single_file)
         has_body_input = raw_body not in (None, "", {}, [])
 
         raw_body_type = payload.get("body_type")
@@ -223,6 +225,8 @@ class HttpApiRequestActivity(BaseActivity):
                 form_dict, file_specs, extract_err = self._extract_form_data_and_files(
                     raw_body=raw_body,
                     raw_files=raw_files,
+                    single_file=single_file,
+                    file_field_name=file_field_name,
                 )
                 if extract_err:
                     return build_result(
@@ -406,10 +410,13 @@ class HttpApiRequestActivity(BaseActivity):
         cls,
         raw_body: Any,
         raw_files: Any,
+        single_file: Any = None,
+        file_field_name: str = "file",
     ) -> tuple[dict[str, str], list[tuple[str, Any]], str | None]:
         """Extract text form fields and file specifications from Postman-style body and files input."""
         form_data: dict[str, str] = {}
         file_specs: list[tuple[str, Any]] = []
+        default_field = str(file_field_name or "file").strip() or "file"
 
         # 1. Parse raw_body if JSON string
         body_val = raw_body
@@ -454,7 +461,20 @@ class HttpApiRequestActivity(BaseActivity):
             except Exception:
                 pass
 
-        # 2. Extract from raw_files
+        # 2. Extract from single_file (direct frontend single file selector)
+        if single_file not in (None, ""):
+            if isinstance(single_file, str) and single_file.strip():
+                file_specs.append((default_field, single_file.strip()))
+            elif isinstance(single_file, dict):
+                file_specs.append((default_field, single_file))
+            elif isinstance(single_file, (list, tuple)):
+                for item in single_file:
+                    if isinstance(item, str) and item.strip():
+                        file_specs.append((default_field, item.strip()))
+                    elif item not in (None, ""):
+                        file_specs.append((default_field, item))
+
+        # 3. Extract from raw_files (direct frontend multiple files selector or dict/list)
         files_val = raw_files
         if isinstance(files_val, str) and files_val.strip().startswith(("{", "[")):
             try:
@@ -462,7 +482,9 @@ class HttpApiRequestActivity(BaseActivity):
             except Exception:
                 pass
 
-        if isinstance(files_val, dict):
+        if isinstance(files_val, str) and files_val.strip():
+            file_specs.append((default_field, files_val.strip()))
+        elif isinstance(files_val, dict):
             for field_name, file_spec in files_val.items():
                 if isinstance(file_spec, list):
                     for sub_spec in file_spec:
@@ -472,15 +494,21 @@ class HttpApiRequestActivity(BaseActivity):
                     file_specs.append((str(field_name), file_spec))
         elif isinstance(files_val, list):
             for item in files_val:
-                if isinstance(item, dict):
+                if isinstance(item, str) and item.strip():
+                    file_specs.append((default_field, item.strip()))
+                elif isinstance(item, dict):
                     k = item.get("key") or item.get("id") or item.get("name") or item.get("field") or item.get("label")
-                    v = item.get("value") or item.get("path") or item.get("file_path") or item
+                    v = item.get("value") or item.get("path") or item.get("file_path")
                     if k and v:
                         if isinstance(v, list):
                             for sub_v in v:
                                 file_specs.append((str(k), sub_v))
                         else:
                             file_specs.append((str(k), v))
+                    elif v:
+                        file_specs.append((default_field, v))
+                    elif "path" in item or "file_path" in item:
+                        file_specs.append((default_field, item))
                 elif isinstance(item, (list, tuple)) and len(item) >= 2:
                     file_specs.append((str(item[0]), item[1]))
 

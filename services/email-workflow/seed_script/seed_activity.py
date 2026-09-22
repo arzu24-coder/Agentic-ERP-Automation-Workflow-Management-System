@@ -980,10 +980,29 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "x-widget": "textarea"
             },
 
+            "file": {
+                "type": "string",
+                "x-label": "File / Multimedia",
+                "x-widget": "file",
+                "description": "Select an image, PDF, document, or multimedia file for multipart upload."
+            },
+
+            "file_field_name": {
+                "type": "string",
+                "x-label": "File Field Name",
+                "x-widget": "text",
+                "default": "file",
+                "description": "Multipart form field name expected by the target API, for example file, image, avatar, or document."
+            },
+
             "files": {
-                "type": "object",
-                "x-label": "Files",
-                "x-widget": "key-value"
+                "type": "array",
+                "items": {
+                    "type": "string"
+                },
+                "x-label": "Multiple Files / Multimedia",
+                "x-widget": "multifile",
+                "description": "Select multiple files for multipart upload."
             },
 
             "timeout": {
@@ -1104,10 +1123,29 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "x-widget": "textarea"
             },
 
+            "file": {
+                "type": "string",
+                "x-label": "File / Multimedia",
+                "x-widget": "file",
+                "description": "Select an image, PDF, document, or multimedia file for multipart upload."
+            },
+
+            "file_field_name": {
+                "type": "string",
+                "x-label": "File Field Name",
+                "x-widget": "text",
+                "default": "file",
+                "description": "Multipart form field name expected by the target API, for example file, image, avatar, or document."
+            },
+
             "files": {
-                "type": "object",
-                "x-label": "Files",
-                "x-widget": "key-value"
+                "type": "array",
+                "items": {
+                    "type": "string"
+                },
+                "x-label": "Multiple Files / Multimedia",
+                "x-widget": "multifile",
+                "description": "Select multiple files for multipart upload."
             },
 
             "timeout": {
@@ -1199,7 +1237,7 @@ S3_UPLOAD_ACTIVITY = {
             "file_path": {
                 "type": "string",
                 "x-label": "File Path",
-                "x-widget": "text",
+                "x-widget": "file",
             },
             "content": {
                 "type": "string",
@@ -3196,7 +3234,7 @@ BROWSER_UPLOAD_FILE_ACTIVITY = {
             "file_path": {
                 "type": "string",
                 "x-label": "File Path",
-                "x-widget": "text",
+                "x-widget": "file",
                 "description": (
                     "Absolute path of the file available "
                     "inside the Temporal worker."
