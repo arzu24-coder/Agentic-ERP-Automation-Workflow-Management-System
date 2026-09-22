@@ -1155,33 +1155,30 @@ S3_CONNECTION_ACTIVITY = {
     "description": "Creates and validates an AWS S3 connection using AWS credentials and bucket configuration.",
     "version": "1.0",
     "executor_type": "temporal",
- 
+
     "input_schema": {
         "type": "object",
         "properties": {
             "bucket_name": {
                 "type": "string",
                 "x-label": "Bucket Name",
-                "x-widget": "text",
                 "description": "AWS S3 bucket name",
             },
             "region": {
                 "type": "string",
                 "x-label": "AWS Region",
-                "x-widget": "text",
-                "description": "AWS Region (e.g. us-east-1)",
+                "description": "AWS region where the S3 bucket is located",
             },
             "access_key_id": {
                 "type": "string",
                 "x-label": "Access Key ID",
-                "x-widget": "text",
-                "description": "AWS Access Key ID",
+                "description": "AWS access key ID",
             },
             "secret_access_key": {
                 "type": "string",
                 "x-label": "Secret Access Key",
                 "x-widget": "password",
-                "description": "AWS Secret Access Key",
+                "description": "AWS secret access key",
             },
         },
         "required": [
@@ -1191,7 +1188,7 @@ S3_CONNECTION_ACTIVITY = {
             "secret_access_key",
         ],
     },
- 
+
     "output_schema": {
         "type": "object",
         "properties": {
@@ -1214,7 +1211,7 @@ S3_CONNECTION_ACTIVITY = {
             "region",
         ],
     },
- 
+
     "config_schema": None,
     "is_active": True,
     "created_by": None,
@@ -2187,6 +2184,8 @@ SPLIT_PDF_ACTIVITY = {
     "is_active": True,
     "created_by": None,
 }
+
+
 
 DELETE_PAGES_ACTIVITY = {
     "activity_key": "delete_pages",
