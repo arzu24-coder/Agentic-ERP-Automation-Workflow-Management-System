@@ -200,6 +200,32 @@ async def execute_node(
     if isinstance(node.get("config"), dict):
         raw_config.update(node["config"])
 
+    fields = data.get("fields") or []
+    if fields:
+        field_values: dict[str, Any] = {}
+        for field in fields:
+            if not isinstance(field, dict):
+                continue
+            val = field.get("value")
+            primary_key = (
+                field.get("id")
+                or field.get("name")
+                or field.get("key")
+                or field.get("label")
+            )
+            if primary_key:
+                pk_str = str(primary_key)
+                if pk_str in field_values and val not in (None, ""):
+                    prev_val = field_values[pk_str]
+                    if isinstance(prev_val, list):
+                        prev_val.append(val)
+                    else:
+                        field_values[pk_str] = [prev_val, val]
+                else:
+                    field_values[pk_str] = val
+        raw_input = {**field_values, **raw_input}
+        raw_config = {**field_values, **raw_config}
+
     try:
         input_data = resolve_value(
             raw_input,
