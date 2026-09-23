@@ -8,6 +8,9 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 
+import json
+
+
 class WorkflowCreate(BaseModel):
     """Input for creating a workflow. Generic — no activity-specific fields."""
 
@@ -16,6 +19,16 @@ class WorkflowCreate(BaseModel):
     workflow_json: dict[str, Any]
     status: str = "DRAFT"
     created_by: str | None = None
+
+    @field_validator("workflow_json", mode="before")
+    @classmethod
+    def parse_workflow_json(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            try:
+                return json.loads(v)
+            except Exception as exc:
+                raise ValueError(f"Invalid JSON string for workflow_json: {exc}")
+        return v
 
 
 class WorkflowUpdate(BaseModel):
@@ -26,6 +39,16 @@ class WorkflowUpdate(BaseModel):
     workflow_json: dict[str, Any] | None = None
     status: str | None = None
     updated_by: str | None = None
+
+    @field_validator("workflow_json", mode="before")
+    @classmethod
+    def parse_workflow_json(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            try:
+                return json.loads(v)
+            except Exception as exc:
+                raise ValueError(f"Invalid JSON string for workflow_json: {exc}")
+        return v
 
 
 class WorkflowOut(BaseModel):

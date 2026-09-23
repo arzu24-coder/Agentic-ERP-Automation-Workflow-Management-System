@@ -540,11 +540,135 @@ class HttpApiRequestActivity(BaseActivity):
         return any(k in d for k in file_keys)
 
     @classmethod
-    def _direct_file_exists(cls, path_str: str) -> bool:
-        """Check if a string path exists directly on the filesystem."""
+    def get_downloads_dir(cls) -> Path:
+        """Get the downloads directory, defaulting to /app/downloads inside container or local downloads dir."""
+        container_downloads = Path("/app/downloads")
+        if container_downloads.is_dir() or Path("/app").is_dir():
+            container_downloads.mkdir(parents=True, exist_ok=True)
+            return container_downloads
+        if DOWNLOADS_DIR is not None and DOWNLOADS_DIR.is_dir():
+            return DOWNLOADS_DIR
+        local_dir = Path("downloads").resolve()
+        local_dir.mkdir(parents=True, exist_ok=True)
+        return local_dir
+
+    @classmethod
+    def _resolve_file_path(cls, file_path_str: str) -> Path | None:
+        """Resolve a file path for multipart upload.
+
+        1. If absolute path, use it directly if it exists.
+        2. If filename or relative path, automatically resolve relative to /app/downloads (or downloads dir).
+        3. Fallback checks for cwd, attachments dir, data dir.
+        4. Return Path if file exists, else None.
+        """
+        if not file_path_str:
+            return None
+
+        clean_str = file_path_str.strip()
+        if not clean_str or "\x00" in clean_str:
+            return None
+
+        # Strip file:// prefix if present
+        if clean_str.startswith("file://"):
+            clean_str = clean_str[7:]
+            if os.name == "nt" and clean_str.startswith("/"):
+                clean_str = clean_str.lstrip("/")
+
+        clean_filename = re.split(r"[\\/]", clean_str)[-1]
+        downloads_dir = cls.get_downloads_dir()
+
+        # Security check: block path traversal attempts escaping allowed directories
+        raw_p = Path(clean_str)
+        if any(part == ".." for part in raw_p.parts):
+            try:
+                r_abs = raw_p.resolve()
+                allowed_roots = [downloads_dir.resolve(), DOWNLOADS_DIR.resolve(), Path.cwd().resolve()]
+                if not any(r_abs == root or root in r_abs.parents for root in allowed_roots):
+                    return None
+            except Exception:
+                return None
+
+        # Check central resolve_file_path from utils first
+        utils_candidate = resolve_file_path(clean_str)
+        if utils_candidate and utils_candidate.is_file():
+            return utils_candidate.resolve()
+
+        # 1. Absolute path check
+        is_abs = (
+            os.path.isabs(clean_str)
+            or Path(clean_str).is_absolute()
+            or clean_str.startswith("/")
+            or clean_str.startswith("\\")
+        )
+        if is_abs:
+            abs_path = Path(clean_str)
+            if abs_path.is_file():
+                return abs_path.resolve()
+            # If absolute path was /app/downloads/<filename> or /downloads/<filename>
+            # but running on host/Windows where /app doesn't exist, check downloads_dir
+            if clean_str.startswith(("/app/downloads/", "\\app\\downloads\\", "/downloads/", "\\downloads\\")):
+                candidate = downloads_dir / clean_filename
+                if candidate.is_file():
+                    return candidate.resolve()
+            # Fallback for client local paths (e.g. C:\Users\...\test.pdf) uploaded to downloads_dir
+            if clean_filename:
+                candidate = downloads_dir / clean_filename
+                if candidate.is_file():
+                    return candidate.resolve()
+            return None
+
+        # 2. Relative path / filename: automatically resolve relative to /app/downloads
+        candidate_downloads = downloads_dir / clean_str
+        if candidate_downloads.is_file():
+            return candidate_downloads.resolve()
+
+        if clean_filename:
+            candidate_by_name = downloads_dir / clean_filename
+            if candidate_by_name.is_file():
+                return candidate_by_name.resolve()
+
+        # 3. Fallback: check direct relative to cwd
+        cwd_candidate = Path(clean_str)
+        if cwd_candidate.is_file():
+            return cwd_candidate.resolve()
+
+        # Fallback: check resolve_file_path from utils
+        utils_candidate = resolve_file_path(clean_str)
+        if utils_candidate and utils_candidate.is_file():
+            return utils_candidate.resolve()
+
+        # Fallback: check email attachment storage path
         try:
-            p = Path(path_str.strip())
-            return p.is_file()
+            settings = Settings()
+            if settings.email_attachment_storage_path and clean_filename:
+                att_dir = Path(settings.email_attachment_storage_path).resolve()
+                att_candidate = att_dir / clean_filename
+                if att_candidate.is_file():
+                    return att_candidate.resolve()
+        except Exception:
+            pass
+
+        # Fallback: check data directory
+        if clean_filename:
+            data_candidate = Path("data") / clean_filename
+            if data_candidate.is_file():
+                return data_candidate.resolve()
+
+        return None
+
+    @classmethod
+    def _direct_file_exists(cls, path_str: str) -> bool:
+        """Check if a string path exists directly on the filesystem or downloads dir."""
+        try:
+            clean = path_str.strip()
+            p = Path(clean)
+            if p.is_file():
+                return True
+            dl = cls.get_downloads_dir()
+            clean_filename = re.split(r"[\\/]", clean)[-1]
+            if (dl / clean).is_file() or (dl / clean_filename).is_file():
+                return True
+            return False
         except Exception:
             return False
 
@@ -606,9 +730,15 @@ class HttpApiRequestActivity(BaseActivity):
                 if ext in common_file_exts:
                     return True
 
-            # Check if exists on filesystem or in DOWNLOADS_DIR
+            # Check if exists on filesystem or in downloads directory
             try:
-                if Path(clean_val).is_file() or (DOWNLOADS_DIR / clean_filename).is_file():
+                dl_dir = cls.get_downloads_dir()
+                if (
+                    Path(clean_val).is_file()
+                    or (dl_dir / clean_val).is_file()
+                    or (dl_dir / clean_filename).is_file()
+                    or (DOWNLOADS_DIR / clean_filename).is_file()
+                ):
                     return True
             except Exception:
                 pass
@@ -659,6 +789,14 @@ class HttpApiRequestActivity(BaseActivity):
                 body_val = json.loads(body_val)
             except Exception:
                 pass
+
+        # If a single Postman-style row dict was passed as body (e.g. {"key": "file", "value": "test_pdf.pdf", "type": "file"})
+        if (
+            isinstance(body_val, dict)
+            and ("key" in body_val or "field" in body_val or "id" in body_val)
+            and "value" in body_val
+        ):
+            body_val = [body_val]
 
         if isinstance(body_val, list):
             for item in body_val:
@@ -979,11 +1117,17 @@ class HttpApiRequestActivity(BaseActivity):
 
         prepared_files: list[tuple[str, Any]] = []
 
+        downloads_dir = self.get_downloads_dir()
         allowed_roots = [
+            downloads_dir.resolve(),
             DOWNLOADS_DIR.resolve(),
             Path(tempfile.gettempdir()).resolve(),
             Path.cwd().resolve(),
         ]
+        if Path("/app/downloads").is_dir():
+            allowed_roots.append(Path("/app/downloads").resolve())
+        if Path("/app").is_dir():
+            allowed_roots.append(Path("/app").resolve())
         if Path("/tmp").is_dir():
             allowed_roots.append(Path("/tmp").resolve())
         try:
@@ -1007,7 +1151,9 @@ class HttpApiRequestActivity(BaseActivity):
             elif isinstance(file_spec, dict):
                 file_path_str = str(
                     file_spec.get("path")
+                    or file_spec.get("file")
                     or file_spec.get("file_path")
+                    or file_spec.get("filePath")
                     or file_spec.get("storage_path")
                     or file_spec.get("file_url")
                     or file_spec.get("url")
@@ -1018,6 +1164,7 @@ class HttpApiRequestActivity(BaseActivity):
                     file_spec.get("filename")
                     or file_spec.get("file_name")
                     or file_spec.get("name")
+                    or file_spec.get("file")
                 )
                 raw_mime = (
                     file_spec.get("content_type")
@@ -1124,39 +1271,7 @@ class HttpApiRequestActivity(BaseActivity):
             clean_filename = re.split(r'[\\/]', file_path_str)[-1]
 
             # Path resolution
-            raw_path = Path(file_path_str)
-            resolved_file: Path | None = None
-
-            # 1. Check direct path
-            if raw_path.is_file():
-                resolved_file = raw_path.resolve()
-            else:
-                # 2. Try resolve_file_path from utils (handles safe downloads and cwd lookup)
-                candidate = resolve_file_path(file_path_str)
-                if candidate and candidate.is_file():
-                    resolved_file = candidate.resolve()
-                elif clean_filename:
-                    # 3. Check if clean_filename exists in DOWNLOADS_DIR
-                    downloads_candidate = DOWNLOADS_DIR / clean_filename
-                    if downloads_candidate.is_file():
-                        resolved_file = downloads_candidate.resolve()
-                    else:
-                        # 4. Check email attachment storage path
-                        try:
-                            settings = Settings()
-                            if settings.email_attachment_storage_path:
-                                att_dir = Path(settings.email_attachment_storage_path).resolve()
-                                att_candidate = att_dir / clean_filename
-                                if att_candidate.is_file():
-                                    resolved_file = att_candidate.resolve()
-                        except Exception:
-                            pass
-
-                    if not resolved_file:
-                        # 5. Check data/ directory
-                        data_candidate = Path("data") / clean_filename
-                        if data_candidate.is_file():
-                            resolved_file = data_candidate.resolve()
+            resolved_file = self._resolve_file_path(file_path_str)
 
             if not resolved_file or not resolved_file.is_file():
                 return None, f"File not found for field '{field_name}': '{file_path_str}'"
@@ -1167,6 +1282,7 @@ class HttpApiRequestActivity(BaseActivity):
                 resolved_abs == root or root in resolved_abs.parents
                 for root in allowed_roots
             )
+            raw_path = Path(file_path_str)
             if not is_allowed and any(part == ".." for part in raw_path.parts):
                 return None, f"Path traversal attempt or file not allowed for field '{field_name}': '{file_path_str}'"
 

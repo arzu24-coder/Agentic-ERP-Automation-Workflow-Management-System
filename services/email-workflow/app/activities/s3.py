@@ -205,6 +205,10 @@ class S3UploadActivity(BaseActivity):
                 if cand.is_file():
                     file_path = str(cand)
 
+        if not os.path.isfile(str(file_path)):
+            safe_name = Path(str(file_path)).name if file_path else "unknown"
+            return build_result(False, error=f"Input file not found: {safe_name}", activity_key=self.activity_key)
+
         connection, s3, err = await resolve_s3_connection_and_client(connection_id)
         if err or connection is None or s3 is None:
             return build_result(False, error=err, activity_key=self.activity_key)

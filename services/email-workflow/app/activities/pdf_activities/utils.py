@@ -6,6 +6,8 @@ and input validation for dynamic PDF workflow activities.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import re
 import tempfile
@@ -32,47 +34,153 @@ def sanitize_filename(filename: str | None) -> str | None:
         return None
     # Remove null bytes
     cleaned = filename.replace("\x00", "")
-    # Extract only the base name (prevents directory traversal e.g. ../../)
-    base_name = Path(cleaned).name
-    # Strip dangerous characters
-    base_name = re.sub(r'[\r\n\t]', '', base_name)
+    # Strip dangerous characters like CR/LF/tabs
+    cleaned = re.sub(r'[\r\n\t]', '', cleaned)
+    # Extract only the base name splitting on BOTH / and \ (prevents directory traversal e.g. ../../ or C:\path\to)
+    parts = re.split(r'[\\/]', cleaned)
+    base_name = parts[-1].strip() if parts else ""
     return base_name if base_name and base_name not in (".", "..") else None
 
 
-def resolve_file_path(path_or_str: str | Path | None) -> Path | None:
+async def save_uploaded_file(upload_file: Any, filename: str | None = None) -> str:
+    """Save an UploadFile or bytes-like object to DOWNLOADS_DIR safely.
+
+    Returns the safe filename (e.g. 'test_pdf.pdf') stored inside DOWNLOADS_DIR.
+    Guards against path traversal and ensures the file is placed within DOWNLOADS_DIR.
+    """
+    raw_name = filename or getattr(upload_file, "filename", None) or "upload.bin"
+    safe_name = sanitize_filename(raw_name) or f"upload_{uuid.uuid4().hex[:8]}.bin"
+
+    target_path = (DOWNLOADS_DIR / safe_name).resolve()
+    # Verify path remains inside DOWNLOADS_DIR
+    if DOWNLOADS_DIR.resolve() not in target_path.parents and target_path != DOWNLOADS_DIR.resolve():
+        raise ValueError(f"Invalid target path for uploaded file: {safe_name}")
+
+    if hasattr(upload_file, "read"):
+        content = upload_file.read()
+        if asyncio.iscoroutine(content):
+            content = await content
+    elif isinstance(upload_file, (bytes, bytearray)):
+        content = upload_file
+    elif hasattr(upload_file, "getvalue"):
+        content = upload_file.getvalue()
+    else:
+        raise ValueError("Unsupported upload_file object type")
+
+    target_path.write_bytes(content)
+    return safe_name
+
+
+def resolve_file_path(path_or_str: Any) -> Path | None:
     """Resolve an input file path against the filesystem or downloads directory.
 
-    Guards against path traversal by checking existence safely.
+    Supports strings, Path objects, dicts (e.g. {'file': '...'}, {'path': '...'}),
+    and JSON strings. Guards against path traversal by checking existence safely.
     """
     if not path_or_str:
+        return None
+
+    # Handle dictionary representation (e.g. from widgets or upstream nodes)
+    if isinstance(path_or_str, dict):
+        for k in (
+            "path",
+            "file",
+            "filePath",
+            "file_path",
+            "filename",
+            "file_name",
+            "name",
+            "url",
+            "value",
+            "storage_path",
+            "location",
+            "key",
+            "destination",
+        ):
+            val = path_or_str.get(k)
+            if val and val != path_or_str:
+                resolved = resolve_file_path(val)
+                if resolved:
+                    return resolved
+        return None
+
+    # Handle single item list / tuple
+    if isinstance(path_or_str, (list, tuple)):
+        if len(path_or_str) == 1:
+            return resolve_file_path(path_or_str[0])
         return None
 
     path_str = str(path_or_str).strip()
     if not path_str or "\x00" in path_str:
         return None
 
-    path = Path(path_str)
+    # Handle JSON string representation of dict or list
+    if (path_str.startswith("{") and path_str.endswith("}")) or (path_str.startswith("[") and path_str.endswith("]")):
+        try:
+            parsed = json.loads(path_str)
+            if parsed != path_or_str:
+                resolved = resolve_file_path(parsed)
+                if resolved:
+                    return resolved
+        except Exception:
+            pass
 
-    if path.is_file():
-        return path.resolve()
+    # Strip file:// prefix if present
+    if path_str.startswith("file://"):
+        path_str = path_str[7:]
+        if os.name == "nt" and path_str.startswith("/"):
+            path_str = path_str.lstrip("/")
 
-    # Check relative to downloads directory using sanitized filename
-    safe_name = sanitize_filename(path.name)
+    # Security check: if path contains traversal components ('..'), verify it doesn't escape allowed roots
+    raw_path = Path(path_str)
+    if any(part == ".." for part in raw_path.parts):
+        try:
+            resolved_abs = raw_path.resolve()
+            if not any(resolved_abs == root or root in resolved_abs.parents for root in ALLOWED_WRITE_ROOTS):
+                return None
+        except Exception:
+            return None
+
+    # 1. Direct file on filesystem check
+    if raw_path.is_file():
+        return raw_path.resolve()
+
+    # 2. Check if absolute path was /app/downloads/<filename> or /downloads/<filename>
+    # or client local path (e.g. C:\Users\...\test.pdf or Desktop/test.pdf)
+    safe_name = sanitize_filename(path_str)
     if safe_name:
         candidate = DOWNLOADS_DIR / safe_name
         if candidate.is_file():
             return candidate.resolve()
 
-    # Check relative to current working directory
+    # 3. Check direct relative to DOWNLOADS_DIR (in case of subdirectories)
     try:
-        cwd_candidate = (Path.cwd() / path).resolve()
+        cand_dl = (DOWNLOADS_DIR / path_str).resolve()
+        if cand_dl.is_file() and (DOWNLOADS_DIR.resolve() in cand_dl.parents or cand_dl == DOWNLOADS_DIR.resolve()):
+            return cand_dl
+    except Exception:
+        pass
+
+    # 4. Check relative to current working directory
+    try:
+        cwd_candidate = (Path.cwd() / path_str).resolve()
         if cwd_candidate.is_file():
             return cwd_candidate
     except Exception:
         pass
 
-    # Return the unresolved path (caller will check path.is_file())
-    return path
+    # 5. Check container /app/downloads if different from DOWNLOADS_DIR
+    try:
+        container_downloads = Path("/app/downloads")
+        if container_downloads.is_dir() and safe_name:
+            cand_container = (container_downloads / safe_name).resolve()
+            if cand_container.is_file():
+                return cand_container
+    except Exception:
+        pass
+
+    # Return unresolved Path (caller can check path.is_file())
+    return raw_path
 
 
 def get_output_path(

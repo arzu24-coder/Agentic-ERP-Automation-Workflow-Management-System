@@ -168,11 +168,17 @@ class DynamicWorkflow:
                 # (both on ``data`` and at the node top level) so older
                 # workflows continue working.
 
-                input_data = dict(data.get("input") or {})
+                # Include direct parameters from data (excluding structural keys 'input', 'config', 'fields')
+                direct_data = {
+                    k: v for k, v in data.items()
+                    if k not in ("input", "config", "fields")
+                } if isinstance(data, dict) else {}
+
+                input_data = {**direct_data, **dict(data.get("input") or {})}
                 if isinstance(node.get("input"), dict):
                     input_data.update(node["input"])
 
-                config = dict(data.get("config") or {})
+                config = {**direct_data, **dict(data.get("config") or {})}
                 if isinstance(node.get("config"), dict):
                     config.update(node["config"])
 
