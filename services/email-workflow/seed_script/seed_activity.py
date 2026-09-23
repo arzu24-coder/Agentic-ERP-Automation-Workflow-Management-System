@@ -185,15 +185,6 @@ EMAIL_RECEIVE_ACTIVITY = {
                 )
             },
 
-            "to": {
-                "type": "string",
-                "x-label": "To",
-                "x-widget": "text",
-                "description": (
-                    "Optional recipient email address"
-                )
-            },
-
             "body_contains": {
                 "type": "string",
                 "x-label": "Body Contains",
@@ -208,7 +199,7 @@ EMAIL_RECEIVE_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Has Attachment",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Return only emails containing attachments"
                 )
@@ -240,7 +231,7 @@ EMAIL_RECEIVE_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Download Attachments",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Download matching email attachments "
                     "to the configured local/shared storage"
@@ -258,9 +249,7 @@ EMAIL_RECEIVE_ACTIVITY = {
             }
         },
 
-        "required": [
-            "connection_id"
-        ],
+        "required": [],
 
         "additionalProperties": False
     },
@@ -434,7 +423,7 @@ EMAIL_REPLY_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Reply All",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Reply to all original recipients, not "
                     "just the sender"
@@ -453,7 +442,6 @@ EMAIL_REPLY_ACTIVITY = {
         },
 
         "required": [
-            "connection_id",
             "body"
         ],
 
@@ -556,7 +544,7 @@ EMAIL_FORWARD_ACTIVITY = {
                 "type": "boolean",
                 "default": True,
                 "x-label": "Include Attachments",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Carry over the original message's "
                     "attachments"
@@ -565,7 +553,6 @@ EMAIL_FORWARD_ACTIVITY = {
         },
 
         "required": [
-            "connection_id",
             "to"
         ],
 
@@ -657,7 +644,6 @@ EMAIL_MOVE_ACTIVITY = {
         },
 
         "required": [
-            "connection_id",
             "dest_folder"
         ],
 
@@ -742,7 +728,7 @@ EMAIL_DELETE_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Hard Delete",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Permanently expunge the message instead "
                     "of moving it to Trash. This cannot be "
@@ -751,9 +737,7 @@ EMAIL_DELETE_ACTIVITY = {
             }
         },
 
-        "required": [
-            "connection_id"
-        ],
+        "required": [],
 
         "additionalProperties": False
     },
@@ -835,7 +819,7 @@ EMAIL_MARK_READ_ACTIVITY = {
                 "type": "boolean",
                 "default": True,
                 "x-label": "Mark As Read",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "True marks matching messages as read; "
                     "False marks them as unread"
@@ -843,9 +827,7 @@ EMAIL_MARK_READ_ACTIVITY = {
             }
         },
 
-        "required": [
-            "connection_id"
-        ],
+        "required": [],
 
         "additionalProperties": False
     },

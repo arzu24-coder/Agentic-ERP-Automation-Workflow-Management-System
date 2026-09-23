@@ -24,6 +24,7 @@ from app.schemas.workflow import (
     WorkflowCreate,
     WorkflowDeleteRequest,
     WorkflowDeleteResponse,
+    WorkflowUpdate,
 )
 from app.services.graph import WorkflowValidationError, validate_workflow_definition
 from app.services.registry import registered_types
@@ -182,6 +183,91 @@ async def create_workflow(
         raise InternalServerErrorException(
             message="Unable to create workflow",
             detail="An error occurred while creating the workflow.",
+        )
+
+
+async def update_workflow(
+    db: AsyncSession,
+    workflow_id: int,
+    payload: WorkflowUpdate,
+) -> Workflow:
+    """Update an existing workflow. Only fields present in payload are changed."""
+
+    result = await db.execute(select(Workflow).where(Workflow.id == workflow_id))
+    existing_workflow = result.scalar_one_or_none()
+
+    if existing_workflow is None:
+        raise NotFoundException(
+            message="Workflow not found",
+            detail=f"Workflow with ID '{workflow_id}' was not found.",
+        )
+
+    update_data = payload.model_dump(exclude_unset=True)
+
+    try:
+        # If renaming, ensure the new name isn't already taken by another workflow.
+        if "workflow_name" in update_data:
+            name_result = await db.execute(
+                select(Workflow).where(
+                    Workflow.workflow_name == update_data["workflow_name"],
+                    Workflow.id != workflow_id,
+                )
+            )
+
+            if name_result.scalar_one_or_none():
+                raise ConflictException(
+                    message="Workflow already exists",
+                    detail=(
+                        f"Workflow with name "
+                        f"'{update_data['workflow_name']}' already exists."
+                    ),
+                )
+
+        # If the graph is changing, re-validate it before saving.
+        if "workflow_json" in update_data:
+            _validate_or_400(update_data["workflow_json"])
+
+        for field, value in update_data.items():
+            setattr(existing_workflow, field, value)
+
+        if update_data:
+            existing_workflow.version += 1
+
+        await db.commit()
+        await db.refresh(existing_workflow)
+
+        return existing_workflow
+
+    except ConflictException:
+        raise
+
+    except BadRequestException:
+        raise
+
+    except IntegrityError:
+        await db.rollback()
+
+        logger.exception(
+            "Integrity error while updating workflow: %s",
+            workflow_id,
+        )
+
+        raise ConflictException(
+            message="Workflow already exists",
+            detail="A workflow with this name already exists.",
+        )
+
+    except SQLAlchemyError:
+        await db.rollback()
+
+        logger.exception(
+            "Database error while updating workflow: %s",
+            workflow_id,
+        )
+
+        raise InternalServerErrorException(
+            message="Unable to update workflow",
+            detail="An error occurred while updating the workflow.",
         )
 
 

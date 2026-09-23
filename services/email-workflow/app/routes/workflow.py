@@ -13,6 +13,7 @@ from app.schemas.workflow import (
     WorkflowDeleteRequest,
     WorkflowDeleteResponse,
     WorkflowOut,
+    WorkflowUpdate,
 )
 from app.services import workflow as workflow_service
 
@@ -43,6 +44,16 @@ async def create_workflow(
 ) -> Workflow:
     """POST create a new (generic) workflow — validated nodes/edges graph."""
     return await workflow_service.create_workflow(db, workflow)
+
+
+@router.put("/{workflow_id}", response_model=WorkflowOut)
+async def update_workflow(
+    workflow_id: int,
+    workflow: WorkflowUpdate,
+    db: AsyncSession = Depends(get_db),
+) -> Workflow:
+    """PUT update an existing workflow — only fields provided are changed."""
+    return await workflow_service.update_workflow(db, workflow_id, workflow)
 
 
 @router.post("/{workflow_id}/run", response_model=RunWorkflowResponse, status_code=status.HTTP_202_ACCEPTED)

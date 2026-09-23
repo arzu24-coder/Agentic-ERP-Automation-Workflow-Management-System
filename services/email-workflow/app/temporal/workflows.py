@@ -95,6 +95,7 @@ class DynamicWorkflow:
                     "email_forward",
                     "email_move",
                     "email_delete",
+                    "email_mark_read",
                 ):
                     email_receive_node_id = (
                         find_email_receive_node(

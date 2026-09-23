@@ -72,7 +72,7 @@ class EmailDeleteActivity(BaseActivity):
                 activity_key=self.activity_key,
             )
 
-        hard = bool(payload.get("hard", False))
+        hard = payload.get("hard", False)
 
         try:
             connector = get_connector(provider, connection)
@@ -140,7 +140,7 @@ class EmailDeleteActivity(BaseActivity):
             raw = [
                 {
                     "message_id": message_id,
-                    "folder": payload.get("folder", "INBOX"),
+                    "folder": payload.get("folder") or "INBOX",
                 }
             ]
         elif isinstance(raw, dict):

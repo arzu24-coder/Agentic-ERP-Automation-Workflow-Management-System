@@ -284,6 +284,10 @@ async def execute_activity(
         ),
     )
 
+    # -------------------------------------------------------------
+    # Email receive message injection
+    # -------------------------------------------------------------
+
     config = _inject_email_receive_messages(
         config=config,
         context=context,
@@ -291,6 +295,10 @@ async def execute_activity(
             "email_receive_node_id"
         ),
     )
+
+    # -------------------------------------------------------------
+    # S3 connection injection
+    # -------------------------------------------------------------
 
     config = _inject_s3_connection(
         config=config,

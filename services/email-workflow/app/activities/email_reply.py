@@ -83,7 +83,7 @@ class EmailReplyActivity(BaseActivity):
                 activity_key=self.activity_key,
             )
 
-        reply_all = bool(payload.get("reply_all", False))
+        reply_all = payload.get("reply_all", False)
         html = payload.get("html")
 
         try:
@@ -154,7 +154,7 @@ class EmailReplyActivity(BaseActivity):
             raw = [
                 {
                     "message_id": message_id,
-                    "folder": payload.get("folder", "INBOX"),
+                    "folder": payload.get("folder") or "INBOX",
                 }
             ]
         elif isinstance(raw, dict):

@@ -18,6 +18,16 @@ class WorkflowCreate(BaseModel):
     created_by: str | None = None
 
 
+class WorkflowUpdate(BaseModel):
+    """Input for updating a workflow. All fields optional — only sent fields are applied."""
+
+    workflow_name: str | None = None
+    description: str | None = None
+    workflow_json: dict[str, Any] | None = None
+    status: str | None = None
+    updated_by: str | None = None
+
+
 class WorkflowOut(BaseModel):
     """Read-model for a workflow."""
 

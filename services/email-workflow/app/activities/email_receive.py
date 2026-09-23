@@ -95,11 +95,12 @@ class EmailReceiveActivity(
                 "subject_contains"
             ),
             "from_email": config.get(
-                "from_email"
+                "from"
             ),
-            "has_attachment": config.get(
-                "has_attachment"
+            "body_contains": config.get(
+                "body_contains"
             ),
+            "has_attachment": config.get("has_attachment"),
         }
 
         # Remove fields that were not provided.
@@ -115,16 +116,16 @@ class EmailReceiveActivity(
         # ---------------------------------------------------------
 
         attachment = {
-            "download": config.get(
-                "download_attachment",
-                True,
-            ),
+            "download": config.get("download_attachments", True),
             "file_type": config.get(
                 "attachment_file_type",
                 "any",
             ),
             "filename_contains": config.get(
-                "attachment_filename_contains"
+                "attachment_name_contains"
+            ),
+            "download_path": config.get(
+                "download_path"
             ),
         }
 
@@ -137,12 +138,10 @@ class EmailReceiveActivity(
             messages = await receive_emails(
                 connection=connection,
                 provider=provider,
-                folder=config.get(
-                    "folder",
-                    "INBOX",
-                ),
+                folder=config.get("folder") or "INBOX",
                 search=search,
                 attachment=attachment,
+                limit=config.get("limit"),
             )
 
         except Exception as exc:

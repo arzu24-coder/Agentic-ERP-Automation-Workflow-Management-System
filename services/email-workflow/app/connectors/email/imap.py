@@ -137,10 +137,12 @@ class IMAPEmailConnector(EmailConnector):
                 message = email.message_from_bytes(raw, policy=policy.default)
                 message_id = message.get("Message-ID") or uid.decode()
                 attachments = self._attachment_metadata(message_id, message)
-                if search.get("has_attachment") is True and not attachments:
-                    continue
-                if search.get("has_attachment") is False and attachments:
-                    continue
+                has_attachment_filter = search.get("has_attachment")
+                if has_attachment_filter is not None:
+                    if bool(has_attachment_filter) and not attachments:
+                        continue
+                    if not bool(has_attachment_filter) and attachments:
+                        continue
                 self._messages[message_id] = message
                 result.append(
                     {
@@ -205,12 +207,46 @@ class IMAPEmailConnector(EmailConnector):
     def _is_gmail(self) -> bool:
         return "gmail" in (self.host or "").lower()
 
-    @property
-    def _sent_folder(self) -> str:
+    @staticmethod
+    def _find_special_folder(client: imaplib.IMAP4, attr: bytes) -> str | None:
+        """Find a mailbox advertising the given special-use attribute
+        (e.g. ``b"\\\\Trash"``, ``b"\\\\Sent"``) via IMAP LIST.
+
+        Folder names for special-use mailboxes (Trash/Sent/etc.) vary by
+        provider and even by account locale/language (Gmail alone uses
+        "[Gmail]/Trash", "[Gmail]/Bin", or a translated name depending on
+        the account's language setting) — a hardcoded name silently fails
+        on any account that doesn't match it. Discovering the real folder
+        from the attributes IMAP itself reports avoids that.
+        """
+        status, folders = client.list()
+        if status != "OK":
+            return None
+
+        for raw in folders or []:
+            line = raw if isinstance(raw, bytes) else bytes(raw)
+            if attr not in line:
+                continue
+            match = re.search(rb'"(?:/|\.)"\s+(.+)$', line)
+            if not match:
+                continue
+            name = match.group(1).strip()
+            if name.startswith(b'"') and name.endswith(b'"'):
+                name = name[1:-1]
+            return name.decode(errors="replace")
+
+        return None
+
+    def _sent_folder(self, client: imaplib.IMAP4) -> str:
+        discovered = self._find_special_folder(client, b"\\Sent")
+        if discovered:
+            return discovered
         return "[Gmail]/Sent Mail" if self._is_gmail else "Sent"
 
-    @property
-    def _trash_folder(self) -> str:
+    def _trash_folder(self, client: imaplib.IMAP4) -> str:
+        discovered = self._find_special_folder(client, b"\\Trash")
+        if discovered:
+            return discovered
         return "[Gmail]/Trash" if self._is_gmail else "Trash"
 
     @staticmethod
@@ -274,7 +310,7 @@ class IMAPEmailConnector(EmailConnector):
             if raw_mime:
                 with suppress(Exception):
                     client.append(
-                        self._sent_folder,
+                        self._sent_folder(client),
                         "(\\Seen)",
                         imaplib.Time2Internaldate(time.time()),
                         raw_mime,
@@ -454,13 +490,17 @@ class IMAPEmailConnector(EmailConnector):
                 client.uid("STORE", uid, "+FLAGS", "(\\Deleted)")
                 client.expunge()
             else:
-                dest = self._trash_folder
+                dest = self._trash_folder(client)
                 try:
                     status, _ = client.uid("MOVE", uid, dest)
                 except imaplib.IMAP4.error:
                     status = "NO"
                 if status != "OK":
-                    client.uid("COPY", uid, dest)
+                    status, _ = client.uid("COPY", uid, dest)
+                    if status != "OK":
+                        raise EmailConnectorError(
+                            f"Unable to copy message to trash folder {dest!r}"
+                        )
                     client.uid("STORE", uid, "+FLAGS", "(\\Deleted)")
                     client.expunge()
             return {"message_id": message_id, "deleted": True, "hard": hard}
