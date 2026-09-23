@@ -1219,13 +1219,13 @@ S3_UPLOAD_ACTIVITY = {
                 "type": "string",
                 "x-label": "File Path",
                 "x-widget": "file",
-                "description": "Path to the local file to upload",
+                "description": "Path to the local file to upload (optional if connected to upstream activity)",
             },
             "object_key": {
                 "type": "string",
                 "x-label": "Object Key",
                 "x-widget": "text",
-                "description": "Destination key in S3",
+                "description": "Destination key in S3 (optional, defaults to filename)",
             },
             "bucket_name": {
                 "type": "string",
@@ -1240,10 +1240,7 @@ S3_UPLOAD_ACTIVITY = {
                 "description": "MIME type (optional, e.g. application/pdf, image/png)",
             },
         },
-        "required": [
-            "file_path",
-            "object_key",
-        ],
+        "required": [],
     },
 
     "output_schema": {

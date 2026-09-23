@@ -5,9 +5,12 @@ Contains all S3 activity classes and connection resolution helper in a single, c
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 
 from app.activities.base import BaseActivity, build_result
+from app.activities.pdf_activities.utils import resolve_file_path
 from app.clients.s3_client import (
     get_s3_client,
     s3_copy_object,
@@ -191,6 +194,17 @@ class S3UploadActivity(BaseActivity):
         if not object_key:
             return build_result(False, error="'object_key' is required for s3_upload", activity_key=self.activity_key)
 
+        resolved_file = resolve_file_path(file_path)
+        if resolved_file and resolved_file.is_file():
+            file_path = str(resolved_file)
+        elif not os.path.exists(str(file_path)):
+            normalized = str(file_path).replace("\\", "/")
+            if "email-workflow/" in normalized:
+                rel = normalized.split("email-workflow/", 1)[1]
+                cand = Path("/app") / rel
+                if cand.is_file():
+                    file_path = str(cand)
+
         connection, s3, err = await resolve_s3_connection_and_client(connection_id)
         if err or connection is None or s3 is None:
             return build_result(False, error=err, activity_key=self.activity_key)
@@ -236,6 +250,20 @@ class S3DownloadActivity(BaseActivity):
             return build_result(False, error=err, activity_key=self.activity_key)
 
         bucket = input_data.get("bucket_name") or config.get("bucket_name") or connection.bucket_name
+
+        if dest_path:
+            dest_str = str(dest_path).strip()
+            normalized = dest_str.replace("\\", "/")
+            if "email-workflow/" in normalized:
+                rel = normalized.split("email-workflow/", 1)[1]
+                dest_path = str(Path("/app") / rel) if Path("/app").is_dir() else str(Path(rel).resolve())
+            elif not os.path.isabs(dest_str):
+                base_dir = Path("/app") if Path("/app").is_dir() else Path.cwd()
+                dest_path = str(base_dir / dest_str)
+        else:
+            filename = os.path.basename(object_key) or "s3_downloaded_file"
+            base_dir = Path("/app/downloads") if Path("/app/downloads").is_dir() else Path("downloads").resolve()
+            dest_path = str(base_dir / filename)
 
         try:
             result = s3_download(
