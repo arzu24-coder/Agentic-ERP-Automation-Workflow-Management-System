@@ -529,6 +529,20 @@ async def execute_activity(
     )
 
     # -------------------------------------------------------------
+    # Email receive message injection
+    # -------------------------------------------------------------
+
+    config = _inject_email_receive_messages(
+        config=config,
+        context=context,
+        email_receive_node_id=payload.get(
+            "email_receive_node_id"
+        ),
+    )
+    # S3 connection injection
+    # -------------------------------------------------------------
+
+    # -------------------------------------------------------------
     # S3 connection injection
     # -------------------------------------------------------------
 

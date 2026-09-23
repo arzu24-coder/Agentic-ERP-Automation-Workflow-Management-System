@@ -47,6 +47,7 @@ async def receive_emails(
     search: dict[str, Any] | None = None,
     attachment: dict[str, Any] | None = None,
     connector: EmailConnector | None = None,
+    limit: int | None = None,
 ) -> list[dict[str, Any]]:
 
     search = search or {}
@@ -64,6 +65,9 @@ async def receive_emails(
         folder,
         search,
     )
+
+    if limit:
+        messages = messages[: int(limit)]
 
     if not attachment.get(
         "download",
@@ -83,7 +87,8 @@ async def receive_emails(
     )
 
     attachment_directory = Path(
-        settings.email_attachment_storage_path
+        attachment.get("download_path")
+        or settings.email_attachment_storage_path
     )
 
     for message in messages:

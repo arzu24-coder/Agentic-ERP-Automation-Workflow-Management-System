@@ -58,7 +58,7 @@ class EmailSearchActivity(BaseActivity):
         try:
             connector = get_connector(provider, connection)
             messages = await connector.search_messages(
-                payload.get("folder", "INBOX"),
+                payload.get("folder") or "INBOX",
                 payload.get("search", {}) or {},
             )
         except Exception as exc:

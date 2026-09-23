@@ -71,7 +71,7 @@ class EmailMarkReadActivity(BaseActivity):
                 activity_key=self.activity_key,
             )
 
-        read = bool(payload.get("read", True))
+        read = payload.get("read", True)
 
         try:
             connector = get_connector(provider, connection)
@@ -139,7 +139,7 @@ class EmailMarkReadActivity(BaseActivity):
             raw = [
                 {
                     "message_id": message_id,
-                    "folder": payload.get("folder", "INBOX"),
+                    "folder": payload.get("folder") or "INBOX",
                 }
             ]
         elif isinstance(raw, dict):

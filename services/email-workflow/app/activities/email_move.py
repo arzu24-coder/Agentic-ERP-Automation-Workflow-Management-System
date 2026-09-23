@@ -146,7 +146,7 @@ class EmailMoveActivity(BaseActivity):
             raw = [
                 {
                     "message_id": message_id,
-                    "folder": payload.get("folder", "INBOX"),
+                    "folder": payload.get("folder") or "INBOX",
                 }
             ]
         elif isinstance(raw, dict):
