@@ -270,10 +270,27 @@ class IMAPEmailConnector(EmailConnector):
         return email.message_from_bytes(raw, policy=policy.default)
 
     @staticmethod
-    def _collect_attachments(message: Message) -> list[tuple[str, str, bytes]]:
+    def _collect_attachments(
+        message: Message,
+        filenames: list[str] | None = None,
+    ) -> list[tuple[str, str, bytes]]:
+        """Collect attachment (filename, content_type, bytes) tuples.
+
+        When ``filenames`` is given, only attachments whose filename is in
+        that list are collected — used to carry over just the attachments
+        an upstream ``email_receive`` filter already selected, instead of
+        every attachment on the original message.
+        """
+        wanted = (
+            {name.lower() for name in filenames}
+            if filenames is not None
+            else None
+        )
         items: list[tuple[str, str, bytes]] = []
         for index, part in enumerate(message.iter_attachments()):
             filename = part.get_filename() or f"attachment-{index}"
+            if wanted is not None and filename.lower() not in wanted:
+                continue
             items.append(
                 (filename, part.get_content_type(), part.get_payload(decode=True) or b"")
             )
@@ -330,6 +347,8 @@ class IMAPEmailConnector(EmailConnector):
         *,
         reply_all: bool = False,
         html: str | None = None,
+        include_attachments: bool = False,
+        attachment_filenames: list[str] | None = None,
     ) -> dict[str, Any]:
         original = await asyncio.to_thread(self._load_original_sync, folder, message_id)
 
@@ -367,6 +386,12 @@ class IMAPEmailConnector(EmailConnector):
         if references:
             headers["References"] = references
 
+        attachments = (
+            self._collect_attachments(original, attachment_filenames)
+            if include_attachments
+            else None
+        )
+
         sent = await send_email(
             to=reply_to,
             subject=subject,
@@ -374,6 +399,7 @@ class IMAPEmailConnector(EmailConnector):
             cc=cc,
             headers=headers,
             html=html,
+            attachments=attachments,
             return_mime=True,
             connection=self.connection,
         )
@@ -387,6 +413,7 @@ class IMAPEmailConnector(EmailConnector):
             "in_reply_to": orig_msg_id,
             "to": reply_to,
             "cc": cc,
+            "attachments": [name for name, _, _ in (attachments or [])],
         }
 
     async def forward_message(

@@ -205,13 +205,28 @@ EMAIL_RECEIVE_ACTIVITY = {
                 )
             },
 
+            "attachment_file_type": {
+                "type": "string",
+                "default": "any",
+                "x-label": "Attachment File Type",
+                "x-widget": "text",
+                "description": (
+                    "Only keep attachments with this extension "
+                    "(e.g. \"pdf\"). Comma-separate for multiple "
+                    "(e.g. \"pdf,docx,png\"). Leave blank or \"any\" "
+                    "for no filtering"
+                )
+            },
+
             "attachment_name_contains": {
                 "type": "string",
                 "x-label": "Attachment Name Contains",
                 "x-widget": "text",
                 "description": (
-                    "Optional text to match against "
-                    "attachment filenames"
+                    "Optional text to match against attachment "
+                    "filenames. Comma-separate for multiple values "
+                    "(matches if the filename contains any of them, "
+                    "e.g. \"invoice,receipt\")"
                 )
             },
 
@@ -427,6 +442,19 @@ EMAIL_REPLY_ACTIVITY = {
                 "description": (
                     "Reply to all original recipients, not "
                     "just the sender"
+                )
+            },
+
+            "include_attachments": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Include Attachments",
+                "x-widget": "checkbox",
+                "description": (
+                    "Re-attach the original message's attachments "
+                    "to the reply. If the upstream Email Receive "
+                    "node filtered attachments (e.g. PDF only), "
+                    "only those filtered attachments are re-attached"
                 )
             },
 

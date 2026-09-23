@@ -22,6 +22,22 @@ CONNECTORS: dict[str, type[EmailConnector]] = {
 }
 
 
+def _as_lowercase_list(value: Any) -> list[str]:
+    """Normalize a filter value into a lowercase list.
+
+    Accepts a single string, a comma-separated string ("pdf,docx"), or an
+    actual list/tuple — so a filter field works whether the frontend sends
+    one value or several.
+    """
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [part.strip().lower() for part in value.split(",") if part.strip()]
+    if isinstance(value, (list, tuple)):
+        return [str(part).strip().lower() for part in value if str(part).strip()]
+    return [str(value).strip().lower()]
+
+
 def get_connector(
     provider: str,
     connection: Any,
@@ -69,22 +85,23 @@ async def receive_emails(
     if limit:
         messages = messages[: int(limit)]
 
-    if not attachment.get(
+    file_types = _as_lowercase_list(
+        attachment.get("file_type", "any")
+    ) or ["any"]
+
+    name_filters = _as_lowercase_list(
+        attachment.get("filename_contains")
+    )
+
+    should_download = attachment.get(
         "download",
         True,
-    ):
-        return messages
-
-    file_type = str(
-        attachment.get(
-            "file_type",
-            "any",
-        )
-    ).lower()
-
-    filename_contains = attachment.get(
-        "filename_contains"
     )
+
+    # Nothing to filter and nothing to download — skip the per-message
+    # attachment fetch/filter loop entirely.
+    if file_types == ["any"] and not name_filters and not should_download:
+        return messages
 
     attachment_directory = Path(
         attachment.get("download_path")
@@ -108,17 +125,22 @@ async def receive_emails(
                 )
             )
 
+            lower_filename = filename.lower()
+
             matches_type = (
-                file_type == "any"
-                or filename.lower().endswith(
-                    f".{file_type}"
+                "any" in file_types
+                or any(
+                    lower_filename.endswith(f".{ft}")
+                    for ft in file_types
                 )
             )
 
             matches_name = (
-                not filename_contains
-                or filename_contains.lower()
-                in filename.lower()
+                not name_filters
+                or any(
+                    nf in lower_filename
+                    for nf in name_filters
+                )
             )
 
             if not (
@@ -127,22 +149,24 @@ async def receive_emails(
             ):
                 continue
 
-            safe_message_id = re.sub(
-                r"[^A-Za-z0-9_-]+", "_", message["message_id"]
-            ).strip("_") or "unknown"
+            if should_download:
 
-            storage_directory = (
-                attachment_directory
-                / safe_message_id
-            )
+                safe_message_id = re.sub(
+                    r"[^A-Za-z0-9_-]+", "_", message["message_id"]
+                ).strip("_") or "unknown"
 
-            item["storage_path"] = (
-                await mailbox.download_attachment(
-                    message["message_id"],
-                    item["attachment_id"],
-                    str(storage_directory),
+                storage_directory = (
+                    attachment_directory
+                    / safe_message_id
                 )
-            )
+
+                item["storage_path"] = (
+                    await mailbox.download_attachment(
+                        message["message_id"],
+                        item["attachment_id"],
+                        str(storage_directory),
+                    )
+                )
 
             selected.append(item)
 
