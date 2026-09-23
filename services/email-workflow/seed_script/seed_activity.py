@@ -1958,7 +1958,7 @@ BROWSER_CLICK_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Force Click",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Skip normal actionability checks. "
                     "Use only when necessary."
@@ -2057,7 +2057,7 @@ BROWSER_TYPE_ACTIVITY = {
                 "type": "boolean",
                 "default": True,
                 "x-label": "Clear Before Type",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Clears the existing value before "
                     "entering the text."
@@ -2752,7 +2752,7 @@ BROWSER_FIND_ELEMENT_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Strict Mode",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Requires exactly one matching element."
                 ),
@@ -2762,7 +2762,7 @@ BROWSER_FIND_ELEMENT_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Require Visible",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Fails if the matched element is not visible."
                 ),
@@ -2946,7 +2946,7 @@ BROWSER_DOUBLE_CLICK_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Force Double Click",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Skip normal actionability checks. "
                     "Use only when necessary."
@@ -3472,7 +3472,7 @@ BROWSER_SCREENSHOT_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Full Page",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Capture the complete scrollable page."
                 ),
@@ -3598,7 +3598,7 @@ BROWSER_HOVER_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Force",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Force the hover even when Playwright "
                     "would normally consider the element "
@@ -4509,7 +4509,7 @@ BROWSER_CHECK_CHECKBOX_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Force Check",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Force the checkbox operation when normal "
                     "actionability checks prevent it."

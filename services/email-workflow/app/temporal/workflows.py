@@ -197,7 +197,15 @@ class DynamicWorkflow:
                             or field.get("label")
                         )
                         if primary_key:
-                            field_values[str(primary_key)] = val
+                            pk_str = str(primary_key)
+                            if pk_str in field_values and val not in (None, ""):
+                                prev_val = field_values[pk_str]
+                                if isinstance(prev_val, list):
+                                    prev_val.append(val)
+                                else:
+                                    field_values[pk_str] = [prev_val, val]
+                            else:
+                                field_values[pk_str] = val
 
                         # Keep label as fallback for older activities that might reference label
                         label = field.get("label")
@@ -216,25 +224,23 @@ class DynamicWorkflow:
                     }
 
                     if activity_key == "http_api_request":
-                        # Check whether an explicit body was already configured
+                        # Check whether an explicit body with non-empty content was already configured
                         # in data.config, node.config, data.input, node.input, or
                         # as a field specifically identifying "body" or "payload".
-                        has_explicit_body = (
-                            (isinstance(data.get("config"), dict) and data["config"].get("body") is not None)
-                            or (isinstance(node.get("config"), dict) and node["config"].get("body") is not None)
-                            or (isinstance(data.get("input"), dict) and data["input"].get("body") is not None)
-                            or (isinstance(node.get("input"), dict) and node["input"].get("body") is not None)
-                            or any(
-                                isinstance(f, dict)
-                                and str(
-                                    f.get("id")
-                                    or f.get("name")
-                                    or f.get("key")
-                                ).strip().lower()
-                                in ("body", "payload")
-                                for f in fields
-                            )
+                        explicit_body_val = (
+                            (data.get("config", {}).get("body") if isinstance(data.get("config"), dict) else None)
+                            or (node.get("config", {}).get("body") if isinstance(node.get("config"), dict) else None)
+                            or (data.get("input", {}).get("body") if isinstance(data.get("input"), dict) else None)
+                            or (node.get("input", {}).get("body") if isinstance(node.get("input"), dict) else None)
                         )
+                        has_explicit_body = explicit_body_val not in (None, "", {}, [])
+                        if not has_explicit_body:
+                            for f in fields:
+                                if isinstance(f, dict):
+                                    fid = str(f.get("id") or f.get("name") or f.get("key") or "").strip().lower()
+                                    if fid in ("body", "payload") and f.get("value") not in (None, "", {}, []):
+                                        has_explicit_body = True
+                                        break
 
                         current_body_type = config.get("body_type") or input_data.get("body_type")
                         normalized_btype = (
@@ -251,6 +257,7 @@ class DynamicWorkflow:
                             "params",
                             "body_type",
                             "timeout",
+                            "file_field_name",
                         }
                         http_config_labels = {
                             "request url",
