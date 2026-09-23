@@ -309,6 +309,55 @@ def _inject_email_connection(
     return merged_config
 
 
+def _inject_email_receive_messages(
+    config: dict[str, Any],
+    context: dict[str, Any],
+    email_receive_node_id: str | None,
+) -> dict[str, Any]:
+    """Inject the nearest upstream email_receive node's messages into
+    email_reply, so the frontend never has to bind them explicitly."""
+
+    if email_receive_node_id is None:
+        return config
+
+    if config.get(
+        "messages"
+    ) is not None:
+        # Explicitly provided (e.g. legacy workflows) — don't override.
+        return config
+
+    receive_result = (
+        context.get(
+            email_receive_node_id
+        )
+        or {}
+    )
+
+    receive_data = (
+        receive_result.get(
+            "data"
+        )
+        or {}
+    )
+
+    messages = receive_data.get(
+        "messages"
+    )
+
+    if messages is None:
+        return config
+
+    merged_config = dict(
+        config
+    )
+
+    merged_config[
+        "messages"
+    ] = messages
+
+    return merged_config
+
+
 def _inject_s3_connection(
     config: dict[str, Any],
     context: dict[str, Any],
@@ -539,8 +588,6 @@ async def execute_activity(
             "email_receive_node_id"
         ),
     )
-    # S3 connection injection
-    # -------------------------------------------------------------
 
     # -------------------------------------------------------------
     # S3 connection injection
