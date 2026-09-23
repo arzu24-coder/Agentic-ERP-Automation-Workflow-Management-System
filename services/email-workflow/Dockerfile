@@ -20,8 +20,14 @@ RUN pip install --no-cache-dir .
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
-RUN python -m playwright install --with-deps chromium && \
-    chmod -R 755 /ms-playwright
+RUN python -m playwright install --with-deps chromium 
+
+# Install virtual display server for headed Chromium
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends xvfb && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN chmod -R 755 /ms-playwright
 
 USER appuser
 
