@@ -84,6 +84,7 @@ class EmailReplyActivity(BaseActivity):
             )
 
         reply_all = payload.get("reply_all", False)
+        include_attachments = payload.get("include_attachments", False)
         html = payload.get("html")
 
         try:
@@ -101,6 +102,7 @@ class EmailReplyActivity(BaseActivity):
         for message in messages:
             message_id = message["message_id"]
             folder = message["folder"]
+            attachment_filenames = message["attachment_filenames"]
             try:
                 data = await connector.reply_message(
                     folder,
@@ -108,6 +110,8 @@ class EmailReplyActivity(BaseActivity):
                     body,
                     reply_all=reply_all,
                     html=html,
+                    include_attachments=include_attachments,
+                    attachment_filenames=attachment_filenames,
                 )
             except Exception as exc:
                 replies.append(
@@ -142,8 +146,15 @@ class EmailReplyActivity(BaseActivity):
     @staticmethod
     def _normalize_messages(payload: dict[str, Any]) -> list[dict[str, Any]]:
         """Resolve 'messages' (or the legacy 'message_id'/'folder' pair) into
-        a list of {"message_id", "folder"} dicts, dropping entries without a
-        message_id."""
+        a list of {"message_id", "folder", "attachment_filenames"} dicts,
+        dropping entries without a message_id.
+
+        ``attachment_filenames`` carries over the filenames an upstream
+        ``email_receive`` node already filtered down to (its ``attachments``
+        list), so a reply only re-attaches what matched that filter — not
+        every attachment on the original message. It's ``None`` when the
+        entry has no ``attachments`` field (legacy single message_id), which
+        means "attach everything" when attachments are requested."""
 
         raw = payload.get("messages")
 
@@ -167,10 +178,19 @@ class EmailReplyActivity(BaseActivity):
             message_id = entry.get("message_id")
             if not message_id:
                 continue
+
+            attachments = entry.get("attachments")
+            attachment_filenames = (
+                [a.get("filename") for a in attachments if a.get("filename")]
+                if isinstance(attachments, list)
+                else None
+            )
+
             normalized.append(
                 {
                     "message_id": message_id,
                     "folder": entry.get("folder") or "INBOX",
+                    "attachment_filenames": attachment_filenames,
                 }
             )
 

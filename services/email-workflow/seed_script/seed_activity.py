@@ -205,13 +205,28 @@ EMAIL_RECEIVE_ACTIVITY = {
                 )
             },
 
+            "attachment_file_type": {
+                "type": "string",
+                "default": "any",
+                "x-label": "Attachment File Type",
+                "x-widget": "text",
+                "description": (
+                    "Only keep attachments with this extension "
+                    "(e.g. \"pdf\"). Comma-separate for multiple "
+                    "(e.g. \"pdf,docx,png\"). Leave blank or \"any\" "
+                    "for no filtering"
+                )
+            },
+
             "attachment_name_contains": {
                 "type": "string",
                 "x-label": "Attachment Name Contains",
                 "x-widget": "text",
                 "description": (
-                    "Optional text to match against "
-                    "attachment filenames"
+                    "Optional text to match against attachment "
+                    "filenames. Comma-separate for multiple values "
+                    "(matches if the filename contains any of them, "
+                    "e.g. \"invoice,receipt\")"
                 )
             },
 
@@ -427,6 +442,19 @@ EMAIL_REPLY_ACTIVITY = {
                 "description": (
                     "Reply to all original recipients, not "
                     "just the sender"
+                )
+            },
+
+            "include_attachments": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Include Attachments",
+                "x-widget": "checkbox",
+                "description": (
+                    "Re-attach the original message's attachments "
+                    "to the reply. If the upstream Email Receive "
+                    "node filtered attachments (e.g. PDF only), "
+                    "only those filtered attachments are re-attached"
                 )
             },
 
@@ -1927,7 +1955,7 @@ BROWSER_CLICK_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Force Click",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Skip normal actionability checks. "
                     "Use only when necessary."
@@ -2026,7 +2054,7 @@ BROWSER_TYPE_ACTIVITY = {
                 "type": "boolean",
                 "default": True,
                 "x-label": "Clear Before Type",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Clears the existing value before "
                     "entering the text."
@@ -2721,7 +2749,7 @@ BROWSER_FIND_ELEMENT_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Strict Mode",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Requires exactly one matching element."
                 ),
@@ -2731,7 +2759,7 @@ BROWSER_FIND_ELEMENT_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Require Visible",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Fails if the matched element is not visible."
                 ),
@@ -2915,7 +2943,7 @@ BROWSER_DOUBLE_CLICK_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Force Double Click",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Skip normal actionability checks. "
                     "Use only when necessary."
@@ -3441,7 +3469,7 @@ BROWSER_SCREENSHOT_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Full Page",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Capture the complete scrollable page."
                 ),
@@ -3567,7 +3595,7 @@ BROWSER_HOVER_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Force",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Force the hover even when Playwright "
                     "would normally consider the element "
@@ -4478,7 +4506,7 @@ BROWSER_CHECK_CHECKBOX_ACTIVITY = {
                 "type": "boolean",
                 "default": False,
                 "x-label": "Force Check",
-                "x-widget": "switch",
+                "x-widget": "checkbox",
                 "description": (
                     "Force the checkbox operation when normal "
                     "actionability checks prevent it."
