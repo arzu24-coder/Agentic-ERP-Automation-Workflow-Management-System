@@ -108,6 +108,36 @@ def normalize_body_type(
     )
 
 
+RESERVED_HTTP_KEYS: set[str] = {
+    "url",
+    "method",
+    "headers",
+    "query_params",
+    "params",
+    "body_type",
+    "timeout",
+    "body",
+    "payload",
+    "files",
+    "attachments",
+    "documents",
+    "file",
+    "file_path",
+    "attachment",
+    "document",
+    "file_field_name",
+    "truncate_base64_response",
+    "activity_key",
+    "execution_id",
+    "node_id",
+    "connection_id",
+    "browser_session_id",
+    "email_connection_node_id",
+    "email_receive_node_id",
+    "s3_connection_node_id",
+}
+
+
 class HttpApiRequestActivity(BaseActivity):
     """Execute generic HTTP/API requests to external services."""
 
@@ -187,7 +217,16 @@ class HttpApiRequestActivity(BaseActivity):
         )
         file_field_name = str(payload.get("file_field_name") or "file").strip() or "file"
 
-        has_files_input = bool(raw_files) or bool(single_file)
+        has_files_input = (
+            bool(raw_files)
+            or bool(single_file)
+            or any(
+                self._is_file_like(k, v)
+                for k, v in payload.items()
+                if str(k).lower() not in RESERVED_HTTP_KEYS
+            )
+            or (raw_body is not None and self._has_file_in_body(raw_body))
+        )
         has_body_input = raw_body not in (None, "", {}, [])
 
         raw_body_type = payload.get("body_type")
@@ -263,6 +302,7 @@ class HttpApiRequestActivity(BaseActivity):
                     raw_files=raw_files,
                     single_file=single_file,
                     file_field_name=file_field_name,
+                    payload=payload,
                 )
                 if extract_err:
                     return build_http_result(
@@ -275,7 +315,7 @@ class HttpApiRequestActivity(BaseActivity):
                 form_data = form_dict
 
                 if file_specs:
-                    files_payload, file_err = self._prepare_files(file_specs, stack)
+                    files_payload, file_err = await self._prepare_files(file_specs, stack)
                     if file_err:
                         return build_http_result(
                             False,
@@ -285,9 +325,9 @@ class HttpApiRequestActivity(BaseActivity):
                         )
 
                 # Do NOT manually set multipart/form-data header.
-                # Remove any existing multipart content-type so httpx generates the boundary automatically.
+                # Remove any existing content-type so httpx generates the boundary automatically.
                 for k in list(headers.keys()):
-                    if k.lower() == "content-type" and "multipart/form-data" in str(headers[k]).lower():
+                    if k.lower() == "content-type":
                         del headers[k]
 
             elif body_type == "FORM_URLENCODED":
@@ -500,14 +540,114 @@ class HttpApiRequestActivity(BaseActivity):
         return any(k in d for k in file_keys)
 
     @classmethod
+    def _direct_file_exists(cls, path_str: str) -> bool:
+        """Check if a string path exists directly on the filesystem."""
+        try:
+            p = Path(path_str.strip())
+            return p.is_file()
+        except Exception:
+            return False
+
+    @classmethod
+    def _is_file_like(cls, key: str, val: Any) -> bool:
+        """Determine if a key-value pair or value represents a file upload."""
+        if val is None or val == "":
+            return False
+
+        # If val is a dict representing a file
+        if isinstance(val, dict):
+            return cls._is_file_dict(val)
+
+        # If val is a list of items, check if any items look like files
+        if isinstance(val, list):
+            return any(cls._is_file_like(key, item) for item in val if item not in (None, ""))
+
+        # If val is a string
+        if isinstance(val, str):
+            clean_val = val.strip()
+            if not clean_val:
+                return False
+
+            # Data URI base64
+            if clean_val.startswith("data:") and ";base64," in clean_val:
+                return True
+
+            # If clean_val is a JSON string of a list or dict
+            if clean_val.startswith(("{", "[")):
+                try:
+                    parsed = json.loads(clean_val)
+                    return cls._is_file_like(key, parsed)
+                except Exception:
+                    pass
+
+            # Check if key name indicates a file field
+            file_key_names = {
+                "file", "files", "image", "images", "img", "imgs", "photo", "photos", "picture", "pictures",
+                "pdf", "pdfs", "doc", "docs", "document", "documents",
+                "attachment", "attachments", "upload", "uploads", "avatar", "media"
+            }
+            clean_key = str(key).strip().lower().replace("-", "_").replace(" ", "_")
+            if clean_key in file_key_names or any(
+                clean_key.startswith(k + "_") or clean_key.endswith("_" + k) for k in file_key_names
+            ):
+                return True
+
+            # Check if filename or path has a recognized file extension
+            path_part = clean_val.split("?")[0].split("#")[0]
+            clean_filename = re.split(r"[\\/]", path_part)[-1]
+            if "." in clean_filename:
+                ext = "." + clean_filename.rsplit(".", 1)[-1].lower()
+                common_file_exts = {
+                    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tiff", ".tif", ".svg", ".ico",
+                    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".rtf", ".csv",
+                    ".tsv", ".zip", ".tar", ".gz", ".7z", ".rar", ".mp3", ".wav", ".ogg", ".mp4",
+                    ".avi", ".mov", ".mkv", ".json", ".xml", ".bin"
+                }
+                if ext in common_file_exts:
+                    return True
+
+            # Check if exists on filesystem or in DOWNLOADS_DIR
+            try:
+                if Path(clean_val).is_file() or (DOWNLOADS_DIR / clean_filename).is_file():
+                    return True
+            except Exception:
+                pass
+
+        return False
+
+    @classmethod
+    def _has_file_in_body(cls, raw_body: Any) -> bool:
+        """Check if raw_body contains any file indicators."""
+        if not raw_body:
+            return False
+        body_val = raw_body
+        if isinstance(body_val, str) and body_val.strip().startswith(("{", "[")):
+            try:
+                body_val = json.loads(body_val)
+            except Exception:
+                pass
+        if isinstance(body_val, list):
+            for item in body_val:
+                if isinstance(item, dict):
+                    k = item.get("key") or item.get("id") or item.get("name") or item.get("field") or ""
+                    v = item.get("value")
+                    t = str(item.get("type") or "").strip().lower()
+                    if t in {"file", "multifile"} or cls._is_file_like(str(k), v):
+                        return True
+        elif isinstance(body_val, dict):
+            return any(cls._is_file_like(str(k), v) for k, v in body_val.items())
+        return False
+
+    @classmethod
     def _extract_form_data_and_files(
         cls,
         raw_body: Any,
         raw_files: Any,
         single_file: Any = None,
         file_field_name: str = "file",
+        payload: dict[str, Any] | None = None,
     ) -> tuple[dict[str, str], list[tuple[str, Any]], str | None]:
-        """Extract text form fields and file specifications from Postman-style body and files input."""
+        """Extract text form fields and file specifications from Postman-style body, files input, and payload."""
         form_data: dict[str, str] = {}
         file_specs: list[tuple[str, Any]] = []
         default_field = str(file_field_name or "file").strip() or "file"
@@ -529,36 +669,71 @@ class HttpApiRequestActivity(BaseActivity):
                     if not k:
                         continue
 
-                    # If explicitly marked as file or value contains a file dict
-                    is_file = item_type in {"file", "multifile"} or (isinstance(v, dict) and cls._is_file_dict(v))
+                    k_str = str(k)
+                    is_file = item_type in {"file", "multifile"} or cls._is_file_like(k_str, v)
                     if is_file:
                         if isinstance(v, str) and v.strip().startswith("["):
                             try:
                                 v = json.loads(v)
                             except Exception:
                                 pass
-                        if isinstance(v, list):
+                        if isinstance(v, str) and ("," in v or "\n" in v) and not cls._direct_file_exists(v):
+                            for sub_v in re.split(r"[\n,]", v):
+                                if sub_v.strip():
+                                    file_specs.append((k_str, sub_v.strip()))
+                        elif isinstance(v, list):
                             for sub_v in v:
-                                if sub_v is not None:
-                                    file_specs.append((str(k), sub_v))
+                                if sub_v not in (None, ""):
+                                    file_specs.append((k_str, sub_v))
                         elif v not in (None, ""):
-                            file_specs.append((str(k), v))
+                            file_specs.append((k_str, v))
                     else:
                         if v is not None:
-                            form_data[str(k)] = cls._format_scalar_value(v)
+                            form_data[k_str] = cls._format_scalar_value(v)
+                elif item not in (None, ""):
+                    if cls._is_file_like(default_field, item):
+                        file_specs.append((default_field, item))
         elif isinstance(body_val, dict):
             for k, v in body_val.items():
-                if v is not None:
-                    form_data[str(k)] = cls._format_scalar_value(v)
+                if v is None:
+                    continue
+                k_str = str(k)
+                if cls._is_file_like(k_str, v):
+                    if isinstance(v, str) and v.strip().startswith("["):
+                        try:
+                            v = json.loads(v)
+                        except Exception:
+                            pass
+                    if isinstance(v, str) and ("," in v or "\n" in v) and not cls._direct_file_exists(v):
+                        for sub_v in re.split(r"[\n,]", v):
+                            if sub_v.strip():
+                                file_specs.append((k_str, sub_v.strip()))
+                    elif isinstance(v, list):
+                        for sub_v in v:
+                            if sub_v not in (None, ""):
+                                file_specs.append((k_str, sub_v))
+                    elif v not in (None, ""):
+                        file_specs.append((k_str, v))
+                else:
+                    form_data[k_str] = cls._format_scalar_value(v)
         elif isinstance(body_val, str):
             kv_dict = cls._parse_key_value_string(body_val)
             for k, v in kv_dict.items():
-                form_data[str(k)] = str(v)
+                if cls._is_file_like(str(k), v):
+                    file_specs.append((str(k), v))
+                else:
+                    form_data[str(k)] = str(v)
 
         # 2. Extract from single_file (backward compatibility for direct single file selector)
         if single_file not in (None, ""):
             if isinstance(single_file, str) and single_file.strip():
-                file_specs.append((default_field, single_file.strip()))
+                sf_str = single_file.strip()
+                if ("," in sf_str or "\n" in sf_str) and not cls._direct_file_exists(sf_str):
+                    for sub in re.split(r"[\n,]", sf_str):
+                        if sub.strip():
+                            file_specs.append((default_field, sub.strip()))
+                else:
+                    file_specs.append((default_field, sf_str))
             elif isinstance(single_file, dict):
                 k = single_file.get("field") or single_file.get("field_name") or single_file.get("key") or default_field
                 file_specs.append((str(k), single_file))
@@ -570,52 +745,98 @@ class HttpApiRequestActivity(BaseActivity):
                         file_specs.append((default_field, item))
 
         # 3. Extract from raw_files (unified files array or dict/list)
-        files_val = raw_files
-        if isinstance(files_val, str) and files_val.strip().startswith(("{", "[")):
-            try:
-                files_val = json.loads(files_val)
-            except Exception:
-                pass
+        if raw_files not in (None, "", {}, []):
+            files_val = raw_files
+            if isinstance(files_val, str) and files_val.strip().startswith(("{", "[")):
+                try:
+                    files_val = json.loads(files_val)
+                except Exception:
+                    pass
 
-        if isinstance(files_val, str) and files_val.strip():
-            file_specs.append((default_field, files_val.strip()))
-        elif isinstance(files_val, dict):
-            if cls._is_file_dict(files_val):
-                # Single file dict (e.g. from attachment_selector)
-                k = files_val.get("field") or files_val.get("field_name") or files_val.get("key") or default_field
-                file_specs.append((str(k), files_val))
-            else:
-                # Key-value mapping of {field_name: file_spec}
-                for field_name, file_spec in files_val.items():
-                    if isinstance(file_spec, list):
-                        for sub_spec in file_spec:
-                            if sub_spec is not None:
-                                file_specs.append((str(field_name), sub_spec))
-                    elif file_spec not in (None, ""):
-                        file_specs.append((str(field_name), file_spec))
-        elif isinstance(files_val, list):
-            for item in files_val:
-                if isinstance(item, str) and item.strip():
-                    file_specs.append((default_field, item.strip()))
-                elif isinstance(item, dict):
-                    if cls._is_file_dict(item):
-                        k = item.get("field") or item.get("field_name") or item.get("key") or item.get("id") or default_field
-                        file_specs.append((str(k), item))
-                    else:
-                        k = item.get("key") or item.get("id") or item.get("name") or item.get("field") or default_field
-                        v = item.get("value")
-                        if k and v:
-                            if isinstance(v, list):
-                                for sub_v in v:
-                                    file_specs.append((str(k), sub_v))
+            if isinstance(files_val, str) and files_val.strip():
+                fv_str = files_val.strip()
+                if ("," in fv_str or "\n" in fv_str) and not cls._direct_file_exists(fv_str):
+                    for sub in re.split(r"[\n,]", fv_str):
+                        if sub.strip():
+                            file_specs.append((default_field, sub.strip()))
+                else:
+                    file_specs.append((default_field, fv_str))
+            elif isinstance(files_val, dict):
+                if cls._is_file_dict(files_val):
+                    # Single file dict (e.g. from attachment_selector)
+                    k = files_val.get("field") or files_val.get("field_name") or files_val.get("key") or default_field
+                    file_specs.append((str(k), files_val))
+                else:
+                    # Key-value mapping of {field_name: file_spec}
+                    for field_name, file_spec in files_val.items():
+                        if isinstance(file_spec, list):
+                            for sub_spec in file_spec:
+                                if sub_spec not in (None, ""):
+                                    file_specs.append((str(field_name), sub_spec))
+                        elif file_spec not in (None, ""):
+                            file_specs.append((str(field_name), file_spec))
+            elif isinstance(files_val, list):
+                for item in files_val:
+                    if isinstance(item, str) and item.strip():
+                        it_str = item.strip()
+                        if ("," in it_str or "\n" in it_str) and not cls._direct_file_exists(it_str):
+                            for sub in re.split(r"[\n,]", it_str):
+                                if sub.strip():
+                                    file_specs.append((default_field, sub.strip()))
+                        else:
+                            file_specs.append((default_field, it_str))
+                    elif isinstance(item, dict):
+                        if cls._is_file_dict(item):
+                            k = item.get("field") or item.get("field_name") or item.get("key") or item.get("id") or default_field
+                            file_specs.append((str(k), item))
+                        else:
+                            k = item.get("key") or item.get("id") or item.get("name") or item.get("field") or default_field
+                            v = item.get("value")
+                            if v not in (None, ""):
+                                if isinstance(v, list):
+                                    for sub_v in v:
+                                        file_specs.append((str(k), sub_v))
+                                else:
+                                    file_specs.append((str(k), v))
                             else:
-                                file_specs.append((str(k), v))
-                        elif v:
-                            file_specs.append((default_field, v))
-                elif isinstance(item, (list, tuple)) and len(item) >= 2:
-                    file_specs.append((str(item[0]), item[1]))
+                                file_specs.append((default_field, item))
+                    elif isinstance(item, (list, tuple)) and len(item) >= 2:
+                        file_specs.append((str(item[0]), item[1]))
 
-        return form_data, file_specs, None
+        # 4. Extract extra file keys and form fields from top-level payload
+        if payload:
+            for k, v in payload.items():
+                k_lower = str(k).strip().lower()
+                if k_lower in RESERVED_HTTP_KEYS or v in (None, "", {}, []):
+                    continue
+                k_str = str(k).strip()
+                if cls._is_file_like(k_str, v):
+                    if isinstance(v, str) and ("," in v or "\n" in v) and not cls._direct_file_exists(v):
+                        for sub in re.split(r"[\n,]", v):
+                            if sub.strip():
+                                file_specs.append((k_str, sub.strip()))
+                    elif isinstance(v, list):
+                        for sub in v:
+                            if sub not in (None, ""):
+                                file_specs.append((k_str, sub))
+                    else:
+                        file_specs.append((k_str, v))
+                elif k_str not in form_data:
+                    form_data[k_str] = cls._format_scalar_value(v)
+
+        # 5. Deduplicate file_specs preserving order
+        unique_file_specs: list[tuple[str, Any]] = []
+        seen_specs: set[tuple[str, str]] = set()
+        for fn, fs in file_specs:
+            spec_key = (
+                str(fn),
+                json.dumps(fs, sort_keys=True) if isinstance(fs, (dict, list)) else str(fs).strip()
+            )
+            if spec_key not in seen_specs:
+                seen_specs.add(spec_key)
+                unique_file_specs.append((fn, fs))
+
+        return form_data, unique_file_specs, None
 
     @classmethod
     def _parse_key_value_string(cls, text: str) -> dict[str, str]:
@@ -706,7 +927,48 @@ class HttpApiRequestActivity(BaseActivity):
             return json.dumps(v)
         return str(v)
 
-    def _prepare_files(
+    @classmethod
+    def _resolve_mime_type(cls, filename: str, content: bytes | None = None, custom_mime: str | None = None) -> str:
+        """Resolve precise MIME type for uploaded files, avoiding invalid 'file' types."""
+        if custom_mime:
+            cm = str(custom_mime).strip().lower()
+            if "/" in cm and cm not in {"file", "multifile", "text/none", "application/none"}:
+                return cm
+
+        # Guess from filename extension
+        if filename:
+            clean_name = filename.split("?")[0].split("#")[0]
+            guessed, _ = mimetypes.guess_type(clean_name)
+            if guessed:
+                return guessed
+
+        # Sniff magic bytes if content available
+        if content and len(content) >= 4:
+            if content.startswith(b"%PDF"):
+                return "application/pdf"
+            if content.startswith(b"\xff\xd8\xff"):
+                return "image/jpeg"
+            if content.startswith(b"\x89PNG\r\n\x1a\n"):
+                return "image/png"
+            if content[:6] in (b"GIF87a", b"GIF89a"):
+                return "image/gif"
+            if content.startswith(b"RIFF") and len(content) >= 12 and content[8:12] == b"WEBP":
+                return "image/webp"
+            if content.startswith(b"BM"):
+                return "image/bmp"
+            if content[:4] in (b"II*\x00", b"MM\x00*"):
+                return "image/tiff"
+            if content.startswith(b"PK\x03\x04"):
+                fn_lower = filename.lower()
+                if fn_lower.endswith(".docx"):
+                    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                if fn_lower.endswith(".xlsx"):
+                    return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                return "application/zip"
+
+        return "application/octet-stream"
+
+    async def _prepare_files(
         self,
         file_specs: list[tuple[str, Any]],
         stack: contextlib.ExitStack,
@@ -757,13 +1019,15 @@ class HttpApiRequestActivity(BaseActivity):
                     or file_spec.get("file_name")
                     or file_spec.get("name")
                 )
-                custom_mime = (
+                raw_mime = (
                     file_spec.get("content_type")
                     or file_spec.get("contentType")
                     or file_spec.get("mime_type")
                     or file_spec.get("mimeType")
-                    or file_spec.get("type")
                 )
+                if raw_mime and "/" in str(raw_mime):
+                    custom_mime = str(raw_mime).strip().lower()
+
                 if file_spec.get("content") is not None:
                     c = file_spec["content"]
                     if isinstance(c, bytes):
@@ -785,32 +1049,66 @@ class HttpApiRequestActivity(BaseActivity):
                 fmime = file_spec[2] if len(file_spec) > 2 else None
                 if isinstance(fcontent, str) and Path(fcontent).is_file():
                     try:
-                        fhandle = stack.enter_context(open(Path(fcontent), "rb"))
+                        f_bytes = Path(fcontent).read_bytes()
+                        content_type = self._resolve_mime_type(str(fname), f_bytes, fmime)
                         prepared_files.append((
                             field_name,
                             (
                                 str(fname),
-                                fhandle,
-                                fmime or mimetypes.guess_type(str(fname))[0] or "application/octet-stream",
+                                f_bytes,
+                                content_type,
                             ),
                         ))
                         continue
                     except Exception as exc:
-                        return None, f"Failed to open file for field '{field_name}': {exc}"
+                        return None, f"Failed to read file for field '{field_name}': {exc}"
                 else:
                     prepared_files.append((field_name, file_spec))
                     continue
             else:
                 return None, f"Invalid file specification for field '{field_name}': {file_spec}"
 
+            # Check for data URI
+            if file_path_str.startswith("data:") and ";base64," in file_path_str:
+                try:
+                    meta_part, b64_part = file_path_str.split(";base64,", 1)
+                    raw_content = base64.b64decode(b64_part)
+                    inferred_mime = meta_part.replace("data:", "").strip()
+                    if "/" in inferred_mime:
+                        custom_mime = custom_mime or inferred_mime
+                except Exception as exc:
+                    return None, f"Invalid data URI for field '{field_name}': {exc}"
+
             if raw_content is not None:
                 filename = custom_filename or f"upload_{len(prepared_files)}"
-                content_type = custom_mime or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+                content_type = self._resolve_mime_type(filename, raw_content, custom_mime)
                 prepared_files.append((field_name, (filename, raw_content, content_type)))
                 continue
 
             if not file_path_str:
                 return None, f"Invalid file specification for field '{field_name}': 'path' is required"
+
+            # Support remote HTTP/HTTPS file URLs
+            if file_path_str.startswith(("http://", "https://")):
+                try:
+                    async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as dl_client:
+                        dl_resp = await dl_client.get(file_path_str)
+                        if dl_resp.status_code >= 400:
+                            return None, f"Failed to download remote file for field '{field_name}' ('{file_path_str}'): HTTP {dl_resp.status_code}"
+                        raw_content = dl_resp.content
+                        cd = dl_resp.headers.get("content-disposition", "")
+                        if "filename=" in cd:
+                            custom_filename = custom_filename or cd.split("filename=")[-1].strip('"\'; ')
+                        if not custom_filename:
+                            url_name = file_path_str.split("?")[0].split("#")[0].rsplit("/", 1)[-1]
+                            custom_filename = url_name or f"upload_{len(prepared_files)}"
+                        custom_mime = custom_mime or dl_resp.headers.get("content-type")
+                    filename = custom_filename
+                    content_type = self._resolve_mime_type(filename, raw_content, custom_mime)
+                    prepared_files.append((field_name, (filename, raw_content, content_type)))
+                    continue
+                except Exception as exc:
+                    return None, f"Failed to download remote file for field '{field_name}' ('{file_path_str}'): {exc}"
 
             # Security: null byte check
             if "\x00" in file_path_str:
@@ -874,14 +1172,14 @@ class HttpApiRequestActivity(BaseActivity):
 
             # Determine filename and MIME type
             filename = custom_filename or clean_filename or resolved_file.name
-            content_type = custom_mime or mimetypes.guess_type(filename)[0] or "application/octet-stream"
 
             try:
-                file_handle = stack.enter_context(open(resolved_file, "rb"))
+                raw_bytes = resolved_file.read_bytes()
             except Exception as exc:
-                return None, f"Failed to open file for field '{field_name}' ('{file_path_str}'): {exc}"
+                return None, f"Failed to read file for field '{field_name}' ('{file_path_str}'): {exc}"
 
-            prepared_files.append((field_name, (filename, file_handle, content_type)))
+            content_type = self._resolve_mime_type(filename, raw_bytes, custom_mime)
+            prepared_files.append((field_name, (filename, raw_bytes, content_type)))
 
         return prepared_files, None
 
