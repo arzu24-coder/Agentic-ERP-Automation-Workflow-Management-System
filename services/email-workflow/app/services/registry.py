@@ -52,7 +52,6 @@ from app.activities.pdf_activities.pdf_to_excel import PdfToExcelActivity
 from app.activities.pdf_activities.pdf_to_image import PdfToImageActivity
 from app.activities.pdf_activities.pdf_to_word import PdfToWordActivity
 from app.activities.pdf_activities.protect_pdf import ProtectPdfActivity
-from app.activities.pdf_activities.rotate_pdf import RotatePdfActivity
 from app.activities.pdf_activities.search_pdf import SearchPdfActivity
 from app.activities.pdf_activities.split_pdf import SplitPdfActivity
 from app.activities.pdf_activities.stamp_pdf import StampPdfActivity
@@ -75,6 +74,10 @@ from app.activities.browser_activities.browser_scroll import BrowserScrollActivi
 from app.activities.browser_activities.browser_refresh import BrowserRefreshActivity
 from app.activities.browser_activities.browser_back import BrowserBackActivity
 from app.activities.browser_activities.browser_forward import BrowserForwardActivity
+from app.activities.browser_activities.browser_get_attribute import BrowserGetAttributeActivity
+from app.activities.browser_activities.browser_set_attribute import BrowserSetAttributeActivity
+from app.activities.browser_activities.browser_select_dropdown import BrowserSelectDropdownActivity
+from app.activities.browser_activities.browser_check_checkbox import BrowserCheckCheckboxActivity
 
 
 
@@ -106,13 +109,13 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "s3_list_objects": S3ListObjectsActivity,
     "s3_delete_object": S3DeleteObjectActivity,
     "s3_create_presigned_url": S3PresignedUrlActivity,
+    "s3_presigned_url": S3PresignedUrlActivity,
     "s3_get_object": S3GetObjectActivity,
     "s3_copy_object": S3CopyObjectActivity,
 
     # PDF Activities
     "merge_pdf": MergePdfActivity,
     "split_pdf": SplitPdfActivity,
-    "rotate_pdf": RotatePdfActivity,
     "delete_pages": DeletePagesActivity,
     "add_pages": AddPagesActivity,
     "compress_pdf": CompressPdfActivity,
@@ -147,6 +150,10 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "browser_refresh": BrowserRefreshActivity,
     "browser_back": BrowserBackActivity,
     "browser_forward": BrowserForwardActivity,
+    "browser_get_attribute": BrowserGetAttributeActivity,
+    "browser_set_attribute": BrowserSetAttributeActivity,
+    "browser_select_dropdown": BrowserSelectDropdownActivity,
+    "browser_check_checkbox": BrowserCheckCheckboxActivity,
 
     
 }

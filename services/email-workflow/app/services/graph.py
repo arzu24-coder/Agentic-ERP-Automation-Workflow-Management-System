@@ -37,6 +37,7 @@ S3_ACTIVITY_KEYS = {
     "s3_list_objects",
     "s3_delete_object",
     "s3_create_presigned_url",
+    "s3_presigned_url",
     "s3_get_object",
     "s3_copy_object",
 }

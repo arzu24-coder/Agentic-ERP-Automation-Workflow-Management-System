@@ -928,12 +928,30 @@ HTTP_API_REQUEST_ACTIVITY = {
             "body_type": {
                 "type": "string",
                 "enum": [
-                    "none",
-                    "json",
-                    "form",
-                    "multipart",
-                    "text"
+                    "NONE",
+                    "FORM_DATA",
+                    "FORM_URLENCODED",
+                    "RAW"
                 ],
+                "default": "NONE",
+                "options": [
+                    {"label": "none", "value": "NONE"},
+                    {"label": "form-data", "value": "FORM_DATA"},
+                    {"label": "x-www-form-urlencoded", "value": "FORM_URLENCODED"},
+                    {"label": "raw", "value": "RAW"}
+                ],
+                "x-options": [
+                    {"label": "none", "value": "NONE"},
+                    {"label": "form-data", "value": "FORM_DATA"},
+                    {"label": "x-www-form-urlencoded", "value": "FORM_URLENCODED"},
+                    {"label": "raw", "value": "RAW"}
+                ],
+                "x-enum-labels": {
+                    "NONE": "none",
+                    "FORM_DATA": "form-data",
+                    "FORM_URLENCODED": "x-www-form-urlencoded",
+                    "RAW": "raw"
+                },
                 "x-label": "Body Type",
                 "x-widget": "select"
             },
@@ -942,6 +960,24 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "type": "object",
                 "x-label": "Request Body",
                 "x-widget": "textarea"
+            },
+
+            "files": {
+                "type": "array",
+                "items": {
+                    "type": "string"
+                },
+                "x-label": "File / Multimedia",
+                "x-widget": "multifile",
+                "description": "Select one or multiple images, PDFs, documents, or multimedia files for multipart upload."
+            },
+
+            "file_field_name": {
+                "type": "string",
+                "x-label": "File Field Name",
+                "x-widget": "text",
+                "default": "file",
+                "description": "Multipart form field name expected by the target API, for example file, image, avatar, or document."
             },
 
             "timeout": {
@@ -1028,12 +1064,30 @@ HTTP_API_REQUEST_ACTIVITY = {
             "body_type": {
                 "type": "string",
                 "enum": [
-                    "none",
-                    "json",
-                    "form",
-                    "multipart",
-                    "text"
+                    "NONE",
+                    "FORM_DATA",
+                    "FORM_URLENCODED",
+                    "RAW"
                 ],
+                "default": "NONE",
+                "options": [
+                    {"label": "none", "value": "NONE"},
+                    {"label": "form-data", "value": "FORM_DATA"},
+                    {"label": "x-www-form-urlencoded", "value": "FORM_URLENCODED"},
+                    {"label": "raw", "value": "RAW"}
+                ],
+                "x-options": [
+                    {"label": "none", "value": "NONE"},
+                    {"label": "form-data", "value": "FORM_DATA"},
+                    {"label": "x-www-form-urlencoded", "value": "FORM_URLENCODED"},
+                    {"label": "raw", "value": "RAW"}
+                ],
+                "x-enum-labels": {
+                    "NONE": "none",
+                    "FORM_DATA": "form-data",
+                    "FORM_URLENCODED": "x-www-form-urlencoded",
+                    "RAW": "raw"
+                },
                 "x-label": "Body Type",
                 "x-widget": "select"
             },
@@ -1042,6 +1096,24 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "type": "object",
                 "x-label": "Request Body",
                 "x-widget": "textarea"
+            },
+
+            "files": {
+                "type": "array",
+                "items": {
+                    "type": "string"
+                },
+                "x-label": "File / Multimedia",
+                "x-widget": "multifile",
+                "description": "Select one or multiple images, PDFs, documents, or multimedia files for multipart upload."
+            },
+
+            "file_field_name": {
+                "type": "string",
+                "x-label": "File Field Name",
+                "x-widget": "text",
+                "default": "file",
+                "description": "Multipart form field name expected by the target API, for example file, image, avatar, or document."
             },
 
             "timeout": {
@@ -1065,22 +1137,40 @@ S3_CONNECTION_ACTIVITY = {
     "description": "Creates and validates an AWS S3 connection using AWS credentials and bucket configuration.",
     "version": "1.0",
     "executor_type": "temporal",
- 
+
     "input_schema": {
         "type": "object",
         "properties": {
-            "connection_id": {
-                "type": "integer",
-                "x-label": "S3 Connection",
-                "x-widget": "select",
-                "description": "Select stored S3 connection",
+            "bucket_name": {
+                "type": "string",
+                "x-label": "Bucket Name",
+                "description": "AWS S3 bucket name",
+            },
+            "region": {
+                "type": "string",
+                "x-label": "AWS Region",
+                "description": "AWS region where the S3 bucket is located",
+            },
+            "access_key_id": {
+                "type": "string",
+                "x-label": "Access Key ID",
+                "description": "AWS access key ID",
+            },
+            "secret_access_key": {
+                "type": "string",
+                "x-label": "Secret Access Key",
+                "x-widget": "password",
+                "description": "AWS secret access key",
             },
         },
         "required": [
-            "connection_id",
+            "bucket_name",
+            "region",
+            "access_key_id",
+            "secret_access_key",
         ],
     },
- 
+
     "output_schema": {
         "type": "object",
         "properties": {
@@ -1103,7 +1193,7 @@ S3_CONNECTION_ACTIVITY = {
             "region",
         ],
     },
- 
+
     "config_schema": None,
     "is_active": True,
     "created_by": None,
@@ -1118,44 +1208,44 @@ S3_UPLOAD_ACTIVITY = {
     "activity_key": "s3_upload",
     "activity_name": "S3 Upload",
     "category": "s3",
-    "description": "Uploads a file or content to an AWS S3 bucket.",
+    "description": "Uploads a file to an AWS S3 bucket.",
     "version": "1.0",
     "executor_type": "temporal",
- 
+
     "input_schema": {
         "type": "object",
         "properties": {
+            "file_path": {
+                "type": "string",
+                "x-label": "File Path",
+                "x-widget": "file",
+                "description": "Path to the local file to upload",
+            },
             "object_key": {
                 "type": "string",
                 "x-label": "Object Key",
                 "x-widget": "text",
-            },
-            "file_path": {
-                "type": "string",
-                "x-label": "File Path",
-                "x-widget": "text",
-            },
-            "content": {
-                "type": "string",
-                "x-label": "Content",
-                "x-widget": "textarea",
+                "description": "Destination key in S3",
             },
             "bucket_name": {
                 "type": "string",
                 "x-label": "Bucket Name",
                 "x-widget": "text",
+                "description": "AWS S3 bucket name (optional, overrides connection bucket)",
             },
             "content_type": {
                 "type": "string",
                 "x-label": "Content Type",
                 "x-widget": "text",
+                "description": "MIME type (optional, e.g. application/pdf, image/png)",
             },
         },
         "required": [
+            "file_path",
             "object_key",
         ],
     },
- 
+
     "output_schema": {
         "type": "object",
         "properties": {
@@ -1165,20 +1255,26 @@ S3_UPLOAD_ACTIVITY = {
             "object_key": {
                 "type": "string",
             },
+            "s3_uri": {
+                "type": "string",
+            },
+            "size_bytes": {
+                "type": "integer",
+            },
         },
         "required": [],
     },
- 
+
     "config_schema": None,
     "is_active": True,
     "created_by": None,
 }
- 
- 
+
+
 # ---------------------------------------------------------------------------
 # 3. S3 Download
 # ---------------------------------------------------------------------------
- 
+
 S3_DOWNLOAD_ACTIVITY = {
     "activity_key": "s3_download",
     "activity_name": "S3 Download",
@@ -1186,7 +1282,7 @@ S3_DOWNLOAD_ACTIVITY = {
     "description": "Downloads an object from an AWS S3 bucket to a local file path.",
     "version": "1.0",
     "executor_type": "temporal",
- 
+
     "input_schema": {
         "type": "object",
         "properties": {
@@ -1194,23 +1290,20 @@ S3_DOWNLOAD_ACTIVITY = {
                 "type": "string",
                 "x-label": "Object Key",
                 "x-widget": "text",
-            },
-            "dest_path": {
-                "type": "string",
-                "x-label": "Destination Path",
-                "x-widget": "text",
+                "description": "S3 object key to download",
             },
             "bucket_name": {
                 "type": "string",
                 "x-label": "Bucket Name",
                 "x-widget": "text",
+                "description": "AWS S3 bucket name (optional, overrides connection bucket)",
             },
         },
         "required": [
             "object_key",
         ],
     },
- 
+
     "output_schema": {
         "type": "object",
         "properties": {
@@ -1226,17 +1319,17 @@ S3_DOWNLOAD_ACTIVITY = {
         },
         "required": [],
     },
- 
+
     "config_schema": None,
     "is_active": True,
     "created_by": None,
 }
- 
- 
+
+
 # ---------------------------------------------------------------------------
 # 4. S3 List Objects
 # ---------------------------------------------------------------------------
- 
+
 S3_LIST_OBJECTS_ACTIVITY = {
     "activity_key": "s3_list_objects",
     "activity_name": "S3 List Objects",
@@ -1244,7 +1337,7 @@ S3_LIST_OBJECTS_ACTIVITY = {
     "description": "Lists objects available in an AWS S3 bucket.",
     "version": "1.0",
     "executor_type": "temporal",
- 
+
     "input_schema": {
         "type": "object",
         "properties": {
@@ -1253,22 +1346,18 @@ S3_LIST_OBJECTS_ACTIVITY = {
                 "x-label": "Prefix",
                 "x-widget": "text",
                 "default": "",
-            },
-            "max_keys": {
-                "type": "integer",
-                "x-label": "Maximum Keys",
-                "x-widget": "number",
-                "default": 100,
+                "description": "Filter objects by key prefix (optional)",
             },
             "bucket_name": {
                 "type": "string",
                 "x-label": "Bucket Name",
                 "x-widget": "text",
+                "description": "AWS S3 bucket name (optional, overrides connection bucket)",
             },
         },
         "required": [],
     },
- 
+
     "output_schema": {
         "type": "object",
         "properties": {
@@ -1290,17 +1379,17 @@ S3_LIST_OBJECTS_ACTIVITY = {
             "count",
         ],
     },
- 
+
     "config_schema": None,
     "is_active": True,
     "created_by": None,
 }
- 
- 
+
+
 # ---------------------------------------------------------------------------
 # 5. S3 Delete Object
 # ---------------------------------------------------------------------------
- 
+
 S3_DELETE_OBJECT_ACTIVITY = {
     "activity_key": "s3_delete_object",
     "activity_name": "S3 Delete Object",
@@ -1308,7 +1397,7 @@ S3_DELETE_OBJECT_ACTIVITY = {
     "description": "Deletes an object from an AWS S3 bucket.",
     "version": "1.0",
     "executor_type": "temporal",
- 
+
     "input_schema": {
         "type": "object",
         "properties": {
@@ -1316,18 +1405,20 @@ S3_DELETE_OBJECT_ACTIVITY = {
                 "type": "string",
                 "x-label": "Object Key",
                 "x-widget": "text",
+                "description": "S3 object key to delete",
             },
             "bucket_name": {
                 "type": "string",
                 "x-label": "Bucket Name",
                 "x-widget": "text",
+                "description": "AWS S3 bucket name (optional, overrides connection bucket)",
             },
         },
         "required": [
             "object_key",
         ],
     },
- 
+
     "output_schema": {
         "type": "object",
         "properties": {
@@ -1337,28 +1428,31 @@ S3_DELETE_OBJECT_ACTIVITY = {
             "object_key": {
                 "type": "string",
             },
+            "deleted": {
+                "type": "boolean",
+            },
         },
         "required": [],
     },
- 
+
     "config_schema": None,
     "is_active": True,
     "created_by": None,
 }
- 
- 
+
+
 # ---------------------------------------------------------------------------
 # 6. S3 Create Presigned URL
 # ---------------------------------------------------------------------------
- 
+
 S3_PRESIGNED_URL_ACTIVITY = {
     "activity_key": "s3_create_presigned_url",
-    "activity_name": "S3 Create Presigned URL",
+    "activity_name": "S3 Presigned URL",
     "category": "s3",
-    "description": "Generates a temporary presigned URL for downloading or uploading an S3 object.",
+    "description": "Generates a temporary presigned URL for downloading an S3 object.",
     "version": "1.0",
     "executor_type": "temporal",
- 
+
     "input_schema": {
         "type": "object",
         "properties": {
@@ -1366,34 +1460,27 @@ S3_PRESIGNED_URL_ACTIVITY = {
                 "type": "string",
                 "x-label": "Object Key",
                 "x-widget": "text",
+                "description": "S3 object key",
+            },
+            "bucket_name": {
+                "type": "string",
+                "x-label": "Bucket Name",
+                "x-widget": "text",
+                "description": "AWS S3 bucket name (optional, overrides connection bucket)",
             },
             "expires_in": {
                 "type": "integer",
                 "x-label": "Expires In (seconds)",
                 "x-widget": "number",
                 "default": 3600,
-            },
-            "client_method": {
-                "type": "string",
-                "enum": [
-                    "get_object",
-                    "put_object",
-                ],
-                "x-label": "Client Method",
-                "x-widget": "select",
-                "default": "get_object",
-            },
-            "bucket_name": {
-                "type": "string",
-                "x-label": "Bucket Name",
-                "x-widget": "text",
+                "description": "URL expiration time in seconds (default: 3600)",
             },
         },
         "required": [
             "object_key",
         ],
     },
- 
+
     "output_schema": {
         "type": "object",
         "properties": {
@@ -1410,33 +1497,30 @@ S3_PRESIGNED_URL_ACTIVITY = {
             "expires_in": {
                 "type": "integer",
             },
-            "client_method": {
-                "type": "string",
-            },
         },
         "required": [
             "presigned_url",
         ],
     },
- 
+
     "config_schema": None,
     "is_active": True,
     "created_by": None,
 }
- 
- 
+
+
 # ---------------------------------------------------------------------------
-# 7. S3 Get Object Metadata
+# 7. S3 Get Object
 # ---------------------------------------------------------------------------
- 
+
 S3_GET_OBJECT_ACTIVITY = {
     "activity_key": "s3_get_object",
-    "activity_name": "S3 Get Object Metadata",
+    "activity_name": "S3 Get Object",
     "category": "s3",
     "description": "Retrieves metadata and attributes of an object stored in an AWS S3 bucket.",
     "version": "1.0",
     "executor_type": "temporal",
- 
+
     "input_schema": {
         "type": "object",
         "properties": {
@@ -1444,21 +1528,29 @@ S3_GET_OBJECT_ACTIVITY = {
                 "type": "string",
                 "x-label": "Object Key",
                 "x-widget": "text",
+                "description": "S3 object key",
             },
             "bucket_name": {
                 "type": "string",
                 "x-label": "Bucket Name",
                 "x-widget": "text",
+                "description": "AWS S3 bucket name (optional, overrides connection bucket)",
             },
         },
         "required": [
             "object_key",
         ],
     },
- 
+
     "output_schema": {
         "type": "object",
         "properties": {
+            "bucket": {
+                "type": "string",
+            },
+            "object_key": {
+                "type": "string",
+            },
             "content_length": {
                 "type": "integer",
                 "x-label": "Content Length",
@@ -1482,17 +1574,17 @@ S3_GET_OBJECT_ACTIVITY = {
         },
         "required": [],
     },
- 
+
     "config_schema": None,
     "is_active": True,
     "created_by": None,
 }
- 
- 
+
+
 # ---------------------------------------------------------------------------
 # 8. S3 Copy Object
 # ---------------------------------------------------------------------------
- 
+
 S3_COPY_OBJECT_ACTIVITY = {
     "activity_key": "s3_copy_object",
     "activity_name": "S3 Copy Object",
@@ -1500,56 +1592,63 @@ S3_COPY_OBJECT_ACTIVITY = {
     "description": "Copies an object from one S3 location to another S3 location.",
     "version": "1.0",
     "executor_type": "temporal",
- 
+
     "input_schema": {
         "type": "object",
         "properties": {
-            "source_key": {
+            "source_object_key": {
                 "type": "string",
                 "x-label": "Source Object Key",
                 "x-widget": "text",
+                "description": "Source object key to copy from",
             },
-            "dest_key": {
+            "destination_object_key": {
                 "type": "string",
                 "x-label": "Destination Object Key",
                 "x-widget": "text",
+                "description": "Destination object key to copy to",
             },
-            "source_bucket": {
+            "source_bucket_name": {
                 "type": "string",
-                "x-label": "Source Bucket",
+                "x-label": "Source Bucket Name",
                 "x-widget": "text",
+                "description": "Source bucket name (optional, overrides connection bucket)",
             },
-            "dest_bucket": {
+            "destination_bucket_name": {
                 "type": "string",
-                "x-label": "Destination Bucket",
+                "x-label": "Destination Bucket Name",
                 "x-widget": "text",
+                "description": "Destination bucket name (optional, overrides connection bucket)",
             },
         },
         "required": [
-            "source_key",
-            "dest_key",
+            "source_object_key",
+            "destination_object_key",
         ],
     },
- 
+
     "output_schema": {
         "type": "object",
         "properties": {
-            "source_bucket": {
+            "source_bucket_name": {
                 "type": "string",
             },
-            "source_key": {
+            "source_object_key": {
                 "type": "string",
             },
-            "dest_bucket": {
+            "destination_bucket_name": {
                 "type": "string",
             },
-            "dest_key": {
+            "destination_object_key": {
                 "type": "string",
+            },
+            "copied": {
+                "type": "boolean",
             },
         },
         "required": [],
     },
- 
+
     "config_schema": None,
     "is_active": True,
     "created_by": None,
@@ -1683,20 +1782,7 @@ BROWSER_NAVIGATE_ACTIVITY = {
 
     "input_schema": {
         "type": "object",
-        "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": (
-                    "Browser Session ID"
-                ),
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by "
-                    "browser_open. Supports workflow "
-                    "references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
+        "properties": {           
 
             "url": {
                 "type": "string",
@@ -1732,7 +1818,6 @@ BROWSER_NAVIGATE_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
             "url",
         ],
 
@@ -1796,17 +1881,6 @@ BROWSER_CLICK_ACTIVITY = {
 
         "properties": {
 
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open. "
-                    "Supports references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
-
             "selector": {
                 "type": "string",
                 "x-label": "Selector",
@@ -1865,7 +1939,6 @@ BROWSER_CLICK_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
             "selector",
         ],
 
@@ -1931,17 +2004,6 @@ BROWSER_TYPE_ACTIVITY = {
 
         "properties": {
 
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open. "
-                    "Supports references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
-
             "selector": {
                 "type": "string",
                 "x-label": "Selector",
@@ -1989,7 +2051,6 @@ BROWSER_TYPE_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
             "selector",
             "text",
         ],
@@ -2115,34 +2176,7 @@ SPLIT_PDF_ACTIVITY = {
     "created_by": None,
 }
 
-ROTATE_PDF_ACTIVITY = {
-    "activity_key": "rotate_pdf",
-    "activity_name": "Rotate PDF",
-    "category": "pdf",
-    "description": "Rotate all or specific pages of a PDF by 90, 180, or 270 degrees.",
-    "version": "1.0",
-    "executor_type": "temporal",
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
-            "angle": {"type": "integer", "enum": [90, 180, 270], "x-label": "Angle", "x-widget": "select"},
-            "pages": {"type": "string", "x-label": "Pages ('all' or array of numbers)", "x-widget": "text"},
-            "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
-        },
-        "required": ["file", "angle"],
-    },
-    "output_schema": {
-        "type": "object",
-        "properties": {
-            "status": {"type": "string"},
-            "file": {"type": "string"},
-        },
-    },
-    "config_schema": None,
-    "is_active": True,
-    "created_by": None,
-}
+
 
 DELETE_PAGES_ACTIVITY = {
     "activity_key": "delete_pages",
@@ -2631,16 +2665,6 @@ BROWSER_FIND_ELEMENT_ACTIVITY = {
     "input_schema": {
         "type": "object",
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open. "
-                    "Supports references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
 
             "target": {
                 "type": "object",
@@ -2718,7 +2742,7 @@ BROWSER_FIND_ELEMENT_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
             "target",
         ],
 
@@ -2853,17 +2877,6 @@ BROWSER_DOUBLE_CLICK_ACTIVITY = {
 
         "properties": {
 
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open. "
-                    "Supports references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
-
             "selector": {
                 "type": "string",
                 "x-label": "Selector",
@@ -2914,7 +2927,7 @@ BROWSER_DOUBLE_CLICK_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
             "selector",
         ],
 
@@ -2986,17 +2999,6 @@ BROWSER_CLEAR_TEXT_ACTIVITY = {
 
         "properties": {
 
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open. "
-                    "Supports references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
-
             "selector": {
                 "type": "string",
                 "x-label": "Selector",
@@ -3023,7 +3025,7 @@ BROWSER_CLEAR_TEXT_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
             "selector",
         ],
 
@@ -3086,18 +3088,6 @@ BROWSER_GET_TEXT_ACTIVITY = {
         "type": "object",
 
         "properties": {
-
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open. "
-                    "Supports references such as "
-                    "{{open_browser_1.data.session_id}}."
-                ),
-            },
-
             "selector": {
                 "type": "string",
                 "x-label": "Selector",
@@ -3124,7 +3114,7 @@ BROWSER_GET_TEXT_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
             "selector",
         ],
 
@@ -3197,14 +3187,7 @@ BROWSER_UPLOAD_FILE_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open."
-                ),
-            },
+            
 
             "selector": {
                 "type": "string",
@@ -3219,7 +3202,7 @@ BROWSER_UPLOAD_FILE_ACTIVITY = {
             "file_path": {
                 "type": "string",
                 "x-label": "File Path",
-                "x-widget": "text",
+                "x-widget": "file",
                 "description": (
                     "Absolute path of the file available "
                     "inside the Temporal worker."
@@ -3236,7 +3219,7 @@ BROWSER_UPLOAD_FILE_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
             "selector",
             "file_path",
         ],
@@ -3312,14 +3295,7 @@ BROWSER_DOWNLOAD_FILE_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open."
-                ),
-            },
+            
 
             "selector": {
                 "type": "string",
@@ -3351,7 +3327,7 @@ BROWSER_DOWNLOAD_FILE_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
             "selector",
             "file_path",
         ],
@@ -3431,14 +3407,7 @@ BROWSER_SCREENSHOT_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open."
-                ),
-            },
+            
 
             "screenshot_type": {
                 "type": "string",
@@ -3491,7 +3460,7 @@ BROWSER_SCREENSHOT_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
             "file_path",
         ],
 
@@ -3576,14 +3545,7 @@ BROWSER_HOVER_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open."
-                ),
-            },
+            
 
             "selector": {
                 "type": "string",
@@ -3618,7 +3580,7 @@ BROWSER_HOVER_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
             "selector",
         ],
 
@@ -3684,14 +3646,7 @@ BROWSER_SCROLL_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open."
-                ),
-            },
+            
 
             "mode": {
                 "type": "string",
@@ -3754,7 +3709,7 @@ BROWSER_SCROLL_ACTIVITY = {
         },
 
         "required": [
-            "session_id"
+            
         ],
 
         "additionalProperties": False,
@@ -3834,15 +3789,7 @@ BROWSER_REFRESH_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open."
-                ),
-            },
-
+            
             "wait_until": {
                 "type": "string",
                 "enum": [
@@ -3867,7 +3814,7 @@ BROWSER_REFRESH_ACTIVITY = {
         },
 
         "required": [
-            "session_id"
+            
         ],
 
         "additionalProperties": False,
@@ -3935,14 +3882,7 @@ BROWSER_BACK_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open."
-                ),
-            },
+            
 
             "wait_until": {
                 "type": "string",
@@ -3971,7 +3911,7 @@ BROWSER_BACK_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
         ],
 
         "additionalProperties": False,
@@ -4044,14 +3984,7 @@ BROWSER_FORWARD_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            "session_id": {
-                "type": "string",
-                "x-label": "Browser Session ID",
-                "x-widget": "text",
-                "description": (
-                    "Session ID returned by browser_open."
-                ),
-            },
+            
 
             "wait_until": {
                 "type": "string",
@@ -4080,7 +4013,7 @@ BROWSER_FORWARD_ACTIVITY = {
         },
 
         "required": [
-            "session_id",
+            
         ],
 
         "additionalProperties": False,
@@ -4138,6 +4071,480 @@ BROWSER_FORWARD_ACTIVITY = {
     "created_by": None,
 }
 
+BROWSER_GET_ATTRIBUTE_ACTIVITY = {
+    "activity_key": "browser_get_attribute",
+    "activity_name": "Get Attribute",
+    "category": "browser",
+    "description": (
+        "Gets the value of an HTML attribute from an element "
+        "in an existing browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "x-runtime-injected-fields": ["session_id"],
+
+        "properties": {
+            "selector": {
+                "type": "string",
+                "x-label": "Selector",
+                "x-widget": "text",
+                "description": (
+                    "Playwright selector for the element whose "
+                    "attribute should be retrieved."
+                ),
+            },
+
+            "attribute": {
+                "type": "string",
+                "x-label": "Attribute",
+                "x-widget": "text",
+                "description": (
+                    "HTML attribute name to retrieve, for example "
+                    "href, value, class, id, title, or data-*"
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+                "description": (
+                    "Optional activity-specific timeout. If omitted, "
+                    "the browser session default timeout is used."
+                ),
+            },
+        },
+
+        "required": [
+            "selector",
+            "attribute",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "attribute": {
+                "type": "string",
+            },
+
+            "value": {
+                "type": [
+                    "string",
+                    "null",
+                ],
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "ATTRIBUTE_RETRIEVED",
+                ],
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "attribute",
+            "value",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BROWSER_SET_ATTRIBUTE_ACTIVITY = {
+    "activity_key": "browser_set_attribute",
+    "activity_name": "Set Attribute",
+    "category": "browser",
+    "description": (
+        "Sets the value of an HTML attribute on an element "
+        "in an existing browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "x-runtime-injected-fields": ["session_id"],
+
+        "properties": {
+            "selector": {
+                "type": "string",
+                "x-label": "Selector",
+                "x-widget": "text",
+                "description": (
+                    "Playwright selector for the element whose "
+                    "attribute should be changed."
+                ),
+            },
+
+            "attribute": {
+                "type": "string",
+                "x-label": "Attribute",
+                "x-widget": "text",
+                "description": (
+                    "HTML attribute name to set, for example "
+                    "href, value, class, id, title, or data-*"
+                ),
+            },
+
+            "value": {
+                "type": "string",
+                "x-label": "Value",
+                "x-widget": "text",
+                "description": (
+                    "New value for the HTML attribute."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+                "description": (
+                    "Optional activity-specific timeout. If omitted, "
+                    "the browser session default timeout is used."
+                ),
+            },
+        },
+
+        "required": [
+            "selector",
+            "attribute",
+            "value",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "attribute": {
+                "type": "string",
+            },
+
+            "value": {
+                "type": [
+                    "string",
+                    "null",
+                ],
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "ATTRIBUTE_SET",
+                ],
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "attribute",
+            "value",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BROWSER_SELECT_DROPDOWN_ACTIVITY = {
+    "activity_key": "browser_select_dropdown",
+    "activity_name": "Select Dropdown",
+    "category": "browser",
+    "description": (
+        "Selects an option from a native HTML select element "
+        "in an existing browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "x-runtime-injected-fields": ["session_id"],
+
+        "properties": {
+            "selector": {
+                "type": "string",
+                "x-label": "Dropdown Selector",
+                "x-widget": "text",
+                "description": (
+                    "Playwright selector for the HTML select element. "
+                    "Example: #country"
+                ),
+            },
+
+            "select_by": {
+                "type": "string",
+                "enum": [
+                    "value",
+                    "label",
+                    "index",
+                ],
+                "default": "value",
+                "x-label": "Select By",
+                "x-widget": "select",
+            },
+
+            "option": {
+                "type": "string",
+                "x-label": "Option",
+                "x-widget": "text",
+                "description": (
+                    "Option value or visible label. "
+                    "Required when Select By is value or label."
+                ),
+            },
+
+            "index": {
+                "type": "integer",
+                "minimum": 0,
+                "x-label": "Option Index",
+                "x-widget": "number",
+                "description": (
+                    "Zero-based option index. "
+                    "Required when Select By is index."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "default": 30000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+            },
+        },
+
+        "required": [
+            "selector",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+            "selector": {
+                "type": "string",
+            },
+            "select_by": {
+                "type": "string",
+            },
+            "option": {
+                "type": [
+                    "string",
+                    "null",
+                ],
+            },
+            "index": {
+                "type": [
+                    "integer",
+                    "null",
+                ],
+            },
+            "selected_values": {
+                "type": "array",
+                "items": {
+                    "type": "string",
+                },
+            },
+            "selected_labels": {
+                "type": "array",
+                "items": {
+                    "type": "string",
+                },
+            },
+            "status": {
+                "type": "string",
+                "enum": [
+                    "DROPDOWN_SELECTED",
+                ],
+            },
+            "url": {
+                "type": "string",
+            },
+            "title": {
+                "type": "string",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "select_by",
+            "selected_values",
+            "selected_labels",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BROWSER_CHECK_CHECKBOX_ACTIVITY = {
+    "activity_key": "browser_check_checkbox",
+    "activity_name": "Check Checkbox",
+    "category": "browser",
+    "description": (
+        "Checks a checkbox in an existing browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "x-runtime-injected-fields": ["session_id"],
+
+        "properties": {
+            "selector": {
+                "type": "string",
+                "x-label": "Checkbox Selector",
+                "x-widget": "text",
+                "description": (
+                    "Playwright selector for the checkbox. "
+                    "Example: #terms or input[type='checkbox']"
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "default": 30000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+            },
+
+            "force": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Force Check",
+                "x-widget": "switch",
+                "description": (
+                    "Force the checkbox operation when normal "
+                    "actionability checks prevent it."
+                ),
+            },
+        },
+
+        "required": [
+            "selector",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "checked": {
+                "type": "boolean",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "CHECKED",
+                ],
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+
+            "force": {
+                "type": "boolean",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "checked",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
 
 ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTIVITY, EMAIL_REPLY_ACTIVITY, EMAIL_FORWARD_ACTIVITY, EMAIL_MOVE_ACTIVITY, EMAIL_DELETE_ACTIVITY, EMAIL_MARK_READ_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
     S3_UPLOAD_ACTIVITY,
@@ -4152,11 +4559,11 @@ ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTI
     BROWSER_TYPE_ACTIVITY, BROWSER_FIND_ELEMENT_ACTIVITY, BROWSER_DOUBLE_CLICK_ACTIVITY,
     BROWSER_CLEAR_TEXT_ACTIVITY, BROWSER_GET_TEXT_ACTIVITY, BROWSER_UPLOAD_FILE_ACTIVITY, BROWSER_DOWNLOAD_FILE_ACTIVITY,
     BROWSER_SCREENSHOT_ACTIVITY, BROWSER_HOVER_ACTIVITY, BROWSER_SCROLL_ACTIVITY, BROWSER_REFRESH_ACTIVITY, BROWSER_BACK_ACTIVITY,
-    BROWSER_FORWARD_ACTIVITY,
+    BROWSER_FORWARD_ACTIVITY, BROWSER_GET_ATTRIBUTE_ACTIVITY, BROWSER_SET_ATTRIBUTE_ACTIVITY, BROWSER_SELECT_DROPDOWN_ACTIVITY,
+    BROWSER_CHECK_CHECKBOX_ACTIVITY,
     #PDF activties
     MERGE_PDF_ACTIVITY,
         SPLIT_PDF_ACTIVITY,
-        ROTATE_PDF_ACTIVITY,
         DELETE_PAGES_ACTIVITY,
         ADD_PAGES_ACTIVITY,
         COMPRESS_PDF_ACTIVITY,
@@ -4215,3 +4622,4 @@ async def seed() -> None:
 
 if __name__ == "__main__":
     asyncio.run(seed())
+    print('hello Arif')

@@ -240,6 +240,10 @@ def s3_copy_object(
         Key=dest_key,
     )
     return {
+        "source_bucket_name": source_bucket,
+        "source_object_key": source_key,
+        "destination_bucket_name": dest_bucket,
+        "destination_object_key": dest_key,
         "source_bucket": source_bucket,
         "source_key": source_key,
         "dest_bucket": dest_bucket,
