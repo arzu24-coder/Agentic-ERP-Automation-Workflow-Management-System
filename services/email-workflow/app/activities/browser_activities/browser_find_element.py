@@ -12,68 +12,16 @@ from app.services.browser.selector import (
     is_visible,
     resolve_locator,
 )
+from app.utils.input_normalizer import (
+    normalize_bool,
+    normalize_session_id,
+    normalize_timeout,
+)
 
-
-MIN_TIMEOUT_MS = 1_000
-MAX_TIMEOUT_MS = 300_000
 
 DEFAULT_TIMEOUT_MS = 30_000
-
-
-def _as_int(
-    value: Any,
-    *,
-    field_name: str,
-) -> int:
-    if isinstance(value, bool):
-        raise ValueError(
-            f"{field_name} must be an integer"
-        )
-
-    try:
-        return int(value)
-
-    except (TypeError, ValueError) as exc:
-        raise ValueError(
-            f"{field_name} must be an integer"
-        ) from exc
-
-
-def _as_bool(
-    value: Any,
-    *,
-    field_name: str,
-) -> bool:
-    if isinstance(value, bool):
-        return value
-
-    if isinstance(value, int) and value in (0, 1):
-        return bool(value)
-
-    if isinstance(value, str):
-        normalized = value.strip().lower()
-
-        if normalized in {
-            "true",
-            "1",
-            "yes",
-            "y",
-            "on",
-        }:
-            return True
-
-        if normalized in {
-            "false",
-            "0",
-            "no",
-            "n",
-            "off",
-        }:
-            return False
-
-    raise ValueError(
-        f"{field_name} must be a boolean"
-    )
+DEFAULT_STRICT = False
+DEFAULT_REQUIRE_VISIBLE = False
 
 
 class BrowserFindElementActivity(BaseActivity):
@@ -151,33 +99,19 @@ class BrowserFindElementActivity(BaseActivity):
             # Session ID
             # -------------------------------------------------
 
-            session_id = payload.get(
-                "session_id"
+            session_id = normalize_session_id(
+                payload.get("session_id")
             )
-
-            if (
-                not isinstance(session_id, str)
-                or not session_id.strip()
-            ):
-                raise ValueError(
-                    "session_id is required. "
-                    "Use the session_id returned by "
-                    "browser_open."
-                )
 
             # -------------------------------------------------
             # Target
             # -------------------------------------------------
 
-            target = payload.get(
-                "target"
-            )
+            target = payload.get("target")
 
             # Backward/simple selector support
             if target is None:
-                selector = payload.get(
-                    "selector"
-                )
+                selector = payload.get("selector")
 
                 if selector is not None:
                     target = selector
@@ -191,47 +125,35 @@ class BrowserFindElementActivity(BaseActivity):
 
             # -------------------------------------------------
             # Timeout
+            #
+            # Existing default = 30000.
+            # Preserve it.
             # -------------------------------------------------
 
-            timeout_ms = _as_int(
-                payload.get(
-                    "timeout",
-                    DEFAULT_TIMEOUT_MS,
-                ),
+            timeout_ms = normalize_timeout(
+                payload.get("timeout"),
                 field_name="timeout",
+                default=DEFAULT_TIMEOUT_MS,
             )
-
-            if (
-                timeout_ms < MIN_TIMEOUT_MS
-                or timeout_ms > MAX_TIMEOUT_MS
-            ):
-                raise ValueError(
-                    "timeout must be between "
-                    "1000 and 300000 milliseconds"
-                )
 
             # -------------------------------------------------
             # Strict mode
             # -------------------------------------------------
 
-            strict = _as_bool(
-                payload.get(
-                    "strict",
-                    False,
-                ),
+            strict = normalize_bool(
+                payload.get("strict"),
                 field_name="strict",
+                default=DEFAULT_STRICT,
             )
 
             # -------------------------------------------------
             # Visibility
             # -------------------------------------------------
 
-            require_visible = _as_bool(
-                payload.get(
-                    "require_visible",
-                    False,
-                ),
+            require_visible = normalize_bool(
+                payload.get("require_visible"),
                 field_name="require_visible",
+                default=DEFAULT_REQUIRE_VISIBLE,
             )
 
             # -------------------------------------------------
@@ -244,7 +166,7 @@ class BrowserFindElementActivity(BaseActivity):
 
             session = (
                 browser_session_manager.get_session(
-                    session_id.strip(),
+                    session_id,
                     execution_id=execution_id,
                 )
             )
@@ -316,9 +238,7 @@ class BrowserFindElementActivity(BaseActivity):
             return build_result(
                 True,
                 data={
-                    "session_id": (
-                        session.session_id
-                    ),
+                    "session_id": session.session_id,
                     "target": target,
                     "matched_count": count,
                     "element": metadata,

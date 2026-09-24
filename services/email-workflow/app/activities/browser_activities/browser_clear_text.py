@@ -11,48 +11,11 @@ from typing import Any
 
 from app.activities.base import BaseActivity, build_result
 from app.services.browser import browser_session_manager
-
-
-MIN_TIMEOUT_MS = 1_000
-MAX_TIMEOUT_MS = 300_000
-
-
-def _as_int(
-    value: Any,
-    *,
-    field_name: str,
-) -> int:
-    """Convert a value to an integer."""
-
-    if isinstance(value, bool):
-        raise ValueError(
-            f"{field_name} must be an integer"
-        )
-
-    try:
-        return int(value)
-
-    except (TypeError, ValueError) as exc:
-        raise ValueError(
-            f"{field_name} must be an integer"
-        ) from exc
-
-
-def _validate_selector(
-    value: Any,
-) -> str:
-    """Validate the target selector."""
-
-    if (
-        not isinstance(value, str)
-        or not value.strip()
-    ):
-        raise ValueError(
-            "selector is required and must be "
-            "a non-empty string"
-        )
-
-    return value.strip()
+from app.utils.input_normalizer import (
+    normalize_selector,
+    normalize_session_id,
+    normalize_timeout,
+)
 
 
 class BrowserClearTextActivity(BaseActivity):
@@ -98,55 +61,30 @@ class BrowserClearTextActivity(BaseActivity):
             # Session ID
             # -------------------------------------------------
 
-            session_id = payload.get(
-                "session_id"
+            session_id = normalize_session_id(
+                payload.get("session_id")
             )
-
-            if (
-                not isinstance(session_id, str)
-                or not session_id.strip()
-            ):
-                raise ValueError(
-                    "session_id is required. "
-                    "Use the session_id returned "
-                    "by browser_open."
-                )
-
-            session_id = session_id.strip()
 
             # -------------------------------------------------
             # Selector
             # -------------------------------------------------
 
-            selector = _validate_selector(
+            selector = normalize_selector(
                 payload.get("selector")
             )
 
             # -------------------------------------------------
             # Timeout
+            #
+            # No default in seed.
+            # If omitted, browser session default is used.
             # -------------------------------------------------
 
-            timeout_value = payload.get(
-                "timeout"
+            timeout_ms = normalize_timeout(
+                payload.get("timeout"),
+                field_name="timeout",
+                default=None,
             )
-
-            timeout_ms: int | None = None
-
-            if timeout_value is not None:
-
-                timeout_ms = _as_int(
-                    timeout_value,
-                    field_name="timeout",
-                )
-
-                if (
-                    timeout_ms < MIN_TIMEOUT_MS
-                    or timeout_ms > MAX_TIMEOUT_MS
-                ):
-                    raise ValueError(
-                        "timeout must be between "
-                        "1000 and 300000 milliseconds"
-                    )
 
             # -------------------------------------------------
             # Execution ownership

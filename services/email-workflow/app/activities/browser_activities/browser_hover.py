@@ -6,85 +6,12 @@ from typing import Any
 
 from app.activities.base import BaseActivity, build_result
 from app.services.browser import browser_session_manager
-
-
-MIN_TIMEOUT_MS = 1_000
-MAX_TIMEOUT_MS = 300_000
-
-
-def _as_int(
-    value: Any,
-    *,
-    field_name: str,
-) -> int:
-    if isinstance(value, bool):
-        raise ValueError(
-            f"{field_name} must be an integer"
-        )
-
-    try:
-        return int(value)
-
-    except (TypeError, ValueError) as exc:
-        raise ValueError(
-            f"{field_name} must be an integer"
-        ) from exc
-
-
-def _as_bool(
-    value: Any,
-    *,
-    field_name: str,
-) -> bool:
-    if isinstance(value, bool):
-        return value
-
-    if isinstance(value, int) and value in (
-        0,
-        1,
-    ):
-        return bool(value)
-
-    if isinstance(value, str):
-
-        normalized = value.strip().lower()
-
-        if normalized in {
-            "true",
-            "1",
-            "yes",
-            "y",
-            "on",
-        }:
-            return True
-
-        if normalized in {
-            "false",
-            "0",
-            "no",
-            "n",
-            "off",
-        }:
-            return False
-
-    raise ValueError(
-        f"{field_name} must be a boolean"
-    )
-
-
-def _validate_selector(
-    value: Any,
-) -> str:
-    if (
-        not isinstance(value, str)
-        or not value.strip()
-    ):
-        raise ValueError(
-            "selector is required and must be "
-            "a non-empty string"
-        )
-
-    return value.strip()
+from app.utils.input_normalizer import (
+    normalize_bool,
+    normalize_required_string,
+    normalize_session_id,
+    normalize_timeout,
+)
 
 
 class BrowserHoverActivity(BaseActivity):
@@ -119,71 +46,46 @@ class BrowserHoverActivity(BaseActivity):
         }
 
         try:
-
             # -------------------------------------------------
             # Session ID
             # -------------------------------------------------
 
-            session_id = payload.get(
-                "session_id"
+            session_id = normalize_session_id(
+                payload.get("session_id")
             )
-
-            if (
-                not isinstance(session_id, str)
-                or not session_id.strip()
-            ):
-                raise ValueError(
-                    "session_id is required. "
-                    "Use the session_id returned "
-                    "by browser_open."
-                )
-
-            session_id = session_id.strip()
 
             # -------------------------------------------------
             # Selector
             # -------------------------------------------------
 
-            selector = _validate_selector(
-                payload.get("selector")
+            selector = normalize_required_string(
+                payload.get("selector"),
+                field_name="selector",
             )
 
             # -------------------------------------------------
             # Timeout
+            #
+            # Existing default = None.
+            # Preserve existing behavior.
             # -------------------------------------------------
 
-            timeout_value = payload.get(
-                "timeout"
+            timeout_ms = normalize_timeout(
+                payload.get("timeout"),
+                field_name="timeout",
+                default=None,
             )
-
-            timeout_ms: int | None = None
-
-            if timeout_value is not None:
-
-                timeout_ms = _as_int(
-                    timeout_value,
-                    field_name="timeout",
-                )
-
-                if (
-                    timeout_ms < MIN_TIMEOUT_MS
-                    or timeout_ms > MAX_TIMEOUT_MS
-                ):
-                    raise ValueError(
-                        "timeout must be between "
-                        "1000 and 300000 milliseconds"
-                    )
 
             # -------------------------------------------------
             # Force
+            #
+            # Existing default = False.
             # -------------------------------------------------
 
-            force = _as_bool(
-                payload.get(
-                    "force",
-                    False,
-                ),
+            force = normalize_bool(
+                payload.get("force"),
                 field_name="force",
+                default=False,
             )
 
             # -------------------------------------------------
@@ -205,9 +107,11 @@ class BrowserHoverActivity(BaseActivity):
             # Locate element
             # -------------------------------------------------
 
-            locator = session.page.locator(
-                selector
-            ).first
+            locator = (
+                session.page
+                .locator(selector)
+                .first
+            )
 
             # -------------------------------------------------
             # Hover
@@ -218,9 +122,7 @@ class BrowserHoverActivity(BaseActivity):
             }
 
             if timeout_ms is not None:
-                hover_kwargs[
-                    "timeout"
-                ] = timeout_ms
+                hover_kwargs["timeout"] = timeout_ms
 
             await locator.hover(
                 **hover_kwargs
@@ -237,7 +139,9 @@ class BrowserHoverActivity(BaseActivity):
                     "selector": selector,
                     "force": force,
                     "url": session.page.url,
-                    "title": await session.page.title(),
+                    "title": (
+                        await session.page.title()
+                    ),
                     "status": "HOVERED",
                 },
                 activity_key=self.activity_key,
@@ -248,7 +152,8 @@ class BrowserHoverActivity(BaseActivity):
             return build_result(
                 False,
                 error=(
-                    f"Failed to hover over element: {exc}"
+                    f"Failed to hover over element: "
+                    f"{exc}"
                 ),
                 activity_key=self.activity_key,
             )

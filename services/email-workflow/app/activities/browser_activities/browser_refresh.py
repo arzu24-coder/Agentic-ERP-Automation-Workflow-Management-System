@@ -6,57 +6,13 @@ from typing import Any
 
 from app.activities.base import BaseActivity, build_result
 from app.services.browser import browser_session_manager
+from app.utils.input_normalizer import (
+    normalize_session_id,
+    normalize_timeout,
+    normalize_wait_until,
+)
 
-
-MIN_TIMEOUT_MS = 1_000
-MAX_TIMEOUT_MS = 300_000
-
-SUPPORTED_WAIT_UNTIL = {
-    "commit",
-    "domcontentloaded",
-    "load",
-    "networkidle",
-}
-
-
-def _as_int(
-    value: Any,
-    *,
-    field_name: str,
-) -> int:
-    if isinstance(value, bool):
-        raise ValueError(
-            f"{field_name} must be an integer"
-        )
-
-    try:
-        return int(value)
-
-    except (TypeError, ValueError) as exc:
-        raise ValueError(
-            f"{field_name} must be an integer"
-        ) from exc
-
-
-def _validate_wait_until(
-    value: Any,
-) -> str:
-    if not isinstance(value, str):
-        raise ValueError(
-            "wait_until must be a string"
-        )
-
-    wait_until = value.strip().lower()
-
-    if wait_until not in SUPPORTED_WAIT_UNTIL:
-        raise ValueError(
-            "wait_until must be one of: "
-            + ", ".join(
-                sorted(SUPPORTED_WAIT_UNTIL)
-            )
-        )
-
-    return wait_until
+DEFAULT_WAIT_UNTIL = "load"
 
 
 class BrowserRefreshActivity(BaseActivity):
@@ -91,58 +47,32 @@ class BrowserRefreshActivity(BaseActivity):
             # Session ID
             # -------------------------------------------------
 
-            session_id = payload.get(
-                "session_id"
+            session_id = normalize_session_id(
+                payload.get("session_id")
             )
-
-            if (
-                not isinstance(session_id, str)
-                or not session_id.strip()
-            ):
-                raise ValueError(
-                    "session_id is required. "
-                    "Use the session_id returned "
-                    "by browser_open."
-                )
-
-            session_id = session_id.strip()
 
             # -------------------------------------------------
             # Wait Until
             # -------------------------------------------------
 
-            wait_until = _validate_wait_until(
-                payload.get(
-                    "wait_until",
-                    "load",
-                )
+            wait_until = normalize_wait_until(
+                payload.get("wait_until"),
+                field_name="wait_until",
+                default=DEFAULT_WAIT_UNTIL,
             )
 
             # -------------------------------------------------
             # Timeout
+            #
+            # No activity-level default.
+            # If omitted, browser/session default is used.
             # -------------------------------------------------
 
-            timeout_value = payload.get(
-                "timeout"
+            timeout_ms = normalize_timeout(
+                payload.get("timeout"),
+                field_name="timeout",
+                default=None,
             )
-
-            timeout_ms: int | None = None
-
-            if timeout_value is not None:
-
-                timeout_ms = _as_int(
-                    timeout_value,
-                    field_name="timeout",
-                )
-
-                if (
-                    timeout_ms < MIN_TIMEOUT_MS
-                    or timeout_ms > MAX_TIMEOUT_MS
-                ):
-                    raise ValueError(
-                        "timeout must be between "
-                        "1000 and 300000 milliseconds"
-                    )
 
             # -------------------------------------------------
             # Execution ownership
@@ -151,6 +81,10 @@ class BrowserRefreshActivity(BaseActivity):
             execution_id = context.get(
                 "__execution_id"
             )
+
+            # -------------------------------------------------
+            # Get browser session
+            # -------------------------------------------------
 
             session = (
                 browser_session_manager.get_session(
@@ -163,22 +97,16 @@ class BrowserRefreshActivity(BaseActivity):
             # Refresh page
             # -------------------------------------------------
 
-            if timeout_ms is None:
+            reload_kwargs: dict[str, Any] = {
+                "wait_until": wait_until,
+            }
 
-                response = (
-                    await session.page.reload(
-                        wait_until=wait_until,
-                    )
-                )
+            if timeout_ms is not None:
+                reload_kwargs["timeout"] = timeout_ms
 
-            else:
-
-                response = (
-                    await session.page.reload(
-                        wait_until=wait_until,
-                        timeout=timeout_ms,
-                    )
-                )
+            response = await session.page.reload(
+                **reload_kwargs
+            )
 
             # -------------------------------------------------
             # Result information
@@ -193,6 +121,10 @@ class BrowserRefreshActivity(BaseActivity):
                 if response is not None
                 else None
             )
+
+            # -------------------------------------------------
+            # Result
+            # -------------------------------------------------
 
             return build_result(
                 True,

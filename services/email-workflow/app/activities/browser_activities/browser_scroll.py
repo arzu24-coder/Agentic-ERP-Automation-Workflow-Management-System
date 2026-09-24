@@ -6,10 +6,14 @@ from typing import Any
 
 from app.activities.base import BaseActivity, build_result
 from app.services.browser import browser_session_manager
+from app.utils.input_normalizer import (
+    normalize_int,
+    normalize_required_string,
+    normalize_selector,
+    normalize_session_id,
+    normalize_timeout,
+)
 
-
-MIN_TIMEOUT_MS = 1_000
-MAX_TIMEOUT_MS = 300_000
 
 MIN_SCROLL_AMOUNT = 1
 
@@ -25,41 +29,9 @@ SUPPORTED_MODES = {
     "element",
 }
 
-
-def _as_int(
-    value: Any,
-    *,
-    field_name: str,
-) -> int:
-    if isinstance(value, bool):
-        raise ValueError(
-            f"{field_name} must be an integer"
-        )
-
-    try:
-        return int(value)
-
-    except (TypeError, ValueError) as exc:
-        raise ValueError(
-            f"{field_name} must be an integer"
-        ) from exc
-
-
-def _validate_required_string(
-    value: Any,
-    *,
-    field_name: str,
-) -> str:
-    if (
-        not isinstance(value, str)
-        or not value.strip()
-    ):
-        raise ValueError(
-            f"{field_name} is required and must be "
-            "a non-empty string"
-        )
-
-    return value.strip()
+DEFAULT_MODE = "pixels"
+DEFAULT_DIRECTION = "down"
+DEFAULT_AMOUNT = 500
 
 
 class BrowserScrollActivity(BaseActivity):
@@ -103,26 +75,18 @@ class BrowserScrollActivity(BaseActivity):
             # Session ID
             # -------------------------------------------------
 
-            session_id = _validate_required_string(
-                payload.get("session_id"),
-                field_name="session_id",
+            session_id = normalize_session_id(
+                payload.get("session_id")
             )
 
             # -------------------------------------------------
             # Mode
             # -------------------------------------------------
 
-            mode = payload.get(
-                "mode",
-                "pixels",
-            )
-
-            if not isinstance(mode, str):
-                raise ValueError(
-                    "mode must be a string"
-                )
-
-            mode = mode.strip().lower()
+            mode = normalize_required_string(
+                payload.get("mode", DEFAULT_MODE),
+                field_name="mode",
+            ).lower()
 
             if mode not in SUPPORTED_MODES:
                 raise ValueError(
@@ -132,29 +96,16 @@ class BrowserScrollActivity(BaseActivity):
 
             # -------------------------------------------------
             # Timeout
+            #
+            # No activity-level default.
+            # If omitted, browser/session default is used.
             # -------------------------------------------------
 
-            timeout_value = payload.get(
-                "timeout"
+            timeout_ms = normalize_timeout(
+                payload.get("timeout"),
+                field_name="timeout",
+                default=None,
             )
-
-            timeout_ms: int | None = None
-
-            if timeout_value is not None:
-
-                timeout_ms = _as_int(
-                    timeout_value,
-                    field_name="timeout",
-                )
-
-                if (
-                    timeout_ms < MIN_TIMEOUT_MS
-                    or timeout_ms > MAX_TIMEOUT_MS
-                ):
-                    raise ValueError(
-                        "timeout must be between "
-                        "1000 and 300000 milliseconds"
-                    )
 
             # -------------------------------------------------
             # Execution ownership
@@ -177,21 +128,26 @@ class BrowserScrollActivity(BaseActivity):
 
             if mode == "element":
 
-                selector = _validate_required_string(
-                    payload.get("selector"),
-                    field_name="selector",
+                selector = normalize_selector(
+                    payload.get("selector")
                 )
 
-                locator = session.page.locator(
-                    selector
-                ).first
+                locator = (
+                    session.page
+                    .locator(selector)
+                    .first
+                )
 
-                if timeout_ms is None:
-                    await locator.scroll_into_view_if_needed()
-                else:
-                    await locator.scroll_into_view_if_needed(
-                        timeout=timeout_ms
+                scroll_kwargs: dict[str, Any] = {}
+
+                if timeout_ms is not None:
+                    scroll_kwargs["timeout"] = (
+                        timeout_ms
                     )
+
+                await locator.scroll_into_view_if_needed(
+                    **scroll_kwargs
+                )
 
                 return build_result(
                     True,
@@ -200,8 +156,12 @@ class BrowserScrollActivity(BaseActivity):
                         "mode": "element",
                         "selector": selector,
                         "url": session.page.url,
-                        "title": await session.page.title(),
-                        "status": "SCROLLED_TO_ELEMENT",
+                        "title": (
+                            await session.page.title()
+                        ),
+                        "status": (
+                            "SCROLLED_TO_ELEMENT"
+                        ),
                     },
                     activity_key=self.activity_key,
                 )
@@ -210,17 +170,13 @@ class BrowserScrollActivity(BaseActivity):
             # Pixel scrolling
             # -------------------------------------------------
 
-            direction = payload.get(
-                "direction",
-                "down",
-            )
-
-            if not isinstance(direction, str):
-                raise ValueError(
-                    "direction must be a string"
-                )
-
-            direction = direction.strip().lower()
+            direction = normalize_required_string(
+                payload.get(
+                    "direction",
+                    DEFAULT_DIRECTION,
+                ),
+                field_name="direction",
+            ).lower()
 
             if direction not in SUPPORTED_DIRECTIONS:
                 raise ValueError(
@@ -228,18 +184,18 @@ class BrowserScrollActivity(BaseActivity):
                     "up, down, left, right"
                 )
 
-            amount = _as_int(
+            # -------------------------------------------------
+            # Amount
+            # -------------------------------------------------
+
+            amount = normalize_int(
                 payload.get(
                     "amount",
-                    500,
+                    DEFAULT_AMOUNT,
                 ),
                 field_name="amount",
+                minimum=MIN_SCROLL_AMOUNT,
             )
-
-            if amount < MIN_SCROLL_AMOUNT:
-                raise ValueError(
-                    "amount must be greater than 0"
-                )
 
             # -------------------------------------------------
             # Calculate X/Y movement
@@ -280,17 +236,25 @@ class BrowserScrollActivity(BaseActivity):
             # Get scroll position
             # -------------------------------------------------
 
-            scroll_position = await session.page.evaluate(
-                """
-                () => ({
-                    x: window.scrollX,
-                    y: window.scrollY,
-                    document_width: document.documentElement.scrollWidth,
-                    document_height: document.documentElement.scrollHeight,
-                    viewport_width: window.innerWidth,
-                    viewport_height: window.innerHeight
-                })
-                """
+            scroll_position = (
+                await session.page.evaluate(
+                    """
+                    () => ({
+                        x: window.scrollX,
+                        y: window.scrollY,
+                        document_width:
+                            document.documentElement
+                                .scrollWidth,
+                        document_height:
+                            document.documentElement
+                                .scrollHeight,
+                        viewport_width:
+                            window.innerWidth,
+                        viewport_height:
+                            window.innerHeight
+                    })
+                    """
+                )
             )
 
             # -------------------------------------------------
@@ -304,9 +268,13 @@ class BrowserScrollActivity(BaseActivity):
                     "mode": "pixels",
                     "direction": direction,
                     "amount": amount,
-                    "scroll_position": scroll_position,
+                    "scroll_position": (
+                        scroll_position
+                    ),
                     "url": session.page.url,
-                    "title": await session.page.title(),
+                    "title": (
+                        await session.page.title()
+                    ),
                     "status": "SCROLLED",
                 },
                 activity_key=self.activity_key,
@@ -317,7 +285,8 @@ class BrowserScrollActivity(BaseActivity):
             return build_result(
                 False,
                 error=(
-                    f"Failed to scroll browser page: {exc}"
+                    f"Failed to scroll browser page: "
+                    f"{exc}"
                 ),
                 activity_key=self.activity_key,
             )

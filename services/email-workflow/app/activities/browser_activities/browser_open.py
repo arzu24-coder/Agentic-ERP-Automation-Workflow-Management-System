@@ -12,7 +12,11 @@ from app.services.browser import (
     browser_session_manager,
 )
 from app.utils.input_normalizer import (
-    normalize_int,
+    normalize_browser,
+    normalize_headless,
+    normalize_viewport_width,
+    normalize_viewport_height,
+    normalize_timeout,
 )
 
 
@@ -21,73 +25,6 @@ DEFAULT_HEADLESS = True
 DEFAULT_VIEWPORT_WIDTH = 1280
 DEFAULT_VIEWPORT_HEIGHT = 720
 DEFAULT_TIMEOUT_MS = 30_000
-
-MIN_VIEWPORT_WIDTH = 320
-MAX_VIEWPORT_WIDTH = 7680
-
-MIN_VIEWPORT_HEIGHT = 240
-MAX_VIEWPORT_HEIGHT = 4320
-
-MIN_TIMEOUT_MS = 1_000
-MAX_TIMEOUT_MS = 300_000
-
-
-def _as_bool(
-    value: Any,
-    *,
-    field_name: str,
-) -> bool:
-    """
-    Normalize a value to boolean.
-
-    Supports values coming from frontend such as:
-
-        true
-        false
-        "true"
-        "false"
-        1
-        0
-        "1"
-        "0"
-        null is NOT converted here because the caller
-        supplies the default before calling this function.
-    """
-
-    if isinstance(value, bool):
-        return value
-
-    if isinstance(value, int) and value in (
-        0,
-        1,
-    ):
-        return bool(value)
-
-    if isinstance(value, str):
-
-        normalized = value.strip().lower()
-
-        if normalized in {
-            "true",
-            "1",
-            "yes",
-            "y",
-            "on",
-        }:
-            return True
-
-        if normalized in {
-            "false",
-            "0",
-            "no",
-            "n",
-            "off",
-        }:
-            return False
-
-    raise ValueError(
-        f"{field_name} must be a boolean"
-    )
 
 
 class BrowserOpenActivity(
@@ -114,78 +51,47 @@ class BrowserOpenActivity(
             # Browser
             # =================================================
 
-            browser_value = payload.get(
-                "browser"
+            browser_name = normalize_browser(
+                payload.get("browser"),
+                default=DEFAULT_BROWSER,
             )
-
-            if browser_value is None:
-                browser_name = DEFAULT_BROWSER
-
-            else:
-                browser_name = str(
-                    browser_value
-                ).strip().lower()
-
-                if not browser_name:
-                    browser_name = DEFAULT_BROWSER
 
             # =================================================
             # Headless
             # =================================================
 
-            headless_value = payload.get(
-                "headless"
+            headless = normalize_headless(
+                payload.get("headless"),
+                default=DEFAULT_HEADLESS,
             )
-
-            if headless_value is None:
-                headless = DEFAULT_HEADLESS
-
-            else:
-                headless = _as_bool(
-                    headless_value,
-                    field_name="headless",
-                )
 
             # =================================================
             # Viewport Width
             # =================================================
 
-            viewport_width = normalize_int(
-                payload.get(
-                    "viewport_width"
-                ),
-                field_name="viewport_width",
+            viewport_width = normalize_viewport_width(
+                payload.get("viewport_width"),
                 default=DEFAULT_VIEWPORT_WIDTH,
-                minimum=MIN_VIEWPORT_WIDTH,
-                maximum=MAX_VIEWPORT_WIDTH,
             )
+
 
             # =================================================
             # Viewport Height
             # =================================================
 
-            viewport_height = normalize_int(
-                payload.get(
-                    "viewport_height"
-                ),
-                field_name="viewport_height",
+            viewport_height = normalize_viewport_height(
+                payload.get("viewport_height"),
                 default=DEFAULT_VIEWPORT_HEIGHT,
-                minimum=MIN_VIEWPORT_HEIGHT,
-                maximum=MAX_VIEWPORT_HEIGHT,
             )
 
             # =================================================
             # Timeout
             # =================================================
 
-            timeout_ms = normalize_int(
-                payload.get(
-                    "timeout"
-                ),
+            timeout_ms = normalize_timeout(
+                payload.get("timeout"),
                 field_name="timeout",
                 default=DEFAULT_TIMEOUT_MS,
-                minimum=MIN_TIMEOUT_MS,
-                maximum=MAX_TIMEOUT_MS,
             )
 
             # =================================================

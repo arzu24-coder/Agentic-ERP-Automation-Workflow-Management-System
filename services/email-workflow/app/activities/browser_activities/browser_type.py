@@ -10,101 +10,16 @@ from typing import Any
 
 from app.activities.base import BaseActivity, build_result
 from app.services.browser import browser_session_manager
+from app.utils.input_normalizer import (
+    normalize_bool,
+    normalize_required_string,
+    normalize_selector,
+    normalize_session_id,
+    normalize_timeout,
+)
 
 
-MIN_TIMEOUT_MS = 1_000
-MAX_TIMEOUT_MS = 300_000
-
-
-def _as_int(
-    value: Any,
-    *,
-    field_name: str,
-) -> int:
-    """Convert a value to an integer."""
-
-    if isinstance(value, bool):
-        raise ValueError(
-            f"{field_name} must be an integer"
-        )
-
-    try:
-        return int(value)
-
-    except (TypeError, ValueError) as exc:
-        raise ValueError(
-            f"{field_name} must be an integer"
-        ) from exc
-
-
-def _as_bool(
-    value: Any,
-    *,
-    field_name: str,
-) -> bool:
-    """Convert a value to a boolean."""
-
-    if isinstance(value, bool):
-        return value
-
-    if isinstance(value, int) and value in (0, 1):
-        return bool(value)
-
-    if isinstance(value, str):
-
-        normalized = value.strip().lower()
-
-        if normalized in {
-            "true",
-            "1",
-            "yes",
-            "y",
-            "on",
-        }:
-            return True
-
-        if normalized in {
-            "false",
-            "0",
-            "no",
-            "n",
-            "off",
-        }:
-            return False
-
-    raise ValueError(
-        f"{field_name} must be a boolean"
-    )
-
-
-def _validate_selector(
-    value: Any,
-) -> str:
-    """Validate the target selector."""
-
-    if (
-        not isinstance(value, str)
-        or not value.strip()
-    ):
-        raise ValueError(
-            "selector is required and must be "
-            "a non-empty string"
-        )
-
-    return value.strip()
-
-
-def _validate_text(
-    value: Any,
-) -> str:
-    """Validate text input."""
-
-    if not isinstance(value, str):
-        raise ValueError(
-            "text is required and must be a string"
-        )
-
-    return value
+DEFAULT_CLEAR_BEFORE_TYPE = True
 
 
 class BrowserTypeActivity(BaseActivity):
@@ -146,72 +61,60 @@ class BrowserTypeActivity(BaseActivity):
             # Session ID
             # -------------------------------------------------
 
-            session_id = payload.get(
-                "session_id"
+            session_id = normalize_session_id(
+                payload.get("session_id")
             )
-
-            if (
-                not isinstance(session_id, str)
-                or not session_id.strip()
-            ):
-                raise ValueError(
-                    "session_id is required. "
-                    "Use the session_id returned "
-                    "by browser_open."
-                )
 
             # -------------------------------------------------
             # Selector
             # -------------------------------------------------
 
-            selector = _validate_selector(
+            selector = normalize_selector(
                 payload.get("selector")
             )
 
             # -------------------------------------------------
             # Text
             # -------------------------------------------------
+            #
+            # Text is required and must remain a string.
+            # Do not use normalize_required_string here because
+            # empty string behavior is different from selector.
+            # -------------------------------------------------
 
-            text = _validate_text(
-                payload.get("text")
-            )
+            if not isinstance(
+                payload.get("text"),
+                str,
+            ):
+                raise ValueError(
+                    "text is required and must be a string"
+                )
+
+            text = payload.get("text")
 
             # -------------------------------------------------
             # Timeout
+            #
+            # No activity-level default.
+            # If omitted, browser/session default is used.
             # -------------------------------------------------
 
-            timeout_value = payload.get(
-                "timeout"
+            timeout_ms = normalize_timeout(
+                payload.get("timeout"),
+                field_name="timeout",
+                default=None,
             )
 
-            timeout_ms: int | None = None
-
-            if timeout_value is not None:
-
-                timeout_ms = _as_int(
-                    timeout_value,
-                    field_name="timeout",
-                )
-
-                if (
-                    timeout_ms < MIN_TIMEOUT_MS
-                    or timeout_ms > MAX_TIMEOUT_MS
-                ):
-                    raise ValueError(
-                        "timeout must be between "
-                        "1000 and 300000 milliseconds"
-                    )
-
             # -------------------------------------------------
-            # Clear before type
+            # Clear Before Type
             # -------------------------------------------------
 
-            clear_before_type = _as_bool(
+            clear_before_type = normalize_bool(
                 payload.get(
-                    "clear_before_type",
-                    True,
+                    "clear_before_type"
                 ),
                 field_name="clear_before_type",
+                default=DEFAULT_CLEAR_BEFORE_TYPE,
             )
 
             # -------------------------------------------------
@@ -222,9 +125,13 @@ class BrowserTypeActivity(BaseActivity):
                 "__execution_id"
             )
 
+            # -------------------------------------------------
+            # Get browser session
+            # -------------------------------------------------
+
             session = (
                 browser_session_manager.get_session(
-                    session_id.strip(),
+                    session_id,
                     execution_id=execution_id,
                 )
             )
@@ -243,24 +150,23 @@ class BrowserTypeActivity(BaseActivity):
             # Type text
             # -------------------------------------------------
 
+            type_kwargs: dict[str, Any] = {}
+
+            if timeout_ms is not None:
+                type_kwargs["timeout"] = timeout_ms
+
             if clear_before_type:
+
                 await locator.fill(
                     text,
-                    **(
-                        {"timeout": timeout_ms}
-                        if timeout_ms is not None
-                        else {}
-                    ),
+                    **type_kwargs,
                 )
 
             else:
+
                 await locator.press_sequentially(
                     text,
-                    **(
-                        {"timeout": timeout_ms}
-                        if timeout_ms is not None
-                        else {}
-                    ),
+                    **type_kwargs,
                 )
 
             # -------------------------------------------------
@@ -270,9 +176,7 @@ class BrowserTypeActivity(BaseActivity):
             return build_result(
                 True,
                 data={
-                    "session_id": (
-                        session.session_id
-                    ),
+                    "session_id": session.session_id,
                     "selector": selector,
                     "status": "TYPED",
                     "text_length": len(text),
@@ -284,9 +188,7 @@ class BrowserTypeActivity(BaseActivity):
                         await session.page.title()
                     ),
                 },
-                activity_key=(
-                    self.activity_key
-                ),
+                activity_key=self.activity_key,
             )
 
         except Exception as exc:
@@ -297,7 +199,5 @@ class BrowserTypeActivity(BaseActivity):
                     "Failed to type text into "
                     f"browser element: {exc}"
                 ),
-                activity_key=(
-                    self.activity_key
-                ),
+                activity_key=self.activity_key,
             )

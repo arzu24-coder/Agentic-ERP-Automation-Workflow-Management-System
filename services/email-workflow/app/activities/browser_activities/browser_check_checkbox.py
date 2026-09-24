@@ -9,52 +9,15 @@ from typing import Any
 
 from app.activities.base import BaseActivity, build_result
 from app.services.browser import browser_session_manager
+from app.utils.input_normalizer import (
+    normalize_bool,
+    normalize_selector,
+    normalize_session_id,
+    normalize_timeout,
+)
 
 
-MIN_TIMEOUT_MS = 1_000
-MAX_TIMEOUT_MS = 300_000
-
-
-def _as_int(value: Any, *, field_name: str) -> int:
-    if isinstance(value, bool):
-        raise ValueError(f"{field_name} must be an integer")
-
-    try:
-        return int(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{field_name} must be an integer") from exc
-
-
-def _as_bool(value: Any, *, field_name: str) -> bool:
-    if isinstance(value, bool):
-        return value
-
-    if isinstance(value, int) and value in (0, 1):
-        return bool(value)
-
-    if isinstance(value, str):
-        normalized = value.strip().lower()
-
-        if normalized in {"true", "1", "yes", "y", "on"}:
-            return True
-
-        if normalized in {"false", "0", "no", "n", "off"}:
-            return False
-
-    raise ValueError(f"{field_name} must be a boolean")
-
-
-def _validate_required_string(
-    value: Any,
-    *,
-    field_name: str,
-) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(
-            f"{field_name} is required and must be a non-empty string"
-        )
-
-    return value.strip()
+DEFAULT_FORCE = False
 
 
 class BrowserCheckCheckboxActivity(BaseActivity):
@@ -79,74 +42,75 @@ class BrowserCheckCheckboxActivity(BaseActivity):
             # Session ID
             # ---------------------------------------------
 
-            session_id = _validate_required_string(
-                payload.get("session_id"),
-                field_name="session_id",
+            session_id = normalize_session_id(
+                payload.get("session_id")
             )
 
             # ---------------------------------------------
             # Selector
             # ---------------------------------------------
 
-            selector = _validate_required_string(
-                payload.get("selector"),
-                field_name="selector",
+            selector = normalize_selector(
+                payload.get("selector")
             )
 
             # ---------------------------------------------
             # Timeout
+            #
+            # No activity-level default.
+            # If omitted, browser/session default is used.
             # ---------------------------------------------
 
-            timeout_value = payload.get("timeout")
-            timeout_ms: int | None = None
-
-            if timeout_value is not None:
-                timeout_ms = _as_int(
-                    timeout_value,
-                    field_name="timeout",
-                )
-
-                if not MIN_TIMEOUT_MS <= timeout_ms <= MAX_TIMEOUT_MS:
-                    raise ValueError(
-                        "timeout must be between "
-                        "1000 and 300000 milliseconds"
-                    )
+            timeout_ms = normalize_timeout(
+                payload.get("timeout"),
+                field_name="timeout",
+                default=None,
+            )
 
             # ---------------------------------------------
             # Force
             # ---------------------------------------------
 
-            force = _as_bool(
-                payload.get("force", False),
+            force = normalize_bool(
+                payload.get("force"),
                 field_name="force",
+                default=DEFAULT_FORCE,
             )
 
             # ---------------------------------------------
             # Get browser session
             # ---------------------------------------------
 
-            execution_id = context.get("__execution_id")
-
-            session = browser_session_manager.get_session(
-                session_id,
-                execution_id=execution_id,
+            execution_id = context.get(
+                "__execution_id"
             )
 
-            locator = session.page.locator(selector).first
+            session = (
+                browser_session_manager.get_session(
+                    session_id,
+                    execution_id=execution_id,
+                )
+            )
+
+            locator = (
+                session.page
+                .locator(selector)
+                .first
+            )
 
             # ---------------------------------------------
             # Wait for checkbox
             # ---------------------------------------------
 
-            if timeout_ms is None:
-                await locator.wait_for(
-                    state="attached"
-                )
-            else:
-                await locator.wait_for(
-                    state="attached",
-                    timeout=timeout_ms,
-                )
+            wait_kwargs: dict[str, Any] = {}
+
+            if timeout_ms is not None:
+                wait_kwargs["timeout"] = timeout_ms
+
+            await locator.wait_for(
+                state="attached",
+                **wait_kwargs,
+            )
 
             # ---------------------------------------------
             # Check checkbox
@@ -159,7 +123,9 @@ class BrowserCheckCheckboxActivity(BaseActivity):
             if timeout_ms is not None:
                 check_kwargs["timeout"] = timeout_ms
 
-            await locator.check(**check_kwargs)
+            await locator.check(
+                **check_kwargs
+            )
 
             # ---------------------------------------------
             # Verify
@@ -194,6 +160,8 @@ class BrowserCheckCheckboxActivity(BaseActivity):
         except Exception as exc:
             return build_result(
                 False,
-                error=f"Failed to check checkbox: {exc}",
+                error=(
+                    f"Failed to check checkbox: {exc}"
+                ),
                 activity_key=self.activity_key,
             )
