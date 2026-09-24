@@ -11,6 +11,9 @@ from app.activities.base import (
 from app.services.browser import (
     browser_session_manager,
 )
+from app.utils.input_normalizer import (
+    normalize_int,
+)
 
 
 DEFAULT_BROWSER = "chromium"
@@ -19,12 +22,37 @@ DEFAULT_VIEWPORT_WIDTH = 1280
 DEFAULT_VIEWPORT_HEIGHT = 720
 DEFAULT_TIMEOUT_MS = 30_000
 
+MIN_VIEWPORT_WIDTH = 320
+MAX_VIEWPORT_WIDTH = 7680
+
+MIN_VIEWPORT_HEIGHT = 240
+MAX_VIEWPORT_HEIGHT = 4320
+
+MIN_TIMEOUT_MS = 1_000
+MAX_TIMEOUT_MS = 300_000
+
 
 def _as_bool(
     value: Any,
     *,
     field_name: str,
 ) -> bool:
+    """
+    Normalize a value to boolean.
+
+    Supports values coming from frontend such as:
+
+        true
+        false
+        "true"
+        "false"
+        1
+        0
+        "1"
+        "0"
+        null is NOT converted here because the caller
+        supplies the default before calling this function.
+    """
 
     if isinstance(value, bool):
         return value
@@ -62,27 +90,6 @@ def _as_bool(
     )
 
 
-def _as_int(
-    value: Any,
-    *,
-    field_name: str,
-) -> int:
-
-    if isinstance(value, bool):
-        raise ValueError(
-            f"{field_name} must be an integer"
-        )
-
-    try:
-        return int(value)
-
-    except (TypeError, ValueError) as exc:
-
-        raise ValueError(
-            f"{field_name} must be an integer"
-        ) from exc
-
-
 class BrowserOpenActivity(
     BaseActivity
 ):
@@ -103,50 +110,95 @@ class BrowserOpenActivity(
 
         try:
 
-            browser_name = str(
-                payload.get(
-                    "browser",
-                    DEFAULT_BROWSER,
-                )
-            ).strip().lower()
+            # =================================================
+            # Browser
+            # =================================================
 
-            headless = _as_bool(
-                payload.get(
-                    "headless",
-                    DEFAULT_HEADLESS,
-                ),
-                field_name="headless",
+            browser_value = payload.get(
+                "browser"
             )
 
-            viewport_width = _as_int(
+            if browser_value is None:
+                browser_name = DEFAULT_BROWSER
+
+            else:
+                browser_name = str(
+                    browser_value
+                ).strip().lower()
+
+                if not browser_name:
+                    browser_name = DEFAULT_BROWSER
+
+            # =================================================
+            # Headless
+            # =================================================
+
+            headless_value = payload.get(
+                "headless"
+            )
+
+            if headless_value is None:
+                headless = DEFAULT_HEADLESS
+
+            else:
+                headless = _as_bool(
+                    headless_value,
+                    field_name="headless",
+                )
+
+            # =================================================
+            # Viewport Width
+            # =================================================
+
+            viewport_width = normalize_int(
                 payload.get(
-                    "viewport_width",
-                    DEFAULT_VIEWPORT_WIDTH,
+                    "viewport_width"
                 ),
                 field_name="viewport_width",
+                default=DEFAULT_VIEWPORT_WIDTH,
+                minimum=MIN_VIEWPORT_WIDTH,
+                maximum=MAX_VIEWPORT_WIDTH,
             )
 
-            viewport_height = _as_int(
+            # =================================================
+            # Viewport Height
+            # =================================================
+
+            viewport_height = normalize_int(
                 payload.get(
-                    "viewport_height",
-                    DEFAULT_VIEWPORT_HEIGHT,
+                    "viewport_height"
                 ),
                 field_name="viewport_height",
+                default=DEFAULT_VIEWPORT_HEIGHT,
+                minimum=MIN_VIEWPORT_HEIGHT,
+                maximum=MAX_VIEWPORT_HEIGHT,
             )
 
-            timeout_ms = _as_int(
+            # =================================================
+            # Timeout
+            # =================================================
+
+            timeout_ms = normalize_int(
                 payload.get(
-                    "timeout",
-                    DEFAULT_TIMEOUT_MS,
+                    "timeout"
                 ),
                 field_name="timeout",
+                default=DEFAULT_TIMEOUT_MS,
+                minimum=MIN_TIMEOUT_MS,
+                maximum=MAX_TIMEOUT_MS,
             )
 
-            # This value is injected by the Temporal
-            # activity dispatcher.
+            # =================================================
+            # Temporal Execution Ownership
+            # =================================================
+
             execution_id = context.get(
                 "__execution_id"
             )
+
+            # =================================================
+            # Create Browser Session
+            # =================================================
 
             session = (
                 await browser_session_manager.create_session(
@@ -158,6 +210,10 @@ class BrowserOpenActivity(
                     timeout_ms=timeout_ms,
                 )
             )
+
+            # =================================================
+            # Success Response
+            # =================================================
 
             return build_result(
                 True,

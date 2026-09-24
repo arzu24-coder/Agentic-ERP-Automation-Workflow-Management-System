@@ -175,30 +175,46 @@ services:
       context: .
       dockerfile: services/email-workflow/Dockerfile
     container_name: docforensic-temporal-worker
+
     volumes:
       - ./services/email-workflow:/app
       - ./services/shared:/shared
       - ./services/logs:/shared_logs
-    command: watchfiles --filter python "python -m app.temporal.worker" /app /shared
+
+    command:
+      - sh
+      - -c
+      - |
+        Xvfb :99 -screen 0 1280x720x24 -ac &
+        export DISPLAY=:99
+        exec watchfiles --filter python "python -m app.temporal.worker" /app /shared
+
     environment:
       <<: *common-env
+      DISPLAY: ":99"
+
       SERVICE_NAME: temporal-worker
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/workflow_db
+
       TEMPORAL_HOST: temporal:7233
       TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
       TEMPORAL_TASK_QUEUE: ${TEMPORAL_TASK_QUEUE:-workflow-task-queue}
+
       INVOICE_MODEL_URL: ${INVOICE_MODEL_URL:-http://invoice-service:8000/process}
+
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: "${SMTP_PORT:-587}"
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_USE_TLS: "${SMTP_USE_TLS:-true}"
+
       IMAP_HOST: ${IMAP_HOST:-}
       IMAP_PORT: "${IMAP_PORT:-993}"
       IMAP_USERNAME: ${IMAP_USERNAME:-}
       IMAP_PASSWORD: ${IMAP_PASSWORD:-}
       IMAP_USE_TLS: "${IMAP_USE_TLS:-true}"
+
       OUTLOOK_TENANT_ID: ${OUTLOOK_TENANT_ID:-}
       OUTLOOK_CLIENT_ID: ${OUTLOOK_CLIENT_ID:-}
       OUTLOOK_CLIENT_SECRET: ${OUTLOOK_CLIENT_SECRET:-}
@@ -206,8 +222,10 @@ services:
       OUTLOOK_GRAPH_BASE_URL: ${OUTLOOK_GRAPH_BASE_URL:-https://graph.microsoft.com/v1.0}
       OUTLOOK_DEFAULT_FOLDER: ${OUTLOOK_DEFAULT_FOLDER:-Inbox}
       OUTLOOK_ATTACHMENT_STORAGE_PATH: ${OUTLOOK_ATTACHMENT_STORAGE_PATH:-storage/outlook/attachments}
+
     depends_on:
       - temporal
+
     restart: unless-stopped
 
 
