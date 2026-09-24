@@ -26,12 +26,7 @@ from playwright.async_api import (
     async_playwright,
 )
 
-
-SUPPORTED_BROWSERS = {
-    "chromium",
-    "firefox",
-    "webkit",
-}
+from app.utils.constants import SUPPORTED_BROWSERS
 
 
 @dataclass(slots=True)

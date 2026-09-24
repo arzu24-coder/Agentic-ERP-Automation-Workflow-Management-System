@@ -7,92 +7,22 @@ from typing import Any
 
 from app.activities.base import BaseActivity, build_result
 from app.services.browser import browser_session_manager
+from app.utils.input_normalizer import (
+    normalize_bool,
+    normalize_required_string,
+    normalize_session_id,
+    normalize_timeout,
+)
 
-
-MIN_TIMEOUT_MS = 1_000
-MAX_TIMEOUT_MS = 300_000
 
 SUPPORTED_SCREENSHOT_TYPES = {
     "page",
     "element",
 }
 
-
-def _as_int(
-    value: Any,
-    *,
-    field_name: str,
-) -> int:
-    if isinstance(value, bool):
-        raise ValueError(
-            f"{field_name} must be an integer"
-        )
-
-    try:
-        return int(value)
-
-    except (TypeError, ValueError) as exc:
-        raise ValueError(
-            f"{field_name} must be an integer"
-        ) from exc
-
-
-def _as_bool(
-    value: Any,
-    *,
-    field_name: str,
-) -> bool:
-    if isinstance(value, bool):
-        return value
-
-    if isinstance(value, int) and value in (
-        0,
-        1,
-    ):
-        return bool(value)
-
-    if isinstance(value, str):
-
-        normalized = value.strip().lower()
-
-        if normalized in {
-            "true",
-            "1",
-            "yes",
-            "y",
-            "on",
-        }:
-            return True
-
-        if normalized in {
-            "false",
-            "0",
-            "no",
-            "n",
-            "off",
-        }:
-            return False
-
-    raise ValueError(
-        f"{field_name} must be a boolean"
-    )
-
-
-def _validate_required_string(
-    value: Any,
-    *,
-    field_name: str,
-) -> str:
-    if (
-        not isinstance(value, str)
-        or not value.strip()
-    ):
-        raise ValueError(
-            f"{field_name} is required and must be "
-            "a non-empty string"
-        )
-
-    return value.strip()
+DEFAULT_SCREENSHOT_TYPE = "page"
+DEFAULT_TIMEOUT_MS = None
+DEFAULT_FULL_PAGE = False
 
 
 class BrowserScreenshotActivity(BaseActivity):
@@ -135,9 +65,8 @@ class BrowserScreenshotActivity(BaseActivity):
             # Session
             # -------------------------------------------------
 
-            session_id = _validate_required_string(
-                payload.get("session_id"),
-                field_name="session_id",
+            session_id = normalize_session_id(
+                payload.get("session_id")
             )
 
             # -------------------------------------------------
@@ -146,7 +75,7 @@ class BrowserScreenshotActivity(BaseActivity):
 
             screenshot_type = payload.get(
                 "screenshot_type",
-                "page",
+                DEFAULT_SCREENSHOT_TYPE,
             )
 
             if not isinstance(
@@ -179,7 +108,7 @@ class BrowserScreenshotActivity(BaseActivity):
 
             if screenshot_type == "element":
 
-                selector = _validate_required_string(
+                selector = normalize_required_string(
                     selector,
                     field_name="selector",
                 )
@@ -200,47 +129,34 @@ class BrowserScreenshotActivity(BaseActivity):
             # Destination
             # -------------------------------------------------
 
-            file_path = _validate_required_string(
+            file_path = normalize_required_string(
                 payload.get("file_path"),
                 field_name="file_path",
             )
 
             # -------------------------------------------------
             # Timeout
+            #
+            # Existing default = None.
+            # Preserve existing behavior.
             # -------------------------------------------------
 
-            timeout_value = payload.get(
-                "timeout"
+            timeout_ms = normalize_timeout(
+                payload.get("timeout"),
+                field_name="timeout",
+                default=DEFAULT_TIMEOUT_MS,
             )
-
-            timeout_ms: int | None = None
-
-            if timeout_value is not None:
-
-                timeout_ms = _as_int(
-                    timeout_value,
-                    field_name="timeout",
-                )
-
-                if (
-                    timeout_ms < MIN_TIMEOUT_MS
-                    or timeout_ms > MAX_TIMEOUT_MS
-                ):
-                    raise ValueError(
-                        "timeout must be between "
-                        "1000 and 300000 milliseconds"
-                    )
 
             # -------------------------------------------------
             # Full page
+            #
+            # Existing default = False.
             # -------------------------------------------------
 
-            full_page = _as_bool(
-                payload.get(
-                    "full_page",
-                    False,
-                ),
+            full_page = normalize_bool(
+                payload.get("full_page"),
                 field_name="full_page",
+                default=DEFAULT_FULL_PAGE,
             )
 
             # -------------------------------------------------
@@ -278,11 +194,13 @@ class BrowserScreenshotActivity(BaseActivity):
 
             if screenshot_type == "element":
 
-                locator = session.page.locator(
-                    selector
-                ).first
+                locator = (
+                    session.page
+                    .locator(selector)
+                    .first
+                )
 
-                screenshot_kwargs = {
+                screenshot_kwargs: dict[str, Any] = {
                     "path": file_path,
                 }
 
@@ -297,7 +215,7 @@ class BrowserScreenshotActivity(BaseActivity):
 
             else:
 
-                screenshot_kwargs = {
+                screenshot_kwargs: dict[str, Any] = {
                     "path": file_path,
                     "full_page": full_page,
                 }
@@ -334,7 +252,9 @@ class BrowserScreenshotActivity(BaseActivity):
                         else False
                     ),
                     "url": session.page.url,
-                    "title": await session.page.title(),
+                    "title": (
+                        await session.page.title()
+                    ),
                     "status": "SCREENSHOT_TAKEN",
                 },
                 activity_key=self.activity_key,
@@ -345,7 +265,8 @@ class BrowserScreenshotActivity(BaseActivity):
             return build_result(
                 False,
                 error=(
-                    f"Failed to take screenshot: {exc}"
+                    f"Failed to take screenshot: "
+                    f"{exc}"
                 ),
                 activity_key=self.activity_key,
             )

@@ -7,114 +7,20 @@ from typing import Any
 from app.activities.base import BaseActivity, build_result
 from app.services.browser import browser_session_manager
 
+from app.utils.input_normalizer import (
+    normalize_bool,
+    normalize_button,
+    normalize_int,
+    normalize_selector,
+    normalize_session_id,
+    normalize_timeout,
+)
+
 
 DEFAULT_CLICK_COUNT = 1
-
 MIN_CLICK_COUNT = 1
 MAX_CLICK_COUNT = 10
-
-MIN_TIMEOUT_MS = 1_000
-MAX_TIMEOUT_MS = 300_000
-
-SUPPORTED_BUTTONS = {
-    "left",
-    "middle",
-    "right",
-}
-
-
-def _as_int(
-    value: Any,
-    *,
-    field_name: str,
-) -> int:
-    if isinstance(value, bool):
-        raise ValueError(
-            f"{field_name} must be an integer"
-        )
-
-    try:
-        return int(value)
-
-    except (TypeError, ValueError) as exc:
-        raise ValueError(
-            f"{field_name} must be an integer"
-        ) from exc
-
-
-def _as_bool(
-    value: Any,
-    *,
-    field_name: str,
-) -> bool:
-    if isinstance(value, bool):
-        return value
-
-    if isinstance(value, int) and value in (
-        0,
-        1,
-    ):
-        return bool(value)
-
-    if isinstance(value, str):
-
-        normalized = value.strip().lower()
-
-        if normalized in {
-            "true",
-            "1",
-            "yes",
-            "y",
-            "on",
-        }:
-            return True
-
-        if normalized in {
-            "false",
-            "0",
-            "no",
-            "n",
-            "off",
-        }:
-            return False
-
-    raise ValueError(
-        f"{field_name} must be a boolean"
-    )
-
-
-def _validate_selector(
-    value: Any,
-) -> str:
-    if (
-        not isinstance(value, str)
-        or not value.strip()
-    ):
-        raise ValueError(
-            "selector is required and must be "
-            "a non-empty string"
-        )
-
-    return value.strip()
-
-
-def _validate_button(
-    value: Any,
-) -> str:
-    if not isinstance(value, str):
-        raise ValueError(
-            "button must be a string"
-        )
-
-    button = value.strip().lower()
-
-    if button not in SUPPORTED_BUTTONS:
-        raise ValueError(
-            "button must be one of: "
-            "left, middle, right"
-        )
-
-    return button
+DEFAULT_FORCE = False
 
 
 class BrowserClickActivity(BaseActivity):
@@ -155,25 +61,15 @@ class BrowserClickActivity(BaseActivity):
             # Session ID
             # -------------------------------------------------
 
-            session_id = payload.get(
-                "session_id"
+            session_id = normalize_session_id(
+                payload.get("session_id")
             )
-
-            if (
-                not isinstance(session_id, str)
-                or not session_id.strip()
-            ):
-                raise ValueError(
-                    "session_id is required. "
-                    "Use the session_id returned "
-                    "by browser_open."
-                )
 
             # -------------------------------------------------
             # Selector
             # -------------------------------------------------
 
-            selector = _validate_selector(
+            selector = normalize_selector(
                 payload.get("selector")
             )
 
@@ -181,71 +77,43 @@ class BrowserClickActivity(BaseActivity):
             # Timeout
             # -------------------------------------------------
 
-            timeout_value = payload.get(
-                "timeout"
+            timeout_ms = normalize_timeout(
+                payload.get("timeout"),
+                field_name="timeout",
+                default=None,
             )
-
-            timeout_ms: int | None = None
-
-            if timeout_value is not None:
-
-                timeout_ms = _as_int(
-                    timeout_value,
-                    field_name="timeout",
-                )
-
-                if (
-                    timeout_ms < MIN_TIMEOUT_MS
-                    or timeout_ms > MAX_TIMEOUT_MS
-                ):
-                    raise ValueError(
-                        "timeout must be between "
-                        "1000 and 300000 milliseconds"
-                    )
 
             # -------------------------------------------------
             # Mouse button
             # -------------------------------------------------
 
-            button = _validate_button(
-                payload.get(
-                    "button",
-                    "left",
-                )
+            button = normalize_button(
+                payload.get("button"),
+                default="left",
             )
 
             # -------------------------------------------------
             # Click count
             # -------------------------------------------------
 
-            click_count = _as_int(
-                payload.get(
-                    "click_count",
-                    DEFAULT_CLICK_COUNT,
-                ),
+            click_count = normalize_int(
+                payload.get("click_count"),
                 field_name="click_count",
+                default=DEFAULT_CLICK_COUNT,
+                minimum=MIN_CLICK_COUNT,
+                maximum=MAX_CLICK_COUNT,
             )
-
-            if (
-                click_count < MIN_CLICK_COUNT
-                or click_count > MAX_CLICK_COUNT
-            ):
-                raise ValueError(
-                    "click_count must be between "
-                    "1 and 10"
-                )
 
             # -------------------------------------------------
             # Force
             # -------------------------------------------------
 
-            force = _as_bool(
-                payload.get(
-                    "force",
-                    False,
-                ),
+            force = normalize_bool(
+                payload.get("force"),
                 field_name="force",
+                default=DEFAULT_FORCE,
             )
+
 
             # -------------------------------------------------
             # Execution ownership
@@ -255,11 +123,13 @@ class BrowserClickActivity(BaseActivity):
                 "__execution_id"
             )
 
-            session = (
-                browser_session_manager.get_session(
-                    session_id.strip(),
-                    execution_id=execution_id,
-                )
+            # =================================================
+            # Get browser session
+            # =================================================
+
+            session = browser_session_manager.get_session(
+                session_id,
+                execution_id=execution_id,
             )
 
             # -------------------------------------------------
@@ -276,21 +146,20 @@ class BrowserClickActivity(BaseActivity):
             # Click
             # -------------------------------------------------
 
-            click_kwargs: dict[str, Any] = {
+            click_kwargs = {
                 "button": button,
                 "click_count": click_count,
                 "force": force,
             }
 
             if timeout_ms is not None:
-
-                click_kwargs["timeout"] = (
-                    timeout_ms
-                )
+                click_kwargs["timeout"] = timeout_ms
 
             await locator.click(
                 **click_kwargs
             )
+
+            
 
             # -------------------------------------------------
             # Result

@@ -6,39 +6,15 @@ from typing import Any
 
 from app.activities.base import BaseActivity, build_result
 from app.services.browser import browser_session_manager
-from app.utils.input_normalizer import normalize_int
+from app.utils.input_normalizer import (
+    normalize_required_string,
+    normalize_session_id,
+    normalize_timeout,
+    normalize_wait_until,
+)
 
-
-MIN_TIMEOUT_MS = 1_000
-MAX_TIMEOUT_MS = 300_000
-
-SUPPORTED_WAIT_UNTIL = {
-    "load",
-    "domcontentloaded",
-    "networkidle",
-    "commit",
-}
-
-
-def _validate_required_string(
-    value: Any,
-    *,
-    field_name: str,
-) -> str:
-    """
-    Validate a required non-empty string.
-    """
-
-    if (
-        not isinstance(value, str)
-        or not value.strip()
-    ):
-        raise ValueError(
-            f"{field_name} is required and must be "
-            "a non-empty string"
-        )
-
-    return value.strip()
+DEFAULT_WAIT_UNTIL = "load"
+DEFAULT_TIMEOUT_MS = 30_000
 
 
 class BrowserNavigateActivity(BaseActivity):
@@ -72,19 +48,18 @@ class BrowserNavigateActivity(BaseActivity):
 
         try:
             # =================================================
-            # Session ID
+            # Session 
             # =================================================
 
-            session_id = _validate_required_string(
-                payload.get("session_id"),
-                field_name="session_id",
+            session_id = normalize_session_id(
+                payload.get("session_id")
             )
 
             # =================================================
             # URL
             # =================================================
 
-            url = _validate_required_string(
+            url = normalize_required_string(
                 payload.get("url"),
                 field_name="url",
             )
@@ -93,45 +68,22 @@ class BrowserNavigateActivity(BaseActivity):
             # Timeout
             # =================================================
 
-            timeout = normalize_int(
+            timeout = normalize_timeout(
                 payload.get("timeout"),
                 field_name="timeout",
-                default=30_000,
-                minimum=MIN_TIMEOUT_MS,
-                maximum=MAX_TIMEOUT_MS,
+                default=DEFAULT_TIMEOUT_MS,
             )
 
             # =================================================
             # Wait Until
             # =================================================
 
-            wait_until = payload.get(
-                "wait_until",
-                "load",
+            wait_until = normalize_wait_until(
+                payload.get("wait_until"),
+                default=DEFAULT_WAIT_UNTIL,
             )
 
-            # Handle frontend null
-            if wait_until is None:
-                wait_until = "load"
-
-            if not isinstance(wait_until, str):
-                raise ValueError(
-                    "wait_until must be a string"
-                )
-
-            wait_until = (
-                wait_until
-                .strip()
-                .lower()
-            )
-
-            if wait_until not in SUPPORTED_WAIT_UNTIL:
-                raise ValueError(
-                    "wait_until must be one of: "
-                    "load, domcontentloaded, "
-                    "networkidle, commit"
-                )
-
+            
             # =================================================
             # Execution ownership
             # =================================================

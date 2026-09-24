@@ -10,30 +10,22 @@ from typing import Any
 
 from app.activities.base import BaseActivity, build_result
 from app.services.browser import browser_session_manager
+from app.utils.input_normalizer import (
+    normalize_int,
+    normalize_required_string,
+    normalize_selector,
+    normalize_session_id,
+    normalize_timeout,
+)
 
 
-MIN_TIMEOUT_MS = 1_000
-MAX_TIMEOUT_MS = 300_000
-VALID_SELECTION_TYPES = {"value", "label", "index"}
+VALID_SELECTION_TYPES = {
+    "value",
+    "label",
+    "index",
+}
 
-
-def _as_int(value: Any, *, field_name: str) -> int:
-    if isinstance(value, bool):
-        raise ValueError(f"{field_name} must be an integer")
-
-    try:
-        return int(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{field_name} must be an integer") from exc
-
-
-def _validate_required_string(value: Any, *, field_name: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(
-            f"{field_name} is required and must be a non-empty string"
-        )
-
-    return value.strip()
+DEFAULT_SELECT_BY = "value"
 
 
 class BrowserSelectDropdownActivity(BaseActivity):
@@ -54,98 +46,163 @@ class BrowserSelectDropdownActivity(BaseActivity):
         }
 
         try:
-            # Session ID is injected by the workflow runtime.
-            session_id = _validate_required_string(
-                payload.get("session_id"),
-                field_name="session_id",
+            # -------------------------------------------------
+            # Session ID
+            # -------------------------------------------------
+
+            session_id = normalize_session_id(
+                payload.get("session_id")
             )
 
-            selector = _validate_required_string(
-                payload.get("selector"),
-                field_name="selector",
+            # -------------------------------------------------
+            # Selector
+            # -------------------------------------------------
+
+            selector = normalize_selector(
+                payload.get("selector")
             )
 
-            select_by = _validate_required_string(
-                payload.get("select_by", "value"),
+            # -------------------------------------------------
+            # Select By
+            # -------------------------------------------------
+
+            select_by = normalize_required_string(
+                payload.get("select_by"),
                 field_name="select_by",
+                default=DEFAULT_SELECT_BY,
             ).lower()
 
             if select_by not in VALID_SELECTION_TYPES:
                 raise ValueError(
-                    "select_by must be one of: value, label, index"
+                    "select_by must be one of: "
+                    "value, label, index"
                 )
 
-            timeout_value = payload.get("timeout")
-            timeout_ms: int | None = None
+            # -------------------------------------------------
+            # Timeout
+            #
+            # No activity-level default.
+            # If omitted, use browser session default.
+            # -------------------------------------------------
 
-            if timeout_value is not None:
-                timeout_ms = _as_int(
-                    timeout_value,
-                    field_name="timeout",
-                )
-
-                if not MIN_TIMEOUT_MS <= timeout_ms <= MAX_TIMEOUT_MS:
-                    raise ValueError(
-                        "timeout must be between "
-                        "1000 and 300000 milliseconds"
-                    )
-
-            execution_id = context.get("__execution_id")
-
-            session = browser_session_manager.get_session(
-                session_id,
-                execution_id=execution_id,
+            timeout_ms = normalize_timeout(
+                payload.get("timeout"),
+                field_name="timeout",
+                default=None,
             )
 
-            locator = session.page.locator(selector).first
+            # -------------------------------------------------
+            # Execution Ownership
+            # -------------------------------------------------
 
-            if timeout_ms is None:
-                await locator.wait_for(state="attached")
-            else:
-                await locator.wait_for(
-                    state="attached",
-                    timeout=timeout_ms,
+            execution_id = context.get(
+                "__execution_id"
+            )
+
+            # -------------------------------------------------
+            # Browser Session
+            # -------------------------------------------------
+
+            session = (
+                browser_session_manager.get_session(
+                    session_id,
+                    execution_id=execution_id,
                 )
+            )
 
-            if select_by in {"value", "label"}:
-                option = _validate_required_string(
+            # -------------------------------------------------
+            # Locator
+            # -------------------------------------------------
+
+            locator = (
+                session.page
+                .locator(selector)
+                .first
+            )
+
+            # -------------------------------------------------
+            # Wait for Dropdown
+            # -------------------------------------------------
+
+            wait_kwargs: dict[str, Any] = {}
+
+            if timeout_ms is not None:
+                wait_kwargs["timeout"] = timeout_ms
+
+            await locator.wait_for(
+                state="attached",
+                **wait_kwargs,
+            )
+
+            # -------------------------------------------------
+            # Selection Arguments
+            # -------------------------------------------------
+
+            if select_by in {
+                "value",
+                "label",
+            }:
+
+                option = normalize_required_string(
                     payload.get("option"),
                     field_name="option",
                 )
 
                 if select_by == "value":
-                    kwargs = {"value": option}
+                    select_kwargs: dict[str, Any] = {
+                        "value": option,
+                    }
+
                 else:
-                    kwargs = {"label": option}
+                    select_kwargs = {
+                        "label": option,
+                    }
 
             else:
-                index = payload.get("index")
+                # ---------------------------------------------
+                # Index
+                # ---------------------------------------------
 
-                if index is None:
-                    raise ValueError(
-                        "index is required when select_by is 'index'"
-                    )
-
-                index = _as_int(
-                    index,
+                index = normalize_int(
+                    payload.get("index"),
                     field_name="index",
+                    minimum=0,
                 )
 
-                if index < 0:
-                    raise ValueError("index must be >= 0")
+                select_kwargs = {
+                    "index": index,
+                }
 
-                kwargs = {"index": index}
+            # -------------------------------------------------
+            # Timeout
+            # -------------------------------------------------
 
             if timeout_ms is not None:
-                kwargs["timeout"] = timeout_ms
+                select_kwargs["timeout"] = timeout_ms
 
-            selected_values = await locator.select_option(
-                **kwargs
+            # -------------------------------------------------
+            # Select Option
+            # -------------------------------------------------
+
+            selected_values = (
+                await locator.select_option(
+                    **select_kwargs
+                )
             )
 
-            selected_labels = await locator.locator(
-                "option:checked"
-            ).all_text_contents()
+            # -------------------------------------------------
+            # Selected Labels
+            # -------------------------------------------------
+
+            selected_labels = (
+                await locator
+                .locator("option:checked")
+                .all_text_contents()
+            )
+
+            # -------------------------------------------------
+            # Result
+            # -------------------------------------------------
 
             return build_result(
                 True,
@@ -168,11 +225,12 @@ class BrowserSelectDropdownActivity(BaseActivity):
             )
 
         except Exception as exc:
+
             return build_result(
                 False,
                 error=(
-                    "Failed to select browser dropdown option: "
-                    f"{exc}"
+                    "Failed to select browser "
+                    f"dropdown option: {exc}"
                 ),
                 activity_key=self.activity_key,
             )

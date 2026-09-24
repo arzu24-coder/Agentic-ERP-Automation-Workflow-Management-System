@@ -7,46 +7,12 @@ from typing import Any
 
 from app.activities.base import BaseActivity, build_result
 from app.services.browser import browser_session_manager
-
-
-MIN_TIMEOUT_MS = 1_000
-MAX_TIMEOUT_MS = 300_000
-
-
-def _as_int(
-    value: Any,
-    *,
-    field_name: str,
-) -> int:
-    if isinstance(value, bool):
-        raise ValueError(
-            f"{field_name} must be an integer"
-        )
-
-    try:
-        return int(value)
-
-    except (TypeError, ValueError) as exc:
-        raise ValueError(
-            f"{field_name} must be an integer"
-        ) from exc
-
-
-def _validate_required_string(
-    value: Any,
-    *,
-    field_name: str,
-) -> str:
-    if (
-        not isinstance(value, str)
-        or not value.strip()
-    ):
-        raise ValueError(
-            f"{field_name} is required and must be "
-            "a non-empty string"
-        )
-
-    return value.strip()
+from app.utils.input_normalizer import (
+    normalize_required_string,
+    normalize_session_id,
+    normalize_selector,
+    normalize_timeout,
+)
 
 
 class BrowserDownloadFileActivity(BaseActivity):
@@ -81,51 +47,39 @@ class BrowserDownloadFileActivity(BaseActivity):
             # Session
             # -------------------------------------------------
 
-            session_id = _validate_required_string(
-                payload.get("session_id"),
-                field_name="session_id",
+            session_id = normalize_session_id(
+                payload.get("session_id")
             )
 
             # -------------------------------------------------
             # Selector
             # -------------------------------------------------
 
-            selector = _validate_required_string(
-                payload.get("selector"),
-                field_name="selector",
+            selector = normalize_selector(
+                payload.get("selector")
             )
 
             # -------------------------------------------------
             # Destination
             # -------------------------------------------------
 
-            file_path = _validate_required_string(
+            file_path = normalize_required_string(
                 payload.get("file_path"),
                 field_name="file_path",
             )
 
             # -------------------------------------------------
             # Timeout
+            #
+            # Existing behavior:
+            # timeout is optional and defaults to None.
             # -------------------------------------------------
 
-            timeout_value = payload.get("timeout")
-
-            timeout_ms: int | None = None
-
-            if timeout_value is not None:
-                timeout_ms = _as_int(
-                    timeout_value,
-                    field_name="timeout",
-                )
-
-                if (
-                    timeout_ms < MIN_TIMEOUT_MS
-                    or timeout_ms > MAX_TIMEOUT_MS
-                ):
-                    raise ValueError(
-                        "timeout must be between "
-                        "1000 and 300000 milliseconds"
-                    )
+            timeout_ms = normalize_timeout(
+                payload.get("timeout"),
+                field_name="timeout",
+                default=None,
+            )
 
             # -------------------------------------------------
             # Execution ownership
@@ -160,20 +114,28 @@ class BrowserDownloadFileActivity(BaseActivity):
             # Trigger download
             # -------------------------------------------------
 
-            locator = session.page.locator(
-                selector
-            ).first
+            locator = (
+                session.page
+                .locator(selector)
+                .first
+            )
 
             if timeout_ms is None:
 
-                async with session.page.expect_download() as download_info:
+                async with (
+                    session.page.expect_download()
+                    as download_info
+                ):
                     await locator.click()
 
             else:
 
-                async with session.page.expect_download(
-                    timeout=timeout_ms
-                ) as download_info:
+                async with (
+                    session.page.expect_download(
+                        timeout=timeout_ms
+                    )
+                    as download_info
+                ):
                     await locator.click(
                         timeout=timeout_ms
                     )
@@ -219,7 +181,9 @@ class BrowserDownloadFileActivity(BaseActivity):
                         download.suggested_filename
                     ),
                     "url": session.page.url,
-                    "title": await session.page.title(),
+                    "title": (
+                        await session.page.title()
+                    ),
                     "status": "DOWNLOADED",
                 },
                 activity_key=self.activity_key,
@@ -230,7 +194,8 @@ class BrowserDownloadFileActivity(BaseActivity):
             return build_result(
                 False,
                 error=(
-                    f"Failed to download file: {exc}"
+                    f"Failed to download file: "
+                    f"{exc}"
                 ),
                 activity_key=self.activity_key,
             )
