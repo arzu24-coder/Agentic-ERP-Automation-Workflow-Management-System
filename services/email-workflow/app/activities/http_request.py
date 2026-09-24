@@ -24,12 +24,15 @@ import uuid
 import httpx
 
 from app.activities.base import BaseActivity, build_result
-from app.activities.pdf_activities.utils import (
+from app.activities.pdf_activities.utils import resolve_file_path
+from app.config import Settings, logger
+from app.services.uploaded_file_processor import (
     DOWNLOADS_DIR,
-    resolve_file_path,
+    decode_base64_content,
+    is_s3_url,
+    resolve_mime_type as shared_resolve_mime_type,
     sanitize_filename,
 )
-from app.config import Settings, logger
 
 
 def build_http_result(
@@ -1067,44 +1070,8 @@ class HttpApiRequestActivity(BaseActivity):
 
     @classmethod
     def _resolve_mime_type(cls, filename: str, content: bytes | None = None, custom_mime: str | None = None) -> str:
-        """Resolve precise MIME type for uploaded files, avoiding invalid 'file' types."""
-        if custom_mime:
-            cm = str(custom_mime).strip().lower()
-            if "/" in cm and cm not in {"file", "multifile", "text/none", "application/none"}:
-                return cm
-
-        # Guess from filename extension
-        if filename:
-            clean_name = filename.split("?")[0].split("#")[0]
-            guessed, _ = mimetypes.guess_type(clean_name)
-            if guessed:
-                return guessed
-
-        # Sniff magic bytes if content available
-        if content and len(content) >= 4:
-            if content.startswith(b"%PDF"):
-                return "application/pdf"
-            if content.startswith(b"\xff\xd8\xff"):
-                return "image/jpeg"
-            if content.startswith(b"\x89PNG\r\n\x1a\n"):
-                return "image/png"
-            if content[:6] in (b"GIF87a", b"GIF89a"):
-                return "image/gif"
-            if content.startswith(b"RIFF") and len(content) >= 12 and content[8:12] == b"WEBP":
-                return "image/webp"
-            if content.startswith(b"BM"):
-                return "image/bmp"
-            if content[:4] in (b"II*\x00", b"MM\x00*"):
-                return "image/tiff"
-            if content.startswith(b"PK\x03\x04"):
-                fn_lower = filename.lower()
-                if fn_lower.endswith(".docx"):
-                    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                if fn_lower.endswith(".xlsx"):
-                    return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                return "application/zip"
-
-        return "application/octet-stream"
+        """Resolve precise MIME type for uploaded files using shared file service."""
+        return shared_resolve_mime_type(filename, content, custom_mime)
 
     async def _prepare_files(
         self,
@@ -1234,6 +1201,26 @@ class HttpApiRequestActivity(BaseActivity):
 
             if not file_path_str:
                 return None, f"Invalid file specification for field '{field_name}': 'path' is required"
+
+            # Prevent unauthenticated HTTP GET on AWS S3 URLs
+            if is_s3_url(file_path_str):
+                # Check if the file was already resolved or exists locally in downloads
+                candidate_name = custom_filename or file_path_str.split("?")[0].split("#")[0].rsplit("/", 1)[-1]
+                resolved_file = self._resolve_file_path(candidate_name) if candidate_name else None
+                if resolved_file and resolved_file.is_file():
+                    filename = custom_filename or candidate_name or resolved_file.name
+                    try:
+                        raw_bytes = resolved_file.read_bytes()
+                        content_type = self._resolve_mime_type(filename, raw_bytes, custom_mime)
+                        prepared_files.append((field_name, (filename, raw_bytes, content_type)))
+                        continue
+                    except Exception as exc:
+                        return None, f"Failed to read resolved local file '{resolved_file}' for S3 reference: {exc}"
+
+                return None, (
+                    f"Cannot download private S3 file '{file_path_str}' via unauthenticated HTTP in http_api_request. "
+                    "S3-backed files must first be resolved by an S3-specific activity (e.g. s3_download)."
+                )
 
             # Support remote HTTP/HTTPS file URLs
             if file_path_str.startswith(("http://", "https://")):

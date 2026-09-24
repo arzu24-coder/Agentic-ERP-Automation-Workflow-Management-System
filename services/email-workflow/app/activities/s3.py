@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+import uuid
+
 from app.activities.base import BaseActivity, build_result
 from app.activities.pdf_activities.utils import resolve_file_path
 from app.clients.s3_client import (
@@ -21,10 +23,21 @@ from app.clients.s3_client import (
     s3_list_objects,
     s3_upload,
 )
-from sqlalchemy import select
-
+from app.config import logger
 from app.db.session import SessionLocal
 from app.models.s3 import S3Connection
+from sqlalchemy import select
+from app.services.uploaded_file_processor import (
+    decode_base64_content,
+    detect_extension_from_magic_bytes,
+    ensure_file_extension,
+    guess_content_type,
+    guess_extension_from_mime,
+    read_local_file,
+    resolve_mime_type,
+    sanitize_filename,
+)
+from docforensic_common.exceptions.http import BadRequestException
 from docforensic_common.security.crypto import decrypt, encrypt
 
 
@@ -62,9 +75,140 @@ async def resolve_s3_connection_and_client(
         return None, None, f"Failed to initialize S3 client: {exc}"
 
 
+class S3Uploader:
+    """S3 uploader service for S3-specific upload operations."""
+
+    def __init__(
+        self,
+        s3_client: Any,
+        bucket_name: str,
+        region: str = "us-east-1",
+        endpoint_url: str | None = None,
+    ) -> None:
+        self.s3_client = s3_client
+        self.bucket_name = bucket_name
+        self.region = region or "us-east-1"
+        self.endpoint_url = endpoint_url
+
+    def get_s3_url(self, object_key: str) -> str:
+        """Generate virtual-hosted or custom S3 URL for an object key."""
+        clean_key = object_key.lstrip("/")
+        if self.endpoint_url:
+            return f"{self.endpoint_url.rstrip('/')}/{self.bucket_name}/{clean_key}"
+        return f"https://{self.bucket_name}.s3.amazonaws.com/{clean_key}"
+
+    def upload_bytes(
+        self,
+        content: bytes,
+        filename: str,
+        object_key: str | None = None,
+        content_type: str | None = None,
+    ) -> dict[str, Any]:
+        """Upload raw bytes to S3 and return file metadata and generated S3 URL."""
+        if not content:
+            raise BadRequestException(f"Cannot upload empty content for file '{filename}'")
+
+        safe_name = sanitize_filename(filename) or "upload"
+        safe_name = ensure_file_extension(safe_name, mime_type=content_type, content=content)
+        mime = content_type or guess_content_type(safe_name)
+
+        if not object_key:
+            unique_prefix = f"workflows/{uuid.uuid4().hex[:12]}"
+            object_key = f"{unique_prefix}/{safe_name}"
+        else:
+            object_key = str(object_key).strip()
+            if not Path(object_key).suffix and not object_key.endswith("/"):
+                ext = Path(safe_name).suffix
+                if not ext and mime:
+                    ext = guess_extension_from_mime(mime)
+                if ext:
+                    object_key = f"{object_key}{ext}"
+
+        try:
+            result = s3_upload(
+                self.s3_client,
+                bucket=self.bucket_name,
+                object_key=object_key,
+                content=content,
+                content_type=mime,
+            )
+        except Exception as exc:
+            logger.exception("S3 upload failed for %s", safe_name)
+            raise BadRequestException(
+                message="S3 upload failed",
+                detail=f"Failed to upload file '{safe_name}' to S3: {exc}",
+            ) from exc
+
+        s3_url = self.get_s3_url(object_key)
+        result["s3_url"] = s3_url
+        result["url"] = s3_url
+        result["content_type"] = mime
+        result["filename"] = safe_name
+        return result
+
+    def upload_base64(
+        self,
+        base64_data: str,
+        filename: str,
+        object_key: str | None = None,
+        content_type: str | None = None,
+    ) -> dict[str, Any]:
+        """Decode base64 data and upload bytes to S3."""
+        if not filename or not isinstance(filename, str) or not filename.strip():
+            raise BadRequestException(
+                message="Missing filename",
+                detail="Uploaded file item is missing a valid 'filename'",
+            )
+
+        raw_bytes, inferred_mime = decode_base64_content(base64_data, filename=filename)
+        mime = content_type or inferred_mime or guess_content_type(filename)
+
+        return self.upload_bytes(
+            content=raw_bytes,
+            filename=filename,
+            object_key=object_key,
+            content_type=mime,
+        )
+
+    def upload_file(
+        self,
+        file_path: str,
+        object_key: str | None = None,
+        content_type: str | None = None,
+    ) -> dict[str, Any]:
+        """Upload a local file from disk to S3."""
+        content, safe_name, auto_mime = read_local_file(file_path)
+        mime = content_type or auto_mime
+        return self.upload_bytes(
+            content=content,
+            filename=safe_name,
+            object_key=object_key,
+            content_type=mime,
+        )
+
+
+async def get_s3_uploader_for_connection(connection_id: int) -> S3Uploader:
+    """Instantiate an S3Uploader by resolving connection credentials."""
+    connection, client, err = await resolve_s3_connection_and_client(connection_id)
+    if err or connection is None or client is None:
+        raise BadRequestException(
+            message="Failed to resolve S3 connection",
+            detail=f"S3 connection error: {err or 'Connection not found'}",
+        )
+
+    return S3Uploader(
+        s3_client=client,
+        bucket_name=connection.bucket_name,
+        region=connection.region,
+    )
+
+
 def _extract_key(input_data: dict[str, Any], config: dict[str, Any], field: str = "object_key") -> str | None:
     """Helper to extract object key or fallback 'key' from input/config."""
-    return input_data.get(field) or config.get(field) or input_data.get("key") or config.get("key")
+    val = input_data.get(field) or config.get(field) or input_data.get("key") or config.get("key")
+    if val is not None and isinstance(val, str):
+        val = val.strip()
+    return val
 
 
 # ---------------------------------------------------------------------------
@@ -185,12 +329,68 @@ class S3UploadActivity(BaseActivity):
     ) -> dict[str, Any]:
         connection_id = config.get("connection_id") or input_data.get("connection_id")
         file_path = input_data.get("file_path") or config.get("file_path")
+        base64_content = input_data.get("base64") or config.get("base64")
+        filename = input_data.get("filename") or config.get("filename")
         object_key = _extract_key(input_data, config, "object_key")
-        bucket_name = input_data.get("bucket_name") or config.get("bucket_name")
+        raw_bucket = input_data.get("bucket_name") or config.get("bucket_name")
+        configured_bucket = str(raw_bucket).strip() if raw_bucket and str(raw_bucket).strip() else None
         content_type = input_data.get("content_type") or config.get("content_type")
 
-        if not file_path:
-            return build_result(False, error="'file_path' is required for s3_upload", activity_key=self.activity_key)
+        if object_key:
+            object_key = str(object_key).strip()
+            if not Path(object_key).suffix and not object_key.endswith("/"):
+                ext = ""
+                if filename and Path(filename).suffix:
+                    ext = Path(filename).suffix
+                elif file_path and Path(file_path).suffix:
+                    ext = Path(file_path).suffix
+                elif content_type:
+                    ext = guess_extension_from_mime(content_type)
+                if ext:
+                    object_key = f"{object_key}{ext}"
+
+        if not file_path and not base64_content:
+            return build_result(False, error="Either 'file_path' or 'base64' is required for s3_upload", activity_key=self.activity_key)
+
+        connection, s3, err = await resolve_s3_connection_and_client(connection_id)
+        if err or connection is None or s3 is None:
+            return build_result(False, error=err, activity_key=self.activity_key)
+
+        bucket = configured_bucket or connection.bucket_name
+        uploader = S3Uploader(s3_client=s3, bucket_name=bucket, region=connection.region)
+
+        if base64_content:
+            safe_filename = filename or (Path(str(object_key)).name if object_key else "upload")
+            safe_filename = ensure_file_extension(safe_filename, mime_type=content_type)
+            try:
+                result = uploader.upload_base64(
+                    base64_data=str(base64_content),
+                    filename=safe_filename,
+                    object_key=object_key,
+                    content_type=content_type,
+                )
+                return build_result(True, data=result, activity_key=self.activity_key)
+            except Exception as exc:
+                if configured_bucket and configured_bucket != connection.bucket_name:
+                    logger.warning(
+                        "S3 upload failed for bucket '%s': %s. Retrying with connection bucket '%s'",
+                        configured_bucket,
+                        exc,
+                        connection.bucket_name,
+                    )
+                    try:
+                        fb_uploader = S3Uploader(s3_client=s3, bucket_name=connection.bucket_name, region=connection.region)
+                        result = fb_uploader.upload_base64(
+                            base64_data=str(base64_content),
+                            filename=safe_filename,
+                            object_key=object_key,
+                            content_type=content_type,
+                        )
+                        return build_result(True, data=result, activity_key=self.activity_key)
+                    except Exception:
+                        pass
+                return build_result(False, error=f"Failed to upload to S3: {exc}", activity_key=self.activity_key)
+
         if not object_key:
             return build_result(False, error="'object_key' is required for s3_upload", activity_key=self.activity_key)
 
@@ -209,22 +409,31 @@ class S3UploadActivity(BaseActivity):
             safe_name = Path(str(file_path)).name if file_path else "unknown"
             return build_result(False, error=f"Input file not found: {safe_name}", activity_key=self.activity_key)
 
-        connection, s3, err = await resolve_s3_connection_and_client(connection_id)
-        if err or connection is None or s3 is None:
-            return build_result(False, error=err, activity_key=self.activity_key)
-
-        bucket = bucket_name or connection.bucket_name
-
         try:
-            result = s3_upload(
-                s3,
-                bucket=bucket,
-                object_key=object_key,
+            result = uploader.upload_file(
                 file_path=str(file_path),
+                object_key=object_key,
                 content_type=content_type,
             )
             return build_result(True, data=result, activity_key=self.activity_key)
         except Exception as exc:
+            if configured_bucket and configured_bucket != connection.bucket_name:
+                logger.warning(
+                    "S3 upload failed for bucket '%s': %s. Retrying with connection bucket '%s'",
+                    configured_bucket,
+                    exc,
+                    connection.bucket_name,
+                )
+                try:
+                    fb_uploader = S3Uploader(s3_client=s3, bucket_name=connection.bucket_name, region=connection.region)
+                    result = fb_uploader.upload_file(
+                        file_path=str(file_path),
+                        object_key=object_key,
+                        content_type=content_type,
+                    )
+                    return build_result(True, data=result, activity_key=self.activity_key)
+                except Exception:
+                    pass
             return build_result(False, error=f"Failed to upload to S3: {exc}", activity_key=self.activity_key)
 
 
@@ -253,7 +462,9 @@ class S3DownloadActivity(BaseActivity):
         if err or connection is None or s3 is None:
             return build_result(False, error=err, activity_key=self.activity_key)
 
-        bucket = input_data.get("bucket_name") or config.get("bucket_name") or connection.bucket_name
+        raw_bucket = input_data.get("bucket_name") or config.get("bucket_name")
+        configured_bucket = str(raw_bucket).strip() if raw_bucket and str(raw_bucket).strip() else None
+        bucket = configured_bucket or connection.bucket_name
 
         if dest_path:
             dest_str = str(dest_path).strip()
@@ -278,6 +489,27 @@ class S3DownloadActivity(BaseActivity):
             )
             return build_result(True, data=result, activity_key=self.activity_key)
         except Exception as exc:
+            if configured_bucket and configured_bucket != connection.bucket_name:
+                logger.warning(
+                    "S3 download failed for configured bucket '%s' (%s). Retrying with connection bucket '%s'",
+                    configured_bucket,
+                    exc,
+                    connection.bucket_name,
+                )
+                try:
+                    result = s3_download(
+                        s3,
+                        bucket=connection.bucket_name,
+                        object_key=object_key,
+                        dest_path=dest_path,
+                    )
+                    return build_result(True, data=result, activity_key=self.activity_key)
+                except Exception as retry_exc:
+                    return build_result(
+                        False,
+                        error=f"Failed to download from S3 (tried bucket '{configured_bucket}' and connection bucket '{connection.bucket_name}'): {retry_exc}",
+                        activity_key=self.activity_key,
+                    )
             return build_result(False, error=f"Failed to download from S3: {exc}", activity_key=self.activity_key)
 
 
@@ -303,13 +535,15 @@ class S3ListObjectsActivity(BaseActivity):
         if err or connection is None or s3 is None:
             return build_result(False, error=err, activity_key=self.activity_key)
 
-        bucket = input_data.get("bucket_name") or config.get("bucket_name") or connection.bucket_name
+        raw_bucket = input_data.get("bucket_name") or config.get("bucket_name")
+        configured_bucket = str(raw_bucket).strip() if raw_bucket and str(raw_bucket).strip() else None
+        bucket = configured_bucket or connection.bucket_name
 
         try:
             items = s3_list_objects(
                 s3,
                 bucket=bucket,
-                prefix=prefix,
+                prefix=str(prefix).strip(),
                 max_keys=int(max_keys),
             )
             return build_result(
@@ -318,6 +552,21 @@ class S3ListObjectsActivity(BaseActivity):
                 activity_key=self.activity_key,
             )
         except Exception as exc:
+            if configured_bucket and configured_bucket != connection.bucket_name:
+                try:
+                    items = s3_list_objects(
+                        s3,
+                        bucket=connection.bucket_name,
+                        prefix=str(prefix).strip(),
+                        max_keys=int(max_keys),
+                    )
+                    return build_result(
+                        True,
+                        data={"bucket": connection.bucket_name, "prefix": prefix, "objects": items, "count": len(items)},
+                        activity_key=self.activity_key,
+                    )
+                except Exception:
+                    pass
             return build_result(False, error=f"Failed to list S3 objects: {exc}", activity_key=self.activity_key)
 
 
@@ -345,12 +594,20 @@ class S3DeleteObjectActivity(BaseActivity):
         if err or connection is None or s3 is None:
             return build_result(False, error=err, activity_key=self.activity_key)
 
-        bucket = input_data.get("bucket_name") or config.get("bucket_name") or connection.bucket_name
+        raw_bucket = input_data.get("bucket_name") or config.get("bucket_name")
+        configured_bucket = str(raw_bucket).strip() if raw_bucket and str(raw_bucket).strip() else None
+        bucket = configured_bucket or connection.bucket_name
 
         try:
             result = s3_delete_object(s3, bucket=bucket, object_key=object_key)
             return build_result(True, data=result, activity_key=self.activity_key)
         except Exception as exc:
+            if configured_bucket and configured_bucket != connection.bucket_name:
+                try:
+                    result = s3_delete_object(s3, bucket=connection.bucket_name, object_key=object_key)
+                    return build_result(True, data=result, activity_key=self.activity_key)
+                except Exception:
+                    pass
             return build_result(False, error=f"Failed to delete S3 object: {exc}", activity_key=self.activity_key)
 
 
@@ -380,7 +637,9 @@ class S3PresignedUrlActivity(BaseActivity):
         if err or connection is None or s3 is None:
             return build_result(False, error=err, activity_key=self.activity_key)
 
-        bucket = input_data.get("bucket_name") or config.get("bucket_name") or connection.bucket_name
+        raw_bucket = input_data.get("bucket_name") or config.get("bucket_name")
+        configured_bucket = str(raw_bucket).strip() if raw_bucket and str(raw_bucket).strip() else None
+        bucket = configured_bucket or connection.bucket_name
 
         try:
             url = s3_create_presigned_url(
@@ -402,6 +661,28 @@ class S3PresignedUrlActivity(BaseActivity):
                 activity_key=self.activity_key,
             )
         except Exception as exc:
+            if configured_bucket and configured_bucket != connection.bucket_name:
+                try:
+                    url = s3_create_presigned_url(
+                        s3,
+                        bucket=connection.bucket_name,
+                        object_key=object_key,
+                        client_method=client_method,
+                        expires_in=int(expires_in),
+                    )
+                    return build_result(
+                        True,
+                        data={
+                            "bucket": connection.bucket_name,
+                            "object_key": object_key,
+                            "presigned_url": url,
+                            "expires_in": int(expires_in),
+                            "client_method": client_method,
+                        },
+                        activity_key=self.activity_key,
+                    )
+                except Exception:
+                    pass
             return build_result(False, error=f"Failed to generate presigned S3 URL: {exc}", activity_key=self.activity_key)
 
 
@@ -429,12 +710,20 @@ class S3GetObjectActivity(BaseActivity):
         if err or connection is None or s3 is None:
             return build_result(False, error=err, activity_key=self.activity_key)
 
-        bucket = input_data.get("bucket_name") or config.get("bucket_name") or connection.bucket_name
+        raw_bucket = input_data.get("bucket_name") or config.get("bucket_name")
+        configured_bucket = str(raw_bucket).strip() if raw_bucket and str(raw_bucket).strip() else None
+        bucket = configured_bucket or connection.bucket_name
 
         try:
             metadata = s3_get_object_metadata(s3, bucket=bucket, object_key=object_key)
             return build_result(True, data=metadata, activity_key=self.activity_key)
         except Exception as exc:
+            if configured_bucket and configured_bucket != connection.bucket_name:
+                try:
+                    metadata = s3_get_object_metadata(s3, bucket=connection.bucket_name, object_key=object_key)
+                    return build_result(True, data=metadata, activity_key=self.activity_key)
+                except Exception:
+                    pass
             return build_result(False, error=f"Failed to get S3 object metadata: {exc}", activity_key=self.activity_key)
 
 
@@ -498,10 +787,10 @@ class S3CopyObjectActivity(BaseActivity):
         try:
             result = s3_copy_object(
                 s3,
-                source_bucket=source_bucket_name,
-                source_key=source_object_key,
-                dest_bucket=destination_bucket_name,
-                dest_key=destination_object_key,
+                source_bucket=str(source_bucket_name).strip(),
+                source_key=str(source_object_key).strip(),
+                dest_bucket=str(destination_bucket_name).strip(),
+                dest_key=str(destination_object_key).strip(),
             )
             return build_result(True, data=result, activity_key=self.activity_key)
         except Exception as exc:

@@ -15,31 +15,13 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-# Default output directory for generated/converted files
-DOWNLOADS_DIR = Path("/app/downloads") if Path("/app").is_dir() else Path("downloads").resolve()
-DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
-
-# Allowed parent directories for file writes (prevents writing to /etc, /bin, system root, etc.)
-ALLOWED_WRITE_ROOTS = [
-    DOWNLOADS_DIR.resolve(),
-    Path(tempfile.gettempdir()).resolve(),
-    Path("/tmp").resolve() if Path("/tmp").is_dir() else Path.cwd().resolve(),
-    Path.cwd().resolve(),
-]
-
-
-def sanitize_filename(filename: str | None) -> str | None:
-    """Strip directory traversal attempts, path separators, and null bytes from a filename."""
-    if not filename:
-        return None
-    # Remove null bytes
-    cleaned = filename.replace("\x00", "")
-    # Strip dangerous characters like CR/LF/tabs
-    cleaned = re.sub(r'[\r\n\t]', '', cleaned)
-    # Extract only the base name splitting on BOTH / and \ (prevents directory traversal e.g. ../../ or C:\path\to)
-    parts = re.split(r'[\\/]', cleaned)
-    base_name = parts[-1].strip() if parts else ""
-    return base_name if base_name and base_name not in (".", "..") else None
+from app.services.uploaded_file_processor import (
+    ALLOWED_WRITE_ROOTS,
+    DOWNLOADS_DIR,
+    ensure_file_extension,
+    get_output_path,
+    sanitize_filename,
+)
 
 
 async def save_uploaded_file(upload_file: Any, filename: str | None = None) -> str:
@@ -48,13 +30,8 @@ async def save_uploaded_file(upload_file: Any, filename: str | None = None) -> s
     Returns the safe filename (e.g. 'test_pdf.pdf') stored inside DOWNLOADS_DIR.
     Guards against path traversal and ensures the file is placed within DOWNLOADS_DIR.
     """
-    raw_name = filename or getattr(upload_file, "filename", None) or "upload.bin"
-    safe_name = sanitize_filename(raw_name) or f"upload_{uuid.uuid4().hex[:8]}.bin"
-
-    target_path = (DOWNLOADS_DIR / safe_name).resolve()
-    # Verify path remains inside DOWNLOADS_DIR
-    if DOWNLOADS_DIR.resolve() not in target_path.parents and target_path != DOWNLOADS_DIR.resolve():
-        raise ValueError(f"Invalid target path for uploaded file: {safe_name}")
+    raw_name = filename or getattr(upload_file, "filename", None) or "upload"
+    safe_name = sanitize_filename(raw_name) or f"upload_{uuid.uuid4().hex[:8]}"
 
     if hasattr(upload_file, "read"):
         content = upload_file.read()
@@ -66,6 +43,12 @@ async def save_uploaded_file(upload_file: Any, filename: str | None = None) -> s
         content = upload_file.getvalue()
     else:
         raise ValueError("Unsupported upload_file object type")
+
+    safe_name = ensure_file_extension(safe_name, content=content)
+    target_path = (DOWNLOADS_DIR / safe_name).resolve()
+    # Verify path remains inside DOWNLOADS_DIR
+    if DOWNLOADS_DIR.resolve() not in target_path.parents and target_path != DOWNLOADS_DIR.resolve():
+        raise ValueError(f"Invalid target path for uploaded file: {safe_name}")
 
     target_path.write_bytes(content)
     return safe_name
@@ -82,6 +65,31 @@ def resolve_file_path(path_or_str: Any) -> Path | None:
 
     # Handle dictionary representation (e.g. from widgets or upstream nodes)
     if isinstance(path_or_str, dict):
+        # Direct UploadedFileItem check (base64 + filename)
+        if "base64" in path_or_str:
+            fname = (
+                path_or_str.get("filename")
+                or path_or_str.get("fileName")
+                or path_or_str.get("file_name")
+                or path_or_str.get("name")
+                or "uploaded_file"
+            )
+            safe_fname = sanitize_filename(fname) or f"upload_{uuid.uuid4().hex[:8]}"
+            b64_content = path_or_str["base64"]
+            if isinstance(b64_content, str):
+                if b64_content.startswith("data:") and ";base64," in b64_content:
+                    b64_content = b64_content.split(";base64,", 1)[1]
+                try:
+                    import base64 as b64_mod
+
+                    raw = b64_mod.b64decode(b64_content)
+                    safe_fname = ensure_file_extension(safe_fname, content=raw)
+                    out_path = (DOWNLOADS_DIR / safe_fname).resolve()
+                    out_path.write_bytes(raw)
+                    return out_path
+                except Exception:
+                    pass
+
         for k in (
             "path",
             "file",
@@ -113,6 +121,58 @@ def resolve_file_path(path_or_str: Any) -> Path | None:
     path_str = str(path_or_str).strip()
     if not path_str or "\x00" in path_str:
         return None
+
+    # Handle remote HTTP/HTTPS or S3 URL
+    if path_str.startswith(("http://", "https://", "s3://")):
+        url_clean = path_str.split("?")[0].split("#")[0]
+        url_filename = url_clean.rsplit("/", 1)[-1]
+        safe_url_name = sanitize_filename(url_filename) or f"download_{uuid.uuid4().hex[:8]}.bin"
+        local_target = (DOWNLOADS_DIR / safe_url_name).resolve()
+
+        if local_target.is_file() and local_target.stat().st_size > 0:
+            return local_target
+
+        if path_str.startswith(("http://", "https://")):
+            try:
+                import httpx
+
+                with httpx.Client(timeout=30.0, follow_redirects=True) as client:
+                    resp = client.get(path_str)
+                    if resp.is_success:
+                        local_target.write_bytes(resp.content)
+                        return local_target
+            except Exception:
+                pass
+
+        try:
+            from urllib.parse import urlparse
+            from app.clients.s3_client import get_s3_client
+            from app.config import settings
+
+            s3_bucket = None
+            s3_key = None
+            if path_str.startswith("s3://"):
+                parts = path_str[5:].split("/", 1)
+                s3_bucket = parts[0]
+                s3_key = parts[1] if len(parts) > 1 else ""
+            elif "s3.amazonaws.com" in path_str or ".s3." in path_str:
+                parsed = urlparse(path_str)
+                host = parsed.netloc
+                if ".s3." in host or host.endswith(".s3.amazonaws.com"):
+                    s3_bucket = host.split(".s3", 1)[0]
+                    s3_key = parsed.path.lstrip("/")
+
+            if s3_bucket and s3_key:
+                aws_access = getattr(settings, "aws_access_key_id", None) or os.getenv("AWS_ACCESS_KEY_ID")
+                aws_secret = getattr(settings, "aws_secret_access_key", None) or os.getenv("AWS_SECRET_ACCESS_KEY")
+                aws_reg = getattr(settings, "aws_region", None) or os.getenv("AWS_REGION") or "ap-south-1"
+                if aws_access and aws_secret:
+                    s3 = get_s3_client(region=aws_reg, access_key_id=aws_access, secret_access_key=aws_secret)
+                    s3.download_file(Bucket=s3_bucket, Key=s3_key, Filename=str(local_target))
+                    if local_target.is_file():
+                        return local_target
+        except Exception:
+            pass
 
     # Handle JSON string representation of dict or list
     if (path_str.startswith("{") and path_str.endswith("}")) or (path_str.startswith("[") and path_str.endswith("]")):
@@ -181,37 +241,6 @@ def resolve_file_path(path_or_str: Any) -> Path | None:
 
     # Return unresolved Path (caller can check path.is_file())
     return raw_path
-
-
-def get_output_path(
-    output_filename: str | None = None,
-    default_prefix: str = "output",
-    extension: str = ".pdf",
-) -> Path:
-   
-    if not extension.startswith("."):
-        extension = f".{extension}"
-
-    if output_filename:
-        safe_name = sanitize_filename(output_filename)
-        if safe_name:
-            out_candidate = Path(output_filename)
-            # If absolute or multi-part path, verify it stays within allowed roots
-            if out_candidate.is_absolute() or len(out_candidate.parts) > 1:
-                try:
-                    resolved = out_candidate.resolve()
-                    for allowed in ALLOWED_WRITE_ROOTS:
-                        if resolved == allowed or allowed in resolved.parents:
-                            resolved.parent.mkdir(parents=True, exist_ok=True)
-                            return resolved
-                except Exception:
-                    pass
-            # Default safe location: DOWNLOADS_DIR
-            return (DOWNLOADS_DIR / safe_name).resolve()
-
-    # Auto-generate unique filename
-    unique_name = f"{default_prefix}_{uuid.uuid4().hex[:8]}{extension}"
-    return (DOWNLOADS_DIR / unique_name).resolve()
 
 
 def normalize_page_indices(

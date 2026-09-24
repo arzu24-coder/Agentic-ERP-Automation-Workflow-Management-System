@@ -119,6 +119,7 @@ class DeletePagesActivity(BaseActivity):
                 data={
                     "status": "success",
                     "file": str(dest_path),
+                    "filename": dest_path.name,
                     "remaining_pages": len(writer.pages),
                     "deleted_pages": deleted_1_indexed,
                 },

@@ -28,6 +28,7 @@ from app.schemas.workflow import (
 )
 from app.services.graph import WorkflowValidationError, validate_workflow_definition
 from app.services.registry import registered_types
+from app.services.uploaded_file_processor import process_workflow_uploaded_files
 
 
 async def list_workflows(db: AsyncSession) -> list[Workflow]:
@@ -125,11 +126,17 @@ async def create_workflow(
                 detail=str(exc),
             ) from exc
 
+        # Process and upload any UploadedFileItem in workflow_json to S3
+        cleaned_workflow_json = await process_workflow_uploaded_files(
+            db=db,
+            workflow_json=workflow.workflow_json,
+        )
+
         # Create workflow object.
         new_workflow = Workflow(
             workflow_name=workflow.workflow_name,
             description=workflow.description,
-            workflow_json=workflow.workflow_json,
+            workflow_json=cleaned_workflow_json,
             status=workflow.status,
             version=1,
             created_by=workflow.created_by,
@@ -223,9 +230,14 @@ async def update_workflow(
                     ),
                 )
 
-        # If the graph is changing, re-validate it before saving.
+        # If the graph is changing, re-validate and process files before saving.
         if "workflow_json" in update_data:
             _validate_or_400(update_data["workflow_json"])
+            cleaned_json = await process_workflow_uploaded_files(
+                db=db,
+                workflow_json=update_data["workflow_json"],
+            )
+            update_data["workflow_json"] = cleaned_json
 
         for field, value in update_data.items():
             setattr(existing_workflow, field, value)

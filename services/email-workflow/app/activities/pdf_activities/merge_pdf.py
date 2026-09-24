@@ -244,6 +244,7 @@ class MergePdfActivity(BaseActivity):
                 data={
                     "status": "success",
                     "file": str(dest_path),
+                    "filename": dest_path.name,
                     "total_pages": total_pages,
                     "merged_count": len(resolved_paths),
                     "files": [str(p) for p in resolved_paths],

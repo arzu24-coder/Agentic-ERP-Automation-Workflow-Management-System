@@ -216,6 +216,7 @@ class CompressPdfActivity(BaseActivity):
                 data={
                     "status": "success",
                     "file": str(dest_path),
+                    "filename": dest_path.name,
                     "compression_level": compression_level,
                     "original_size": original_size,
                     "compressed_size": compressed_size,
