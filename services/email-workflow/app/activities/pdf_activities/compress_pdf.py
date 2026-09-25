@@ -40,8 +40,13 @@ COMPRESSION_PROFILES: dict[str, dict[str, int]] = {
 }
 
 
-def _compress_images_with_pillow(doc: fitz.Document, dpi_target: int, quality: int) -> None:
-    """Fallback image downsampling and recompression via Pillow."""
+def _compress_images_with_pillow(
+    doc: fitz.Document,
+    dpi_target: int,
+    quality: int,
+    color_mode: str = "original",
+) -> None:
+    """Downsample, convert color mode, and recompress images using Pillow."""
     processed_xrefs: set[int] = set()
     for page in doc:
         image_list = page.get_images(full=True)
@@ -65,6 +70,7 @@ def _compress_images_with_pillow(doc: fitz.Document, dpi_target: int, quality: i
 
                     # Check displayed dimensions on page to avoid unnecessary downsampling
                     rects = page.get_image_rects(xref)
+                    needs_resample = False
                     if rects:
                         bbox = rects[0]
                         display_width_pt = max(1.0, bbox.width)
@@ -79,22 +85,46 @@ def _compress_images_with_pillow(doc: fitz.Document, dpi_target: int, quality: i
                             new_h = max(1, int(orig_height * scale))
                             if new_w < orig_width and new_h < orig_height:
                                 pil_img = pil_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+                                needs_resample = True
 
-                    out_io = io.BytesIO()
                     has_alpha = (
                         pil_img.mode in ("RGBA", "LA")
                         or (pil_img.mode == "P" and "transparency" in pil_img.info)
                     )
 
-                    if has_alpha:
+                    mode_changed = False
+                    if color_mode == "grayscale":
+                        if has_alpha:
+                            if pil_img.mode != "LA":
+                                pil_img = pil_img.convert("LA")
+                                mode_changed = True
+                        else:
+                            if pil_img.mode != "L":
+                                pil_img = pil_img.convert("L")
+                                mode_changed = True
+                    elif color_mode == "monochrome":
+                        if pil_img.mode != "L":
+                            pil_img = pil_img.convert("L")
+                        pil_img = pil_img.point(lambda x: 0 if x < 128 else 255, mode="1")
+                        has_alpha = False
+                        mode_changed = True
+
+                    out_io = io.BytesIO()
+                    if color_mode == "monochrome" or pil_img.mode == "1":
+                        pil_img.save(out_io, format="PNG", optimize=True)
+                    elif has_alpha:
                         pil_img.save(out_io, format="PNG", optimize=True)
                     else:
-                        if pil_img.mode != "RGB":
+                        if pil_img.mode not in ("RGB", "L"):
                             pil_img = pil_img.convert("RGB")
                         pil_img.save(out_io, format="JPEG", quality=quality, optimize=True)
 
                     recompressed_bytes = out_io.getvalue()
-                    if len(recompressed_bytes) < len(image_bytes):
+                    if (
+                        mode_changed
+                        or needs_resample
+                        or len(recompressed_bytes) < len(image_bytes)
+                    ):
                         page.replace_image(xref, stream=recompressed_bytes)
             except Exception as img_exc:
                 logger.debug(
@@ -138,17 +168,58 @@ class CompressPdfActivity(BaseActivity):
                 activity_key=self.activity_key,
             )
 
-        compression_level = str(payload.get("compression", "medium")).lower().strip()
-        if compression_level not in COMPRESSION_PROFILES:
+        raw_compression = str(payload.get("compression", "medium")).lower().strip()
+        if raw_compression not in COMPRESSION_PROFILES and raw_compression != "custom":
             return build_result(
                 False,
-                error=f"Invalid compression level '{compression_level}'. Supported levels: {list(COMPRESSION_PROFILES.keys())}",
+                error=f"Invalid compression level '{raw_compression}'. Supported levels: {list(COMPRESSION_PROFILES.keys())}",
                 activity_key=self.activity_key,
             )
 
-        profile = COMPRESSION_PROFILES[compression_level]
+        profile = COMPRESSION_PROFILES.get(raw_compression, COMPRESSION_PROFILES["medium"])
 
-        output_filename = payload.get("output_filename")
+        # Image Resolution (DPI)
+        dpi_input = payload.get("dpi") if payload.get("dpi") is not None else payload.get("image_resolution")
+        if dpi_input is not None:
+            try:
+                dpi_target = int(dpi_input)
+                if dpi_target < 30 or dpi_target > 600:
+                    dpi_target = max(30, min(600, dpi_target))
+            except (ValueError, TypeError):
+                dpi_target = profile["dpi_target"]
+        else:
+            dpi_target = profile["dpi_target"]
+
+        dpi_threshold = dpi_target + 1
+
+        # Image Quality (%)
+        quality_input = payload.get("quality") if payload.get("quality") is not None else payload.get("image_quality")
+        if quality_input is not None:
+            try:
+                quality = int(quality_input)
+                if quality < 1 or quality > 100:
+                    quality = max(1, min(100, quality))
+            except (ValueError, TypeError):
+                quality = profile["quality"]
+        else:
+            quality = profile["quality"]
+
+        # Color Mode
+        raw_color_mode = str(payload.get("color_mode", "original")).lower().strip()
+        if raw_color_mode in ("original", "color"):
+            color_mode = "original"
+        elif raw_color_mode in ("grayscale", "greyscale", "gray", "grey"):
+            color_mode = "grayscale"
+        elif raw_color_mode in ("monochrome", "mono", "bw", "b&w", "black_and_white", "black and white"):
+            color_mode = "monochrome"
+        else:
+            return build_result(
+                False,
+                error=f"Invalid color mode '{raw_color_mode}'. Supported modes: ['original', 'grayscale', 'monochrome']",
+                activity_key=self.activity_key,
+            )
+
+        output_filename = payload.get("output_filename") or "compressed.pdf"
         dest_path = get_output_path(output_filename, default_prefix="compressed", extension=".pdf")
 
         if dest_path.resolve() == resolved_path.resolve():
@@ -161,24 +232,80 @@ class CompressPdfActivity(BaseActivity):
         try:
             doc = fitz.open(str(resolved_path))
 
-            # Recompress and downsample images
+            # Apply compression, downsampling, and color conversion
             try:
-                if hasattr(doc, "rewrite_images"):
-                    doc.rewrite_images(
-                        dpi_threshold=profile["dpi_threshold"],
-                        dpi_target=profile["dpi_target"],
-                        quality=profile["quality"],
-                        lossy=True,
-                        lossless=True,
+                if color_mode == "monochrome":
+                    # PyMuPDF rewrite_images does not support 1-bit monochrome thresholding; use Pillow directly
+                    _compress_images_with_pillow(
+                        doc,
+                        dpi_target=dpi_target,
+                        quality=quality,
+                        color_mode="monochrome",
+                    )
+                elif color_mode == "grayscale":
+                    if hasattr(doc, "rewrite_images"):
+                        try:
+                            doc.rewrite_images(
+                                dpi_threshold=dpi_threshold,
+                                dpi_target=dpi_target,
+                                quality=quality,
+                                set_to_gray=True,
+                                lossy=True,
+                                lossless=True,
+                            )
+                        except Exception as rewrite_err:
+                            logger.warning(
+                                "[COMPRESS_PDF] rewrite_images failed, falling back to manual recompression: %s",
+                                sanitize_error_for_log(rewrite_err),
+                            )
+                    # Pillow ensures any images skipped by rewrite_images threshold are also converted to grayscale
+                    _compress_images_with_pillow(
+                        doc,
+                        dpi_target=dpi_target,
+                        quality=quality,
+                        color_mode="grayscale",
                     )
                 else:
-                    _compress_images_with_pillow(doc, profile["dpi_target"], profile["quality"])
-            except Exception as rewrite_err:
+                    # Original color mode
+                    if hasattr(doc, "rewrite_images"):
+                        try:
+                            doc.rewrite_images(
+                                dpi_threshold=dpi_threshold,
+                                dpi_target=dpi_target,
+                                quality=quality,
+                                set_to_gray=False,
+                                lossy=True,
+                                lossless=True,
+                            )
+                        except Exception as rewrite_err:
+                            logger.warning(
+                                "[COMPRESS_PDF] rewrite_images failed, falling back to manual recompression: %s",
+                                sanitize_error_for_log(rewrite_err),
+                            )
+                            _compress_images_with_pillow(
+                                doc,
+                                dpi_target=dpi_target,
+                                quality=quality,
+                                color_mode="original",
+                            )
+                    else:
+                        _compress_images_with_pillow(
+                            doc,
+                            dpi_target=dpi_target,
+                            quality=quality,
+                            color_mode="original",
+                        )
+            except Exception as proc_err:
                 logger.warning(
-                    "[COMPRESS_PDF] rewrite_images failed, falling back to manual recompression: %s",
-                    sanitize_error_for_log(rewrite_err),
+                    "[COMPRESS_PDF] Image processing exception, trying Pillow fallback: %s",
+                    sanitize_error_for_log(proc_err),
                 )
-                _compress_images_with_pillow(doc, profile["dpi_target"], profile["quality"])
+                _compress_images_with_pillow(
+                    doc,
+                    dpi_target=dpi_target,
+                    quality=quality,
+                    color_mode=color_mode,
+                )
 
             # Save optimized PDF with garbage collection and deflate compression
             doc.save(
@@ -192,14 +319,20 @@ class CompressPdfActivity(BaseActivity):
             original_size = resolved_path.stat().st_size
             compressed_size = dest_path.stat().st_size
 
-            # If compression didn't actually reduce size, do not replace with larger file
+            # If compression didn't actually reduce size, do not replace with larger file unless color transformation was applied
             if original_size > 0 and compressed_size >= original_size:
-                shutil.copy2(str(resolved_path), str(dest_path))
-                compressed_size = original_size
-                reduced = False
-                bytes_saved = 0
-                compression_percentage = 0.0
-                note = "Output size was not reduced (PDF was already optimized or did not benefit from further compression)"
+                if color_mode == "original":
+                    shutil.copy2(str(resolved_path), str(dest_path))
+                    compressed_size = original_size
+                    reduced = False
+                    bytes_saved = 0
+                    compression_percentage = 0.0
+                    note = "Output size was not reduced (PDF was already optimized or did not benefit from further compression)"
+                else:
+                    reduced = False
+                    bytes_saved = 0
+                    compression_percentage = 0.0
+                    note = f"Color mode converted to {color_mode}; output file size was not reduced"
             elif original_size > 0 and compressed_size < original_size:
                 reduced = True
                 bytes_saved = original_size - compressed_size
@@ -217,7 +350,10 @@ class CompressPdfActivity(BaseActivity):
                     "status": "success",
                     "file": str(dest_path),
                     "filename": dest_path.name,
-                    "compression_level": compression_level,
+                    "compression_level": raw_compression,
+                    "dpi": dpi_target,
+                    "quality": quality,
+                    "color_mode": color_mode,
                     "original_size": original_size,
                     "compressed_size": compressed_size,
                     "bytes_saved": bytes_saved,
