@@ -8,23 +8,30 @@ from typing import Any
 from app.activities.base import BaseActivity, build_result
 from app.services.browser import browser_session_manager
 from app.utils.input_normalizer import (
-    normalize_required_string,
     normalize_session_id,
     normalize_selector,
     normalize_timeout,
 )
 
 
+MIN_TIMEOUT_MS = 1_000
+MAX_TIMEOUT_MS = 300_000
+
+DEFAULT_DOWNLOAD_DIR = "/shared/browser_files/downloads"
+
+
 class BrowserDownloadFileActivity(BaseActivity):
     """
     Trigger and capture a browser download.
 
-    Example:
+    The destination file path is generated internally.
+    The user does not need to provide file_path.
+
+    Example input:
 
         {
             "session_id": "{{open_browser_1.data.session_id}}",
-            "selector": "#download",
-            "file_path": "/shared/browser_files/file.pdf"
+            "selector": "a[href*='download']"
         }
     """
 
@@ -60,19 +67,7 @@ class BrowserDownloadFileActivity(BaseActivity):
             )
 
             # -------------------------------------------------
-            # Destination
-            # -------------------------------------------------
-
-            file_path = normalize_required_string(
-                payload.get("file_path"),
-                field_name="file_path",
-            )
-
-            # -------------------------------------------------
             # Timeout
-            #
-            # Existing behavior:
-            # timeout is optional and defaults to None.
             # -------------------------------------------------
 
             timeout_ms = normalize_timeout(
@@ -89,6 +84,10 @@ class BrowserDownloadFileActivity(BaseActivity):
                 "__execution_id"
             )
 
+            # -------------------------------------------------
+            # Get browser session
+            # -------------------------------------------------
+
             session = (
                 browser_session_manager.get_session(
                     session_id,
@@ -97,18 +96,24 @@ class BrowserDownloadFileActivity(BaseActivity):
             )
 
             # -------------------------------------------------
-            # Ensure destination directory
+            # Generate internal file path
             # -------------------------------------------------
 
-            directory = os.path.dirname(
-                os.path.abspath(file_path)
+            if not execution_id:
+                raise ValueError(
+                    "Execution ID is required to generate "
+                    "download file path"
+                )
+
+            download_directory = os.path.join(
+                DEFAULT_DOWNLOAD_DIR,
+                str(execution_id),
             )
 
-            if directory:
-                os.makedirs(
-                    directory,
-                    exist_ok=True,
-                )
+            os.makedirs(
+                download_directory,
+                exist_ok=True,
+            )
 
             # -------------------------------------------------
             # Trigger download
@@ -154,12 +159,58 @@ class BrowserDownloadFileActivity(BaseActivity):
                 )
 
             # -------------------------------------------------
+            # Generate filename
+            # -------------------------------------------------
+
+            suggested_filename = (
+                download.suggested_filename
+            )
+
+            if not suggested_filename:
+                suggested_filename = (
+                    "download"
+                )
+
+            file_path = os.path.join(
+                download_directory,
+                suggested_filename,
+            )
+
+            # -------------------------------------------------
+            # Prevent invalid path traversal
+            # -------------------------------------------------
+
+            file_path = os.path.abspath(
+                file_path
+            )
+
+            download_directory = os.path.abspath(
+                download_directory
+            )
+
+            if not file_path.startswith(
+                download_directory + os.sep
+            ):
+                raise ValueError(
+                    "Invalid download filename"
+                )
+
+            # -------------------------------------------------
             # Save file
             # -------------------------------------------------
 
             await download.save_as(
                 file_path
             )
+
+            # -------------------------------------------------
+            # Verify file
+            # -------------------------------------------------
+
+            if not os.path.isfile(file_path):
+                raise RuntimeError(
+                    "Downloaded file was not created"
+                )
 
             # -------------------------------------------------
             # Result
@@ -178,7 +229,7 @@ class BrowserDownloadFileActivity(BaseActivity):
                         file_path
                     ),
                     "suggested_filename": (
-                        download.suggested_filename
+                        suggested_filename
                     ),
                     "url": session.page.url,
                     "title": (

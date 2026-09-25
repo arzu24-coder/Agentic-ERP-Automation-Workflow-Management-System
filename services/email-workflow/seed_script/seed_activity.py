@@ -1796,7 +1796,7 @@ BROWSER_OPEN_ACTIVITY = {
 
 BROWSER_NAVIGATE_ACTIVITY = {
     "activity_key": "browser_navigate",
-    "activity_name": "Navigate URL",
+    "activity_name": "Browser Navigate URL",
     "category": "browser",
     "description": (
         "Navigates an existing browser "
@@ -1892,7 +1892,7 @@ BROWSER_NAVIGATE_ACTIVITY = {
 
 BROWSER_CLICK_ACTIVITY = {
     "activity_key": "browser_click",
-    "activity_name": "Click Element",
+    "activity_name": "Browser Click Element",
     "category": "browser",
     "description": (
         "Clicks an element in an existing browser "
@@ -2015,7 +2015,7 @@ BROWSER_CLICK_ACTIVITY = {
 
 BROWSER_TYPE_ACTIVITY = {
     "activity_key": "browser_type",
-    "activity_name": "Type Text",
+    "activity_name": "Browser Type Text",
     "category": "browser",
     "description": (
         "Types text into an element in an existing "
@@ -2740,7 +2740,7 @@ CREATE_PDF_ACTIVITY = {
 
 BROWSER_FIND_ELEMENT_ACTIVITY = {
     "activity_key": "browser_find_element",
-    "activity_name": "Find Element",
+    "activity_name": "Browser Find Element",
     "category": "browser",
     "description": (
         "Finds an element in the current browser page "
@@ -2951,7 +2951,7 @@ BROWSER_FIND_ELEMENT_ACTIVITY = {
 
 BROWSER_DOUBLE_CLICK_ACTIVITY = {
     "activity_key": "browser_double_click",
-    "activity_name": "Double Click Element",
+    "activity_name": "Browser Double Click Element",
     "category": "browser",
     "description": (
         "Double-clicks an element in an existing "
@@ -3073,7 +3073,7 @@ BROWSER_DOUBLE_CLICK_ACTIVITY = {
 
 BROWSER_CLEAR_TEXT_ACTIVITY = {
     "activity_key": "browser_clear_text",
-    "activity_name": "Clear Text",
+    "activity_name": "Browser Clear Text",
     "category": "browser",
     "description": (
         "Clears text or the current value from an "
@@ -3163,7 +3163,7 @@ BROWSER_CLEAR_TEXT_ACTIVITY = {
 
 BROWSER_GET_TEXT_ACTIVITY = {
     "activity_key": "browser_get_text",
-    "activity_name": "Get Text",
+    "activity_name": "Browser Get Text",
     "category": "browser",
     "description": (
         "Gets the visible text from an element "
@@ -3262,7 +3262,7 @@ BROWSER_GET_TEXT_ACTIVITY = {
 
 BROWSER_UPLOAD_FILE_ACTIVITY = {
     "activity_key": "browser_upload_file",
-    "activity_name": "Upload File",
+    "activity_name": "Browser Upload File",
     "category": "browser",
     "description": (
         "Uploads a local file to a file input "
@@ -3368,13 +3368,14 @@ BROWSER_UPLOAD_FILE_ACTIVITY = {
     "created_by": None,
 }
 
+
 BROWSER_DOWNLOAD_FILE_ACTIVITY = {
     "activity_key": "browser_download_file",
-    "activity_name": "Download File",
+    "activity_name": "Browser Download File",
     "category": "browser",
     "description": (
         "Triggers a browser download and saves "
-        "the downloaded file locally"
+        "the downloaded file internally"
     ),
     "version": "1.0",
     "executor_type": "temporal",
@@ -3383,8 +3384,6 @@ BROWSER_DOWNLOAD_FILE_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            
-
             "selector": {
                 "type": "string",
                 "x-label": "Download Element Selector",
@@ -3392,16 +3391,6 @@ BROWSER_DOWNLOAD_FILE_ACTIVITY = {
                 "description": (
                     "Selector of the element that "
                     "triggers the download."
-                ),
-            },
-
-            "file_path": {
-                "type": "string",
-                "x-label": "Destination File Path",
-                "x-widget": "text",
-                "description": (
-                    "Path where the downloaded file "
-                    "will be saved inside the worker."
                 ),
             },
 
@@ -3415,9 +3404,7 @@ BROWSER_DOWNLOAD_FILE_ACTIVITY = {
         },
 
         "required": [
-            
             "selector",
-            "file_path",
         ],
 
         "additionalProperties": False,
@@ -3480,9 +3467,10 @@ BROWSER_DOWNLOAD_FILE_ACTIVITY = {
     "created_by": None,
 }
 
+
 BROWSER_SCREENSHOT_ACTIVITY = {
     "activity_key": "browser_screenshot",
-    "activity_name": "Take Screenshot",
+    "activity_name": "Browser Take Screenshot",
     "category": "browser",
     "description": (
         "Captures a screenshot of the current browser page "
@@ -3495,8 +3483,6 @@ BROWSER_SCREENSHOT_ACTIVITY = {
         "type": "object",
 
         "properties": {
-            
-
             "screenshot_type": {
                 "type": "string",
                 "enum": [
@@ -3518,16 +3504,6 @@ BROWSER_SCREENSHOT_ACTIVITY = {
                 ),
             },
 
-            "file_path": {
-                "type": "string",
-                "x-label": "Screenshot File Path",
-                "x-widget": "text",
-                "description": (
-                    "Path where the screenshot will "
-                    "be saved."
-                ),
-            },
-
             "full_page": {
                 "type": "boolean",
                 "default": False,
@@ -3542,15 +3518,13 @@ BROWSER_SCREENSHOT_ACTIVITY = {
                 "type": "integer",
                 "minimum": 1000,
                 "maximum": 300000,
+                "default": 30000,
                 "x-label": "Timeout (ms)",
                 "x-widget": "number",
             },
         },
 
-        "required": [
-            
-            "file_path",
-        ],
+        "required": [],
 
         "additionalProperties": False,
     },
@@ -3620,7 +3594,7 @@ BROWSER_SCREENSHOT_ACTIVITY = {
 
 BROWSER_HOVER_ACTIVITY = {
     "activity_key": "browser_hover",
-    "activity_name": "Hover",
+    "activity_name": "Browser Hover",
     "category": "browser",
     "description": (
         "Moves the mouse pointer over an element "
@@ -3721,7 +3695,7 @@ BROWSER_HOVER_ACTIVITY = {
 
 BROWSER_SCROLL_ACTIVITY = {
     "activity_key": "browser_scroll",
-    "activity_name": "Scroll",
+    "activity_name": "Browser Scroll",
     "category": "browser",
     "description": (
         "Scrolls the browser page by pixels or "
@@ -3864,7 +3838,7 @@ BROWSER_SCROLL_ACTIVITY = {
 
 BROWSER_REFRESH_ACTIVITY = {
     "activity_key": "browser_refresh",
-    "activity_name": "Refresh",
+    "activity_name": "Browser Refresh",
     "category": "browser",
     "description": (
         "Refreshes the current browser page "
@@ -3957,7 +3931,7 @@ BROWSER_REFRESH_ACTIVITY = {
 
 BROWSER_BACK_ACTIVITY = {
     "activity_key": "browser_back",
-    "activity_name": "Back",
+    "activity_name": "Browser Back",
     "category": "browser",
     "description": (
         "Navigates the current browser page back "
@@ -4059,7 +4033,7 @@ BROWSER_BACK_ACTIVITY = {
 
 BROWSER_FORWARD_ACTIVITY = {
     "activity_key": "browser_forward",
-    "activity_name": "Forward",
+    "activity_name": "Browser Forward",
     "category": "browser",
     "description": (
         "Navigates the current browser page forward "
@@ -4161,7 +4135,7 @@ BROWSER_FORWARD_ACTIVITY = {
 
 BROWSER_GET_ATTRIBUTE_ACTIVITY = {
     "activity_key": "browser_get_attribute",
-    "activity_name": "Get Attribute",
+    "activity_name": "Browser Get Attribute",
     "category": "browser",
     "description": (
         "Gets the value of an HTML attribute from an element "
@@ -4271,7 +4245,7 @@ BROWSER_GET_ATTRIBUTE_ACTIVITY = {
 
 BROWSER_SET_ATTRIBUTE_ACTIVITY = {
     "activity_key": "browser_set_attribute",
-    "activity_name": "Set Attribute",
+    "activity_name": "Browser Set Attribute",
     "category": "browser",
     "description": (
         "Sets the value of an HTML attribute on an element "
@@ -4391,7 +4365,7 @@ BROWSER_SET_ATTRIBUTE_ACTIVITY = {
 
 BROWSER_SELECT_DROPDOWN_ACTIVITY = {
     "activity_key": "browser_select_dropdown",
-    "activity_name": "Select Dropdown",
+    "activity_name": "Browser Select Dropdown",
     "category": "browser",
     "description": (
         "Selects an option from a native HTML select element "
@@ -4533,7 +4507,7 @@ BROWSER_SELECT_DROPDOWN_ACTIVITY = {
 
 BROWSER_CHECK_CHECKBOX_ACTIVITY = {
     "activity_key": "browser_check_checkbox",
-    "activity_name": "Check Checkbox",
+    "activity_name": "Browser Check Checkbox",
     "category": "browser",
     "description": (
         "Checks a checkbox in an existing browser session"

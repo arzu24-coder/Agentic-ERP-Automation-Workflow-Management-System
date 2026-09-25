@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 from typing import Any
 
 from app.activities.base import BaseActivity, build_result
@@ -15,14 +16,19 @@ from app.utils.input_normalizer import (
 )
 
 
+# ---------------------------------------------------------
+# Screenshot configuration
+# ---------------------------------------------------------
+
+BROWSER_SCREENSHOT_DIR = "/shared/browser_files/screenshots"
+
+DEFAULT_SCREENSHOT_TYPE = "page"
+DEFAULT_FULL_PAGE = False
+
 SUPPORTED_SCREENSHOT_TYPES = {
     "page",
     "element",
 }
-
-DEFAULT_SCREENSHOT_TYPE = "page"
-DEFAULT_TIMEOUT_MS = None
-DEFAULT_FULL_PAGE = False
 
 
 class BrowserScreenshotActivity(BaseActivity):
@@ -32,8 +38,15 @@ class BrowserScreenshotActivity(BaseActivity):
     Page screenshot:
 
         {
+            "session_id": "{{open_browser_1.data.session_id}}"
+        }
+
+    Page screenshot with full page:
+
+        {
             "session_id": "{{open_browser_1.data.session_id}}",
-            "file_path": "/shared/browser_files/page.png"
+            "screenshot_type": "page",
+            "full_page": true
         }
 
     Element screenshot:
@@ -41,9 +54,11 @@ class BrowserScreenshotActivity(BaseActivity):
         {
             "session_id": "{{open_browser_1.data.session_id}}",
             "screenshot_type": "element",
-            "selector": "#login",
-            "file_path": "/shared/browser_files/login.png"
+            "selector": "#login"
         }
+
+    The screenshot file path is generated internally by the
+    backend and is not required from the user.
     """
 
     activity_key = "browser_screenshot"
@@ -62,7 +77,7 @@ class BrowserScreenshotActivity(BaseActivity):
 
         try:
             # -------------------------------------------------
-            # Session
+            # Session ID
             # -------------------------------------------------
 
             session_id = normalize_session_id(
@@ -77,6 +92,9 @@ class BrowserScreenshotActivity(BaseActivity):
                 "screenshot_type",
                 DEFAULT_SCREENSHOT_TYPE,
             )
+
+            if screenshot_type is None:
+                screenshot_type = DEFAULT_SCREENSHOT_TYPE
 
             if not isinstance(
                 screenshot_type,
@@ -99,12 +117,10 @@ class BrowserScreenshotActivity(BaseActivity):
                 )
 
             # -------------------------------------------------
-            # Selector for element screenshot
+            # Selector
             # -------------------------------------------------
 
-            selector = payload.get(
-                "selector"
-            )
+            selector = payload.get("selector")
 
             if screenshot_type == "element":
 
@@ -125,36 +141,27 @@ class BrowserScreenshotActivity(BaseActivity):
 
                 selector = selector.strip()
 
-            # -------------------------------------------------
-            # Destination
-            # -------------------------------------------------
-
-            file_path = normalize_required_string(
-                payload.get("file_path"),
-                field_name="file_path",
-            )
+                if not selector:
+                    selector = None
 
             # -------------------------------------------------
             # Timeout
-            #
-            # Existing default = None.
-            # Preserve existing behavior.
             # -------------------------------------------------
 
             timeout_ms = normalize_timeout(
                 payload.get("timeout"),
                 field_name="timeout",
-                default=DEFAULT_TIMEOUT_MS,
             )
 
             # -------------------------------------------------
             # Full page
-            #
-            # Existing default = False.
             # -------------------------------------------------
 
             full_page = normalize_bool(
-                payload.get("full_page"),
+                payload.get(
+                    "full_page",
+                    DEFAULT_FULL_PAGE,
+                ),
                 field_name="full_page",
                 default=DEFAULT_FULL_PAGE,
             )
@@ -167,6 +174,10 @@ class BrowserScreenshotActivity(BaseActivity):
                 "__execution_id"
             )
 
+            # -------------------------------------------------
+            # Get browser session
+            # -------------------------------------------------
+
             session = (
                 browser_session_manager.get_session(
                     session_id,
@@ -175,18 +186,33 @@ class BrowserScreenshotActivity(BaseActivity):
             )
 
             # -------------------------------------------------
-            # Create destination directory
+            # Create screenshot directory
             # -------------------------------------------------
 
-            directory = os.path.dirname(
-                os.path.abspath(file_path)
+            os.makedirs(
+                BROWSER_SCREENSHOT_DIR,
+                exist_ok=True,
             )
 
-            if directory:
-                os.makedirs(
-                    directory,
-                    exist_ok=True,
+            # -------------------------------------------------
+            # Generate internal file path
+            # -------------------------------------------------
+
+            unique_id = uuid.uuid4().hex
+
+            if screenshot_type == "element":
+                file_name = (
+                    f"screenshot_element_{unique_id}.png"
                 )
+            else:
+                file_name = (
+                    f"screenshot_page_{unique_id}.png"
+                )
+
+            file_path = os.path.join(
+                BROWSER_SCREENSHOT_DIR,
+                file_name,
+            )
 
             # -------------------------------------------------
             # Screenshot
@@ -194,20 +220,18 @@ class BrowserScreenshotActivity(BaseActivity):
 
             if screenshot_type == "element":
 
-                locator = (
-                    session.page
-                    .locator(selector)
-                    .first
-                )
+                locator = session.page.locator(
+                    selector
+                ).first
 
                 screenshot_kwargs: dict[str, Any] = {
                     "path": file_path,
                 }
 
                 if timeout_ms is not None:
-                    screenshot_kwargs[
-                        "timeout"
-                    ] = timeout_ms
+                    screenshot_kwargs["timeout"] = (
+                        timeout_ms
+                    )
 
                 await locator.screenshot(
                     **screenshot_kwargs
@@ -215,19 +239,33 @@ class BrowserScreenshotActivity(BaseActivity):
 
             else:
 
-                screenshot_kwargs: dict[str, Any] = {
+                screenshot_kwargs = {
                     "path": file_path,
                     "full_page": full_page,
                 }
 
                 if timeout_ms is not None:
-                    screenshot_kwargs[
-                        "timeout"
-                    ] = timeout_ms
+                    screenshot_kwargs["timeout"] = (
+                        timeout_ms
+                    )
 
                 await session.page.screenshot(
                     **screenshot_kwargs
                 )
+
+            # -------------------------------------------------
+            # Verify generated file
+            # -------------------------------------------------
+
+            if not os.path.isfile(file_path):
+                raise RuntimeError(
+                    "Screenshot was created but the "
+                    "output file could not be found."
+                )
+
+            file_size = os.path.getsize(
+                file_path
+            )
 
             # -------------------------------------------------
             # Result
@@ -240,21 +278,15 @@ class BrowserScreenshotActivity(BaseActivity):
                     "screenshot_type": screenshot_type,
                     "selector": selector,
                     "file_path": file_path,
-                    "file_name": os.path.basename(
-                        file_path
-                    ),
-                    "file_size": os.path.getsize(
-                        file_path
-                    ),
+                    "file_name": file_name,
+                    "file_size": file_size,
                     "full_page": (
                         full_page
                         if screenshot_type == "page"
                         else False
                     ),
                     "url": session.page.url,
-                    "title": (
-                        await session.page.title()
-                    ),
+                    "title": await session.page.title(),
                     "status": "SCREENSHOT_TAKEN",
                 },
                 activity_key=self.activity_key,
@@ -265,8 +297,7 @@ class BrowserScreenshotActivity(BaseActivity):
             return build_result(
                 False,
                 error=(
-                    f"Failed to take screenshot: "
-                    f"{exc}"
+                    f"Failed to take screenshot: {exc}"
                 ),
                 activity_key=self.activity_key,
             )
