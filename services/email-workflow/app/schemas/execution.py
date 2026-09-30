@@ -48,3 +48,21 @@ class WorkflowExecutionOut(BaseModel):
     started_at: datetime | None = None
     completed_at: datetime | None = None
     activities: list[ActivityExecutionOut] = []
+
+
+class ExecutionEventOut(BaseModel):
+    """Wire shape for a single SSE event pushed by GET /executions/{id}/stream.
+
+    Reused for both per-node ("activity") and whole-run ("workflow") events —
+    node_id/activity_key are None for workflow-level events.
+    """
+
+    type: str
+    node_id: str | None = None
+    activity_key: str | None = None
+    status: str
+    input_data: dict[str, Any] | None = None
+    output_data: dict[str, Any] | None = None
+    error: str | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None

@@ -13,6 +13,7 @@ from app.models.execution import (
     ActivityExecution,
     WorkflowExecution,
 )
+from app.services.events import publish_execution_event
 from app.services.registry import (
     get_activity,
     is_registered,
@@ -21,7 +22,6 @@ from app.services.template import (
     VariableResolutionError,
     resolve_value,
 )
-
 
 BROWSER_ACTIVITY_PREFIX = "browser_"
 BROWSER_OPEN_ACTIVITY_KEY = "browser_open"
@@ -190,6 +190,21 @@ async def mark_execution_started(
 
             await db.commit()
 
+            await publish_execution_event(
+                execution_id,
+                {
+                    "type": "workflow",
+                    "node_id": None,
+                    "activity_key": None,
+                    "status": "RUNNING",
+                    "input_data": None,
+                    "output_data": None,
+                    "error": None,
+                    "started_at": execution.started_at,
+                    "completed_at": None,
+                },
+            )
+
     logger.info(
         "[WORKFLOW] execution started",
         execution_id=execution_id,
@@ -237,6 +252,21 @@ async def mark_execution_finished(
             )
 
             await db.commit()
+
+            await publish_execution_event(
+                execution_id,
+                {
+                    "type": "workflow",
+                    "node_id": None,
+                    "activity_key": None,
+                    "status": execution.status,
+                    "input_data": None,
+                    "output_data": execution.output_data,
+                    "error": execution.error,
+                    "started_at": execution.started_at,
+                    "completed_at": execution.completed_at,
+                },
+            )
 
     if payload["status"] == "COMPLETED":
 
@@ -556,6 +586,21 @@ async def execute_activity(
 
             await db.commit()
 
+            await publish_execution_event(
+                execution_id,
+                {
+                    "type": "activity",
+                    "node_id": node_id,
+                    "activity_key": activity_key,
+                    "status": "FAILED",
+                    "input_data": node_execution.input_data,
+                    "output_data": None,
+                    "error": err_msg,
+                    "started_at": node_execution.started_at,
+                    "completed_at": node_execution.completed_at,
+                },
+            )
+
         return {
             "success": False,
             "data": None,
@@ -680,6 +725,21 @@ async def execute_activity(
 
         await db.commit()
 
+        await publish_execution_event(
+            execution_id,
+            {
+                "type": "activity",
+                "node_id": node_id,
+                "activity_key": activity_key,
+                "status": "RUNNING",
+                "input_data": input_data,
+                "output_data": None,
+                "error": None,
+                "started_at": node_execution.started_at,
+                "completed_at": None,
+            },
+        )
+
         # ---------------------------------------------------------
         # Check activity registry
         # ---------------------------------------------------------
@@ -756,6 +816,21 @@ async def execute_activity(
         )
 
         await db.commit()
+
+        await publish_execution_event(
+            execution_id,
+            {
+                "type": "activity",
+                "node_id": node_id,
+                "activity_key": activity_key,
+                "status": node_execution.status,
+                "input_data": input_data,
+                "output_data": node_execution.output_data,
+                "error": node_execution.error,
+                "started_at": node_execution.started_at,
+                "completed_at": node_execution.completed_at,
+            },
+        )
 
     # -------------------------------------------------------------
     # Activity logs

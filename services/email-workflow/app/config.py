@@ -19,6 +19,11 @@ class Settings(BaseAppSettings):
     # ── Database ──────────────────────────────────────────────────────────
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/workflow_db"
 
+    # ── Redis (execution event streaming) ───────────────────────────────────
+    redis_url: str = "redis://localhost:6380/0"
+    sse_heartbeat_seconds: int = 15
+    sse_max_duration_seconds: int = 3600
+
     # ── Service identity ──────────────────────────────────────────────────
     service_name: str = "workflow-service"
     service_port: int = 8014

@@ -77,8 +77,10 @@ services:
     command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload --reload-dir /app --reload-dir /shared
     environment:
       <<: *common-env
-      SERVICE_NAME: email-workflow  
+      SERVICE_NAME: email-workflow
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT}/workflow_db
+      SSE_HEARTBEAT_SECONDS: "${SSE_HEARTBEAT_SECONDS:-15}"
+      SSE_MAX_DURATION_SECONDS: "${SSE_MAX_DURATION_SECONDS:-3600}"
       TEMPORAL_HOST: temporal:7233
       TEMPORAL_NAMESPACE: ${TEMPORAL_NAMESPACE:-default}
       TEMPORAL_TASK_QUEUE: ${TEMPORAL_TASK_QUEUE:-workflow-task-queue}
@@ -224,7 +226,10 @@ services:
       OUTLOOK_ATTACHMENT_STORAGE_PATH: ${OUTLOOK_ATTACHMENT_STORAGE_PATH:-storage/outlook/attachments}
 
     depends_on:
-      - temporal
+      temporal:
+        condition: service_started
+      redis:
+        condition: service_healthy
 
     restart: unless-stopped
 
