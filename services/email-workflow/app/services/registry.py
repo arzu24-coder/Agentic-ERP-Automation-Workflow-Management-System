@@ -78,6 +78,8 @@ from app.activities.browser_activities.browser_get_attribute import BrowserGetAt
 from app.activities.browser_activities.browser_set_attribute import BrowserSetAttributeActivity
 from app.activities.browser_activities.browser_select_dropdown import BrowserSelectDropdownActivity
 from app.activities.browser_activities.browser_check_checkbox import BrowserCheckCheckboxActivity
+from app.activities.browser_activities.browser_uncheck_checkbox import BrowserUncheckCheckboxActivity
+from app.activities.browser_activities.browser_close import BrowserCloseActivity
 
 
 
@@ -154,6 +156,8 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "browser_set_attribute": BrowserSetAttributeActivity,
     "browser_select_dropdown": BrowserSelectDropdownActivity,
     "browser_check_checkbox": BrowserCheckCheckboxActivity,
+    "browser_uncheck_checkbox": BrowserUncheckCheckboxActivity,
+    "browser_close": BrowserCloseActivity,
 
     
 }
