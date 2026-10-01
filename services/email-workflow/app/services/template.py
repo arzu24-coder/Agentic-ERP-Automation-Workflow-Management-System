@@ -27,11 +27,11 @@ from typing import Any
 
 
 _TEMPLATE_PATTERN = re.compile(
-    r"\{\{\s*([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)\s*\}\}"
+    r"\{\{\s*([a-zA-Z0-9_.\-\[\]]+)\s*\}\}"
 )
 
 _FULL_TEMPLATE_PATTERN = re.compile(
-    r"^\{\{\s*([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)\s*\}\}$"
+    r"^\{\{\s*([a-zA-Z0-9_.\-\[\]]+)\s*\}\}$"
 )
 
 
@@ -45,7 +45,7 @@ def resolve_path(
     *,
     strict: bool = True,
 ) -> Any:
-    """Resolve a dotted path against workflow execution context.
+    """Resolve a dotted path (supporting [index] array syntax) against workflow execution context.
 
     If strict is True, raises VariableResolutionError when a node or property
     in the path cannot be found, or when traversing further into a null/None value.
@@ -57,28 +57,48 @@ def resolve_path(
         return None
 
     value: Any = context
-    parts = path.strip().split(".")
+    # Normalize array brackets like messages[0].from -> messages.0.from
+    normalized_path = re.sub(r"\[(\d+)\]", r".\1", path.strip())
+    parts = [p for p in normalized_path.split(".") if p]
     traversed: list[str] = []
 
     for part in parts:
         traversed.append(part)
         if isinstance(value, dict):
             if part not in value:
-                # Check fallback to context["variables"] if looking up top-level variable
+                # 1. Check fallback to context["variables"] if looking up top-level variable
                 if (
                     len(traversed) == 1
                     and isinstance(value.get("variables"), dict)
                     and part in value["variables"]
                 ):
                     value = value["variables"][part]
-                elif strict:
-                    if len(traversed) == 1:
+                # 2. Check fallback by activity_key or prefix if looking up top-level node
+                elif len(traversed) == 1:
+                    matched_val = None
+                    norm_part = part.lower().replace(" ", "_")
+                    for k, v in value.items():
+                        if k in ("variables", "workflow", "error", "__output") or not isinstance(v, dict):
+                            continue
+                        act = (v.get("metadata") or {}).get("activity") or v.get("activity_key")
+                        if act and str(act).lower() == norm_part:
+                            matched_val = v
+                            break
+                        if k.lower().startswith(norm_part) or norm_part in k.lower():
+                            matched_val = v
+                            break
+                    if matched_val is not None:
+                        value = matched_val
+                    elif strict:
                         available = sorted(list(context.keys()))
                         raise VariableResolutionError(
                             f"Variable reference '{{{{{path}}}}}' failed: "
                             f"Node '{part}' not found in execution context. "
                             f"Available nodes: {available}"
                         )
+                    else:
+                        return None
+                elif strict:
                     parent_path = ".".join(traversed[:-1])
                     available_keys = sorted(list(value.keys()))
                     raise VariableResolutionError(

@@ -133,6 +133,38 @@ def _eval_node(node: ast.AST) -> Any:
             if k is not None
         }
 
+    if isinstance(node, ast.Call):
+        # 1. Method call on object: e.g. x.lower(), x.strip(), x.startswith(...)
+        if isinstance(node.func, ast.Attribute):
+            obj = _eval_node(node.func.value)
+            method_name = node.func.attr
+            if method_name in ("lower", "upper", "strip", "lstrip", "rstrip", "title", "capitalize"):
+                if isinstance(obj, str):
+                    return getattr(obj, method_name)()
+                return ""
+            elif method_name in ("startswith", "endswith", "replace"):
+                args = [_eval_node(a) for a in node.args]
+                if isinstance(obj, str):
+                    return getattr(obj, method_name)(*args)
+                return False
+            raise ExpressionEvaluationError(f"Unsupported method call: .{method_name}()")
+
+        # 2. Builtin function call: e.g. len(x), int(x), str(x)
+        if isinstance(node.func, ast.Name):
+            func_name = node.func.id.lower()
+            args = [_eval_node(a) for a in node.args]
+            if func_name == "len" and len(args) == 1:
+                return len(args[0])
+            elif func_name == "str" and len(args) == 1:
+                return str(args[0])
+            elif func_name == "int" and len(args) == 1:
+                return int(args[0])
+            elif func_name == "float" and len(args) == 1:
+                return float(args[0])
+            elif func_name == "bool" and len(args) == 1:
+                return bool(args[0])
+            raise ExpressionEvaluationError(f"Unsupported function call: {node.func.id}()")
+
     raise ExpressionEvaluationError(
         f"Expression contains unsupported construct: {type(node).__name__}"
     )
