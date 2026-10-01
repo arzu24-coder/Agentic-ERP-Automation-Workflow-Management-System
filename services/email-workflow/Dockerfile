@@ -24,13 +24,23 @@ RUN python -m playwright install --with-deps chromium
 
 # Install virtual display server for headed Chromium
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends xvfb && \
+    apt-get install -y --no-install-recommends \
+        xvfb \
+        x11vnc \
+        novnc \
+        websockify && \
     rm -rf /var/lib/apt/lists/*
 
 RUN chmod -R 755 /ms-playwright
 
+# Runtime directories used by X11/VNC
+RUN mkdir -p /tmp/.X11-unix && \
+    chmod 1777 /tmp/.X11-unix
+
 USER appuser
 
 EXPOSE 8001
+EXPOSE 5900
+EXPOSE 7900
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]

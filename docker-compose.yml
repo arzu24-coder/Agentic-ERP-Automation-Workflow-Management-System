@@ -187,8 +187,64 @@ services:
       - sh
       - -c
       - |
-        Xvfb :99 -screen 0 1280x720x24 -ac &
+
+        echo "=========================================="
+        echo "Starting Xvfb..."
+        echo "=========================================="
+
+        Xvfb :99 \
+          -screen 0 1280x720x24 \
+          -ac \
+          +extension GLX \
+          +render \
+          +extension RANDR &
+
         export DISPLAY=:99
+
+        echo "Waiting for Xvfb..."
+
+        for i in $(seq 1 30); do
+          if xdpyinfo -display :99 >/dev/null 2>&1; then
+            echo "Xvfb is ready."
+            break
+          fi
+
+          sleep 1
+        done
+
+        echo "=========================================="
+        echo "Starting x11vnc..."
+        echo "=========================================="
+
+        x11vnc \
+          -display :99 \
+          -forever \
+          -shared \
+          -nopw \
+          -rfbport 5900 \
+          -listen 0.0.0.0 \
+          -noxrecord \
+          -noxfixes \
+          -noxdamage &
+
+        echo "=========================================="
+        echo "Starting noVNC..."
+        echo "=========================================="
+
+        websockify \
+          --web=/usr/share/novnc \
+          7900 \
+          localhost:5900 &
+
+        echo "=========================================="
+        echo "Browser display is available at:"
+        echo "http://localhost:7900/vnc.html"
+        echo "=========================================="
+
+        echo "=========================================="
+        echo "Starting Temporal Worker..."
+        echo "=========================================="
+
         exec watchfiles --filter python "python -m app.temporal.worker" /app /shared
 
     environment:
@@ -225,6 +281,9 @@ services:
       OUTLOOK_DEFAULT_FOLDER: ${OUTLOOK_DEFAULT_FOLDER:-Inbox}
       OUTLOOK_ATTACHMENT_STORAGE_PATH: ${OUTLOOK_ATTACHMENT_STORAGE_PATH:-storage/outlook/attachments}
 
+    ports:
+      - "7900:7900"
+    
     depends_on:
       temporal:
         condition: service_started

@@ -4607,6 +4607,171 @@ BROWSER_CHECK_CHECKBOX_ACTIVITY = {
     "created_by": None,
 }
 
+BROWSER_UNCHECK_CHECKBOX_ACTIVITY = {
+    "activity_key": "browser_uncheck_checkbox",
+    "activity_name": "Uncheck Checkbox",
+    "category": "browser",
+    "description": (
+        "Unchecks a checkbox in an existing "
+        "browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "properties": {
+            "selector": {
+                "type": "string",
+                "x-label": "Checkbox Selector",
+                "x-widget": "text",
+                "description": (
+                    "Selector of the checkbox to uncheck."
+                ),
+            },
+
+            "force": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Force",
+                "x-widget": "checkbox",
+                "description": (
+                    "Force the uncheck operation even "
+                    "if the checkbox is not normally actionable."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+                "description": (
+                    "Maximum time to wait for the "
+                    "checkbox operation."
+                ),
+            },
+        },
+
+        "required": [
+            "selector",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "checked": {
+                "type": "boolean",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "UNCHECKED",
+                ],
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+
+            "force": {
+                "type": "boolean",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "checked",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+
+BROWSER_CLOSE_ACTIVITY = {
+    "activity_key": "browser_close",
+    "activity_name": "Close Browser",
+    "category": "browser",
+    "description": (
+        "Closes an existing Playwright browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "x-runtime-injected-fields": [
+            "session_id",
+        ],
+
+        "properties": {},
+
+        "required": [],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "CLOSED",
+                ],
+            },
+        },
+
+        "required": [
+            "session_id",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+
 
 # ==============================================================================
 # CONTROL-FLOW ACTIVITIES
@@ -5317,6 +5482,9 @@ ACTIVITIES = [
     BROWSER_SET_ATTRIBUTE_ACTIVITY,
     BROWSER_SELECT_DROPDOWN_ACTIVITY,
     BROWSER_CHECK_CHECKBOX_ACTIVITY,
+    BROWSER_UNCHECK_CHECKBOX_ACTIVITY, 
+    BROWSER_CLOSE_ACTIVITY,
+
     # PDF activities
     MERGE_PDF_ACTIVITY,
     SPLIT_PDF_ACTIVITY,
