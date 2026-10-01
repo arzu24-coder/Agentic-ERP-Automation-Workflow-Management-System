@@ -176,3 +176,20 @@ def get_activity(activity_key: str) -> BaseActivity:
 
 def registered_types() -> set[str]:
     return set(ACTIVITY_REGISTRY.keys())
+
+
+from app.activities.control_flow import CONTROL_FLOW_ACTIVITIES
+
+
+def is_control_flow(activity_key: str) -> bool:
+    """Return whether *activity_key* is a recognized workflow control-flow node."""
+    return activity_key in CONTROL_FLOW_ACTIVITIES
+
+
+def get_control_flow_activity(activity_key: str) -> BaseActivity:
+    """Instantiate the control-flow activity class for *activity_key*."""
+    activity_cls = CONTROL_FLOW_ACTIVITIES.get(activity_key)
+    if activity_cls is None:
+        raise KeyError(f"No control-flow activity for '{activity_key}'")
+    return activity_cls()
+

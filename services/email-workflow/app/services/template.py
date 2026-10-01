@@ -6,13 +6,18 @@ Supports:
     {{node_id.data.field}}
 
   These preserve the original Python type. For example, a referenced
-  list remains a list and a referenced dict remains a dict.
+  list remains a list, a referenced dict remains a dict, and None remains None.
 
 - Embedded references:
     "Invoice {{invoice_1.data.invoice_number}} processed"
 
   These are converted to strings because they are part of a larger
-  string value.
+  string value. Embedded None values resolve to an empty string.
+
+- Variables fallback:
+    {{user_id}}
+
+  Resolves from context["variables"]["user_id"] if not present as a top-level node.
 """
 
 from __future__ import annotations
@@ -22,11 +27,11 @@ from typing import Any
 
 
 _TEMPLATE_PATTERN = re.compile(
-    r"\{\{\s*([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_-]+)*)\s*\}\}"
+    r"\{\{\s*([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)\s*\}\}"
 )
 
 _FULL_TEMPLATE_PATTERN = re.compile(
-    r"^\{\{\s*([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_-]+)*)\s*\}\}$"
+    r"^\{\{\s*([a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*)\s*\}\}$"
 )
 
 
@@ -43,18 +48,30 @@ def resolve_path(
     """Resolve a dotted path against workflow execution context.
 
     If strict is True, raises VariableResolutionError when a node or property
-    in the path cannot be found.
+    in the path cannot be found, or when traversing further into a null/None value.
+    Existing keys with value None are valid and return None.
     """
+    if not path or not path.strip():
+        if strict:
+            raise VariableResolutionError("Variable path cannot be empty.")
+        return None
 
     value: Any = context
-    parts = path.split(".")
+    parts = path.strip().split(".")
     traversed: list[str] = []
 
     for part in parts:
         traversed.append(part)
         if isinstance(value, dict):
             if part not in value:
-                if strict:
+                # Check fallback to context["variables"] if looking up top-level variable
+                if (
+                    len(traversed) == 1
+                    and isinstance(value.get("variables"), dict)
+                    and part in value["variables"]
+                ):
+                    value = value["variables"][part]
+                elif strict:
                     if len(traversed) == 1:
                         available = sorted(list(context.keys()))
                         raise VariableResolutionError(
@@ -69,8 +86,10 @@ def resolve_path(
                         f"Key '{part}' not found in '{parent_path}'. "
                         f"Available keys: {available_keys}"
                     )
-                return None
-            value = value[part]
+                else:
+                    return None
+            else:
+                value = value[part]
         elif isinstance(value, (list, tuple)):
             try:
                 index = int(part)
@@ -84,7 +103,7 @@ def resolve_path(
                     )
                 return None
         else:
-            if not hasattr(value, part):
+            if part.startswith("_") or not hasattr(value, part):
                 if strict:
                     parent_path = ".".join(traversed[:-1])
                     raise VariableResolutionError(
@@ -94,6 +113,7 @@ def resolve_path(
                 return None
             value = getattr(value, part)
 
+        # If an intermediate value is None, traversing further into it is invalid
         if value is None and len(traversed) < len(parts):
             if strict:
                 parent_path = ".".join(traversed)
@@ -101,11 +121,6 @@ def resolve_path(
                     f"Variable reference '{{{{{path}}}}}' failed: '{parent_path}' is null/None."
                 )
             return None
-
-    if value is None and strict:
-        raise VariableResolutionError(
-            f"Variable reference '{{{{{path}}}}}' resolved to null/None."
-        )
 
     return value
 
@@ -148,7 +163,7 @@ def resolve_value(
     """Recursively resolve workflow template values.
 
     A string consisting only of one template preserves the resolved
-    object's original type.
+    object's original type (dict, list, int, float, bool, None, etc.).
     """
 
     if isinstance(value, str):
@@ -189,4 +204,4 @@ def resolve_value(
             for item in value
         ]
 
-    return value
+    return value

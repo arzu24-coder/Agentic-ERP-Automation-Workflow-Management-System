@@ -42,6 +42,125 @@ S3_ACTIVITY_KEYS = {
     "s3_copy_object",
 }
 
+CONTROL_FLOW_TYPES: set[str] = {
+    "start",
+    "end",
+    "if",
+    "else",
+    "else_if",
+    "elif",
+    "switch",
+    "for_each",
+    "foreach",
+    "for_each_row",
+    "while",
+    "do_while",
+    "repeat",
+    "break",
+    "continue",
+    "sequence",
+    "parallel",
+    "delay",
+    "timeout",
+    "try",
+    "catch",
+    "finally",
+    "throw",
+    "rethrow",
+    "log_message",
+    "log",
+    "comment",
+    "invoke_workflow",
+}
+
+LOOP_ACTIVITY_KEYS: set[str] = {
+    "for_each",
+    "foreach",
+    "for_each_row",
+    "while",
+    "do_while",
+    "repeat",
+}
+
+BRANCH_ACTIVITY_KEYS: set[str] = {
+    "if",
+    "else",
+    "else_if",
+    "elif",
+    "switch",
+    "parallel",
+    "try",
+    "catch",
+    "finally",
+}
+
+
+def is_control_flow_node(activity_key: str | None) -> bool:
+    """Return True if activity_key is an engine-level control flow construct."""
+    if not activity_key:
+        return False
+    return str(activity_key).lower().strip() in CONTROL_FLOW_TYPES
+
+
+def get_outgoing_edges(
+    workflow_json: dict[str, Any],
+    source_node_id: str,
+    *,
+    handle: str | None = None,
+) -> list[dict[str, Any]]:
+    """Return all outgoing edges from source_node_id, optionally filtered by sourceHandle."""
+    edges = workflow_json.get("edges") or []
+    results: list[dict[str, Any]] = []
+    for edge in edges:
+        if edge.get("source") != source_node_id:
+            continue
+        if handle is not None:
+            data = edge.get("data") if isinstance(edge.get("data"), dict) else {}
+            handles = [
+                edge.get("sourceHandle"),
+                edge.get("source_handle"),
+                edge.get("handle"),
+                edge.get("label"),
+                data.get("sourceHandle"),
+                data.get("source_handle"),
+                data.get("handle"),
+                data.get("label"),
+            ]
+            handle_strs = [str(h).strip().lower() for h in handles if h is not None and str(h).strip()]
+            target_h = handle.strip().lower()
+            if target_h not in handle_strs:
+                continue
+        results.append(edge)
+    return results
+
+
+def find_start_node_id(workflow_json: dict[str, Any]) -> str | None:
+    """Find the start node ID (explicit Start node, or first node with in-degree 0)."""
+    nodes = workflow_json.get("nodes") or []
+    if not nodes:
+        return None
+
+    # Check for explicit start node
+    for node in nodes:
+        ntype = str(node.get("type") or node.get("activity_key") or "").strip().lower()
+        if ntype == "start":
+            return node.get("id")
+
+    # Fallback to node with in-degree 0
+    edges = workflow_json.get("edges") or []
+    node_ids = [n.get("id") for n in nodes if n.get("id")]
+    if not node_ids:
+        return None
+    try:
+        _, _, indegree = _build_adjacency(node_ids, edges)
+        zero_in = [nid for nid in node_ids if indegree.get(nid, 0) == 0]
+        if zero_in:
+            return zero_in[0]
+    except Exception:
+        pass
+
+    return node_ids[0]
+
 
 def _build_adjacency(
     node_ids: list[str],
@@ -417,7 +536,15 @@ def find_s3_connection_node(
             break
 
         node = node_map[node_id]
-        if node.get("type") == S3_CONNECTION_ACTIVITY_KEY:
+        node_act = str(
+            node.get("type")
+            or (node.get("data") or {}).get("activity_key")
+            or (node.get("data") or {}).get("type")
+            or node.get("activity_key")
+            or ""
+        ).strip().lower()
+
+        if node_act == S3_CONNECTION_ACTIVITY_KEY or node_act == "s3connection":
             current_distance = distance
             matches.append(node_id)
             continue
@@ -441,7 +568,13 @@ def validate_s3_connection_dependencies(
 
     for node in nodes:
         node_id = node["id"]
-        node_type = node.get("type")
+        node_type = str(
+            node.get("type")
+            or (node.get("data") or {}).get("activity_key")
+            or (node.get("data") or {}).get("type")
+            or node.get("activity_key")
+            or ""
+        ).strip().lower()
 
         if node_type not in S3_ACTIVITY_KEYS:
             continue
@@ -450,6 +583,8 @@ def validate_s3_connection_dependencies(
         has_explicit_conn = (
             (data.get("config") or {}).get("connection_id") is not None
             or (data.get("input") or {}).get("connection_id") is not None
+            or (data.get("fields") or {}).get("connection_id") is not None
+            or data.get("connection_id") is not None
         )
         if has_explicit_conn:
             continue
@@ -520,12 +655,12 @@ def validate_workflow_definition(
                 f"Node '{node_id}' is missing a 'type'"
             )
 
-        if node_type not in known_types:
+        if node_type not in known_types and node_type not in CONTROL_FLOW_TYPES:
             raise WorkflowValidationError(
                 f"Node '{node_id}' has unknown "
                 f"activity type '{node_type}'. "
                 f"Registered types: "
-                f"{sorted(known_types)}"
+                f"{sorted(known_types | CONTROL_FLOW_TYPES)}"
             )
 
     if len(nodes) > 1 and not edges:
@@ -533,9 +668,20 @@ def validate_workflow_definition(
             "Workflow has multiple nodes but no edges"
         )
 
-    order = compute_execution_order(
-        workflow_json
+    has_loop_nodes = any(
+        str(node.get("type") or node.get("activity_key") or "").lower() in LOOP_ACTIVITY_KEYS
+        for node in nodes
     )
+
+    try:
+        order = compute_execution_order(workflow_json)
+    except WorkflowValidationError as exc:
+        if has_loop_nodes and "cycle" in str(exc).lower():
+            node_ids = [n["id"] for n in nodes]
+            _build_adjacency(node_ids, edges)
+            order = [n["id"] for n in nodes]
+        else:
+            raise
 
     validate_email_connection_dependencies(
         workflow_json

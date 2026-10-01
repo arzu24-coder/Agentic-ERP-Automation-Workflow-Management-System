@@ -328,13 +328,96 @@ class S3UploadActivity(BaseActivity):
         context: dict[str, Any],
     ) -> dict[str, Any]:
         connection_id = config.get("connection_id") or input_data.get("connection_id")
-        file_path = input_data.get("file_path") or config.get("file_path")
-        base64_content = input_data.get("base64") or config.get("base64")
-        filename = input_data.get("filename") or config.get("filename")
+        file_path = (
+            input_data.get("file_path")
+            or config.get("file_path")
+            or input_data.get("file")
+            or config.get("file")
+            or input_data.get("filePath")
+            or config.get("filePath")
+            or input_data.get("source_file")
+            or config.get("source_file")
+            or input_data.get("path")
+            or config.get("path")
+            or input_data.get("output_file")
+            or config.get("output_file")
+            or input_data.get("document")
+            or config.get("document")
+        )
+        base64_content = (
+            input_data.get("base64")
+            or config.get("base64")
+            or input_data.get("base64_content")
+            or config.get("base64_content")
+            or input_data.get("base64_data")
+            or config.get("base64_data")
+            or input_data.get("content")
+            or config.get("content")
+        )
+        filename = (
+            input_data.get("filename")
+            or config.get("filename")
+            or input_data.get("file_name")
+            or config.get("file_name")
+        )
         object_key = _extract_key(input_data, config, "object_key")
         raw_bucket = input_data.get("bucket_name") or config.get("bucket_name")
         configured_bucket = str(raw_bucket).strip() if raw_bucket and str(raw_bucket).strip() else None
         content_type = input_data.get("content_type") or config.get("content_type")
+
+        # Auto-discover file output from upstream completed nodes in context if not explicitly provided
+        if not file_path and not base64_content and context:
+            for k, val in reversed(list(context.items())):
+                if k in ("variables", "workflow", "error", "__output") or not isinstance(val, dict):
+                    continue
+                if not val.get("success"):
+                    continue
+                data_val = val.get("data")
+                if isinstance(data_val, dict):
+                    candidate = (
+                        data_val.get("file")
+                        or data_val.get("file_path")
+                        or data_val.get("filePath")
+                        or data_val.get("output_file")
+                        or data_val.get("output_path")
+                        or data_val.get("dest_path")
+                        or data_val.get("download_path")
+                        or data_val.get("path")
+                    )
+                    if candidate and isinstance(candidate, str) and candidate.strip():
+                        file_path = candidate.strip()
+                        if not filename:
+                            filename = data_val.get("filename") or Path(file_path).name
+                        logger.info(
+                            "[S3_UPLOAD] auto-discovered upstream file '%s' from node '%s'",
+                            file_path,
+                            k,
+                        )
+                        break
+
+                    candidate_b64 = (
+                        data_val.get("base64")
+                        or data_val.get("base64_content")
+                        or data_val.get("base64_data")
+                    )
+                    if candidate_b64 and isinstance(candidate_b64, str) and candidate_b64.strip():
+                        base64_content = candidate_b64.strip()
+                        if not filename:
+                            filename = data_val.get("filename")
+                        logger.info(
+                            "[S3_UPLOAD] auto-discovered upstream base64 from node '%s'",
+                            k,
+                        )
+                        break
+
+        # Auto-default object_key from filename or file_path if not explicitly provided
+        if not object_key:
+            if filename:
+                object_key = str(filename).strip()
+            elif file_path:
+                object_key = Path(str(file_path)).name
+            elif base64_content:
+                object_key = f"upload_{uuid.uuid4().hex[:8]}"
 
         if object_key:
             object_key = str(object_key).strip()
