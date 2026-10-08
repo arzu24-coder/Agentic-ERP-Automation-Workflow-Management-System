@@ -26,6 +26,24 @@ class BaseActivity(ABC):
         """Execute the activity and return a standardized result dict."""
         raise NotImplementedError
 
+    def evaluate_expression(
+        self,
+        expression: Any,
+        context: dict[str, Any] | Any = None,
+    ) -> Any:
+        """Evaluate an expression using the platform ExpressionEngine."""
+        from app.services.expression import ExpressionEngine
+        return ExpressionEngine.evaluate(expression, context)
+
+    def evaluate_condition(
+        self,
+        condition: Any,
+        context: dict[str, Any] | Any = None,
+    ) -> bool:
+        """Evaluate a condition expression returning a boolean using the platform ExpressionEngine."""
+        from app.services.expression import ExpressionEngine
+        return ExpressionEngine.evaluate_condition(condition, context)
+
 
 def build_result(
     success: bool,

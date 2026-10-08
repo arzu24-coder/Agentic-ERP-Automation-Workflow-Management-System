@@ -25,7 +25,12 @@ with workflow.unsafe.imports_passed_through():
         find_start_node_id,
         is_control_flow_node,
     )
-    from app.services.expression import evaluate_condition, safe_eval
+    from app.services.expression import (
+        ExpressionContext,
+        ExpressionEngine,
+        evaluate_condition,
+        safe_eval,
+    )
     from app.services.template import resolve_template, resolve_value
 
 BROWSER_ACTIVITY_PREFIX = "browser_"
@@ -154,13 +159,29 @@ class DynamicWorkflow:
             schedule_to_close_timeout=timedelta(seconds=30),
         )
 
-        context: dict[str, Any] = {
-            "variables": dict(payload.get("input_data") or {}),
-            "workflow": {
+        context: ExpressionContext = ExpressionContext(
+            variables=dict(payload.get("input_data") or {}),
+            workflow_info={
                 "id": workflow_id,
                 "execution_id": execution_id,
             },
-        }
+        )
+        for node in workflow_definition.get("nodes", []):
+            nid = node.get("id")
+            if nid:
+                nname = (
+                    node.get("node_name")
+                    or node.get("name")
+                    or (node.get("data") or {}).get("node_name")
+                    or (node.get("data") or {}).get("name")
+                    or (node.get("data") or {}).get("label")
+                    or node.get("label")
+                    or node.get("activity_key")
+                    or node.get("type")
+                    or nid
+                )
+                act_k = str(node.get("activity_key") or node.get("type") or "")
+                context.register_node_metadata(str(nid), str(nname), act_k)
 
         has_control_flow = any(
             is_control_flow_node(node.get("activity_key") or node.get("type"))
@@ -197,6 +218,22 @@ class DynamicWorkflow:
                         execution_id=execution_id,
                         workflow_definition=workflow_definition,
                     )
+                    node_name = (
+                        node.get("node_name")
+                        or node.get("name")
+                        or (node.get("data") or {}).get("node_name")
+                        or (node.get("data") or {}).get("name")
+                        or (node.get("data") or {}).get("label")
+                        or node.get("label")
+                        or activity_key
+                        or node_id
+                    )
+                    context.register_node(
+                        node_name=str(node_name),
+                        activity_type=activity_key,
+                        node_id=node_id,
+                        data=result,
+                    )
                     context[node_id] = result
             else:
                 # -------------------------------------------------------------
@@ -217,24 +254,34 @@ class DynamicWorkflow:
                 context["__output"] = halt.output
 
         except Exception as exc:
+            serializable_ctx = (
+                context.to_serializable_dict()
+                if hasattr(context, "to_serializable_dict")
+                else dict(context)
+            )
             await workflow.execute_activity(
                 "mark_execution_finished",
                 {
                     "execution_id": execution_id,
                     "status": "FAILED",
-                    "output_data": context,
+                    "output_data": serializable_ctx,
                     "error": str(exc),
                 },
                 schedule_to_close_timeout=timedelta(seconds=30),
             )
             raise
 
+        serializable_ctx = (
+            context.to_serializable_dict()
+            if hasattr(context, "to_serializable_dict")
+            else dict(context)
+        )
         await workflow.execute_activity(
             "mark_execution_finished",
             {
                 "execution_id": execution_id,
                 "status": "COMPLETED",
-                "output_data": context,
+                "output_data": serializable_ctx,
                 "error": None,
             },
             schedule_to_close_timeout=timedelta(seconds=30),
@@ -243,7 +290,7 @@ class DynamicWorkflow:
         workflow.logger.info(
             f"[WORKFLOW] workflow completed execution_id={execution_id}"
         )
-        return context
+        return serializable_ctx
 
     def _extract_node_payload(
         self,
@@ -448,6 +495,12 @@ class DynamicWorkflow:
             else timedelta(minutes=5)
         )
 
+        serializable_ctx = (
+            context.to_serializable_dict()
+            if hasattr(context, "to_serializable_dict")
+            else dict(context)
+        )
+
         result = await workflow.execute_activity(
             "execute_activity",
             {
@@ -456,7 +509,7 @@ class DynamicWorkflow:
                 "activity_key": activity_key,
                 "input_data": input_data,
                 "config": config,
-                "context": context,
+                "context": serializable_ctx,
                 "browser_session_id": browser_session_id,
                 "email_connection_node_id": email_connection_node_id,
                 "email_receive_node_id": email_receive_node_id,
@@ -547,6 +600,23 @@ class DynamicWorkflow:
                     workflow_definition=workflow_definition,
                     activity_timeout=activity_timeout,
                 )
+                node_name = (
+                    node.get("node_name")
+                    or node.get("name")
+                    or (node.get("data") or {}).get("node_name")
+                    or (node.get("data") or {}).get("name")
+                    or (node.get("data") or {}).get("label")
+                    or node.get("label")
+                    or activity_key
+                    or node_id
+                )
+                if hasattr(context, "register_node"):
+                    context.register_node(
+                        node_name=str(node_name),
+                        activity_type=activity_key,
+                        node_id=node_id,
+                        data=result,
+                    )
                 context[node_id] = result
 
                 for e in outgoing_map.get(node_id, []):
@@ -658,9 +728,26 @@ class DynamicWorkflow:
                     ]
                     handle_strs = [str(h).strip().lower() for h in handles if h is not None and str(h).strip()]
 
-                    if any(h in ("true", "then", "yes", "1") for h in handle_strs):
+                    # Check explicit handle keywords (including substrings like 'source-true', 'handle-false', etc.)
+                    is_h_true = any(
+                        h in ("true", "then", "yes", "1", "right", "success") or "true" in h or "yes" in h
+                        for h in handle_strs
+                    )
+                    is_h_false = any(
+                        h in ("false", "else", "no", "0", "left", "fail", "failure") or "false" in h or "else" in h
+                        for h in handle_strs
+                    )
+
+                    tgt_node = nodes_map.get(tgt, {})
+                    tgt_act = str(tgt_node.get("activity_key") or tgt_node.get("type") or "").strip().lower()
+                    tgt_label = str((tgt_node.get("data") or {}).get("label") or tgt_node.get("label") or "").strip().lower()
+
+                    if is_h_true and not is_h_false:
                         true_edges.append(tgt)
-                    elif any(h in ("false", "else", "no", "0") for h in handle_strs):
+                    elif is_h_false and not is_h_true:
+                        false_edges.append(tgt)
+                    elif tgt_act in ("else", "else_if", "elif") or "else" in tgt_label or "else" in tgt_act:
+                        # Target is an Else or Else-If node -> definitely the FALSE/ELSE fallback branch!
                         false_edges.append(tgt)
                     else:
                         unhandled_edges.append(tgt)

@@ -1500,6 +1500,18 @@ S3_PRESIGNED_URL_ACTIVITY = {
                 "default": 3600,
                 "description": "URL expiration time in seconds (default: 3600)",
             },
+            "response_content_type": {
+                "type": "string",
+                "x-label": "Response Content Type",
+                "x-widget": "text",
+                "description": "Content-Type header override (e.g. application/pdf)",
+            },
+            "response_content_disposition": {
+                "type": "string",
+                "x-label": "Response Content Disposition",
+                "x-widget": "text",
+                "description": "Content-Disposition header override (e.g. inline or attachment)",
+            },
         },
         "required": [
             "object_key",

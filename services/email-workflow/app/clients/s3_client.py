@@ -347,12 +347,25 @@ def s3_create_presigned_url(
     *,
     client_method: str = "get_object",
     expires_in: int = 3600,
+    response_content_type: str | None = None,
+    response_content_disposition: str | None = None,
 ) -> str:
     """Generate a presigned URL for downloading or uploading to S3."""
     clean_bucket = str(bucket).strip()
     clean_key = str(object_key).strip()
     method = "get_object" if client_method.lower() in ("get", "get_object") else "put_object"
-    params = {"Bucket": clean_bucket, "Key": clean_key}
+    params: dict[str, Any] = {"Bucket": clean_bucket, "Key": clean_key}
+
+    if method == "get_object":
+        resolved_mime = response_content_type or guess_content_type(clean_key)
+        if resolved_mime and resolved_mime != "application/octet-stream":
+            params["ResponseContentType"] = resolved_mime
+
+        if response_content_disposition:
+            params["ResponseContentDisposition"] = response_content_disposition
+        elif resolved_mime == "application/pdf":
+            params["ResponseContentDisposition"] = "inline"
+
     return s3_client.generate_presigned_url(
         ClientMethod=method,
         Params=params,

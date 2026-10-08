@@ -713,6 +713,9 @@ class S3PresignedUrlActivity(BaseActivity):
         client_method = input_data.get("client_method") or config.get("client_method") or "get_object"
         expires_in = input_data.get("expires_in") or config.get("expires_in") or 3600
 
+        response_content_type = input_data.get("response_content_type") or config.get("response_content_type")
+        response_content_disposition = input_data.get("response_content_disposition") or config.get("response_content_disposition")
+
         if not object_key:
             return build_result(False, error="'object_key' is required for s3_create_presigned_url", activity_key=self.activity_key)
 
@@ -731,6 +734,8 @@ class S3PresignedUrlActivity(BaseActivity):
                 object_key=object_key,
                 client_method=client_method,
                 expires_in=int(expires_in),
+                response_content_type=response_content_type,
+                response_content_disposition=response_content_disposition,
             )
             return build_result(
                 True,
@@ -740,6 +745,8 @@ class S3PresignedUrlActivity(BaseActivity):
                     "presigned_url": url,
                     "expires_in": int(expires_in),
                     "client_method": client_method,
+                    "response_content_type": response_content_type,
+                    "response_content_disposition": response_content_disposition,
                 },
                 activity_key=self.activity_key,
             )
@@ -752,6 +759,8 @@ class S3PresignedUrlActivity(BaseActivity):
                         object_key=object_key,
                         client_method=client_method,
                         expires_in=int(expires_in),
+                        response_content_type=response_content_type,
+                        response_content_disposition=response_content_disposition,
                     )
                     return build_result(
                         True,
@@ -761,6 +770,8 @@ class S3PresignedUrlActivity(BaseActivity):
                             "presigned_url": url,
                             "expires_in": int(expires_in),
                             "client_method": client_method,
+                            "response_content_type": response_content_type,
+                            "response_content_disposition": response_content_disposition,
                         },
                         activity_key=self.activity_key,
                     )

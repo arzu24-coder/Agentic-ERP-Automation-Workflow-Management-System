@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
+import logging
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 class WorkflowValidationError(ValueError):
@@ -185,17 +188,14 @@ def _build_adjacency(
         source = edge.get("source")
         target = edge.get("target")
 
-        if source not in id_set:
-            raise WorkflowValidationError(
-                f"Edge references unknown source node "
-                f"'{source}'"
+        # Gracefully skip orphaned edges left by deleted nodes on frontend UI canvas
+        if source not in id_set or target not in id_set:
+            logger.warning(
+                "Skipping orphaned edge referencing unknown node: source=%s, target=%s",
+                source,
+                target,
             )
-
-        if target not in id_set:
-            raise WorkflowValidationError(
-                f"Edge references unknown target node "
-                f"'{target}'"
-            )
+            continue
 
         outgoing[source].append(target)
         incoming_nodes[target].append(source)
@@ -630,6 +630,14 @@ def validate_workflow_definition(
         raise WorkflowValidationError(
             "'edges' must be an array"
         )
+
+    # Automatically clean up any dangling edges left by deleted nodes in frontend canvas
+    valid_node_ids = {n.get("id") for n in nodes if isinstance(n, dict) and n.get("id")}
+    workflow_json["edges"] = [
+        e for e in edges
+        if isinstance(e, dict) and e.get("source") in valid_node_ids and e.get("target") in valid_node_ids
+    ]
+    edges = workflow_json["edges"]
 
     seen_ids: set[str] = set()
 
