@@ -58,7 +58,7 @@ async def verify_smtp(connection: "EmailConnection") -> tuple[bool, str | None]:
         return False, "No SMTP host configured"
 
     def _check() -> None:
-        with smtplib.SMTP(host, port, timeout=10) as server:
+        with smtplib.SMTP(host, port, timeout=120) as server:
             if use_tls:
                 server.starttls()
             if username and password:
@@ -141,7 +141,7 @@ async def send_email(
     message = _build_message()
 
     def _send_blocking() -> None:
-        with smtplib.SMTP(host, port, timeout=10) as server:
+        with smtplib.SMTP(host, port, timeout=120) as server:
             if use_tls:
                 server.starttls()
             if username and password:

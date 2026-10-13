@@ -212,6 +212,67 @@ async def mark_execution_started(
 
 
 @activity.defn(
+    name="record_control_flow_node"
+)
+async def record_control_flow_node(
+    payload: dict[str, Any],
+) -> int | None:
+    """Persist + publish a control-flow node (if/loop/etc.) lifecycle event.
+
+    Control-flow nodes are interpreted inside the Temporal workflow and never
+    pass through `execute_activity`, so without this they produce no
+    ActivityExecution row and no live event for the frontend.
+
+    Pass `row_id=None` with status RUNNING to create the row; pass the
+    returned id with COMPLETED/FAILED to finalize it.
+    """
+    execution_id = payload["execution_id"]
+    status = payload["status"]
+    row_id = payload.get("row_id")
+    now = dt.datetime.now(dt.UTC)
+
+    async with SessionLocal() as db:
+        node_execution = (
+            await db.get(ActivityExecution, row_id) if row_id else None
+        )
+        if node_execution is None:
+            node_execution = ActivityExecution(
+                execution_id=execution_id,
+                node_id=payload["node_id"],
+                activity_key=payload["activity_key"],
+                status=status,
+                input_data=payload.get("input_data") or {},
+                started_at=now,
+            )
+            db.add(node_execution)
+        else:
+            node_execution.status = status
+
+        if status != "RUNNING":
+            node_execution.output_data = payload.get("output_data")
+            node_execution.error = payload.get("error")
+            node_execution.completed_at = now
+
+        await db.commit()
+
+        await publish_execution_event(
+            execution_id,
+            {
+                "type": "activity",
+                "node_id": node_execution.node_id,
+                "activity_key": node_execution.activity_key,
+                "status": status,
+                "input_data": node_execution.input_data,
+                "output_data": node_execution.output_data,
+                "error": node_execution.error,
+                "started_at": node_execution.started_at,
+                "completed_at": node_execution.completed_at,
+            },
+        )
+        return node_execution.id
+
+
+@activity.defn(
     name="mark_execution_finished"
 )
 async def mark_execution_finished(
