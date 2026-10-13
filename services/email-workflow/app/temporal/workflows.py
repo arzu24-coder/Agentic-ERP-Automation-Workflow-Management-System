@@ -1,7 +1,9 @@
-"""Generic Temporal workflow."""
+"""Generic Temporal workflow with dynamic graph interpretation and control flow."""
 
 from __future__ import annotations
 
+import asyncio
+from collections import defaultdict
 from datetime import timedelta
 from typing import Any
 
@@ -14,14 +16,117 @@ with workflow.unsafe.imports_passed_through():
     from app.services.graph import (
         EMAIL_ACTIVITY_KEYS,
         S3_ACTIVITY_KEYS,
+        CONTROL_FLOW_TYPES,
+        LOOP_ACTIVITY_KEYS,
+        BRANCH_ACTIVITY_KEYS,
         compute_execution_order,
         find_email_connection_node,
         find_email_receive_node,
         find_s3_connection_node,
+        find_start_node_id,
+        is_control_flow_node,
     )
+    from app.services.expression import (
+        ExpressionContext,
+        ExpressionEngine,
+        evaluate_condition,
+        safe_eval,
+    )
+    from app.services.template import resolve_template, resolve_value
 
 BROWSER_ACTIVITY_PREFIX = "browser_"
 BROWSER_OPEN_ACTIVITY_KEY = "browser_open"
+
+
+class ControlFlowSignal(BaseException):
+    """Base class for all internal control-flow engine signals.
+
+    Inheriting from BaseException ensures standard `except Exception` blocks
+    (such as in Try/Catch activities) NEVER accidentally catch Break, Continue,
+    or End halt signals as application errors.
+    """
+
+
+class BreakLoopSignal(ControlFlowSignal):
+    """Signal raised by a 'break' node to exit current loop."""
+
+
+class ContinueLoopSignal(ControlFlowSignal):
+    """Signal raised by a 'continue' node to skip to next iteration."""
+
+
+class WorkflowHaltSignal(ControlFlowSignal):
+    """Signal raised by an 'end' node to gracefully finish workflow."""
+
+    def __init__(self, output: Any = None):
+        super().__init__("Workflow halted")
+        self.output = output
+
+
+def _find_parallel_join_nodes(
+    targets: list[str],
+    outgoing_map: dict[str, list[dict[str, Any]]],
+    stop_nodes: set[str] | None = None,
+) -> set[str]:
+    """Find the earliest common convergence/join nodes among parallel branches."""
+    if len(targets) <= 1:
+        return set()
+
+    stop = stop_nodes or set()
+    branch_reachable: list[set[str]] = []
+
+    for tgt in targets:
+        visited = set()
+        queue = [tgt]
+        while queue:
+            curr = queue.pop(0)
+            if curr in visited or curr in stop:
+                continue
+            visited.add(curr)
+            for e in outgoing_map.get(curr, []):
+                t = e.get("target")
+                if t and t not in visited and t not in stop:
+                    queue.append(t)
+        branch_reachable.append(visited)
+
+    common = set.intersection(*branch_reachable) if branch_reachable else set()
+    if not common:
+        incoming_counts: dict[str, int] = defaultdict(int)
+        for rset in branch_reachable:
+            for nid in rset:
+                incoming_counts[nid] += 1
+        common = {nid for nid, cnt in incoming_counts.items() if cnt > 1}
+
+    if not common:
+        return set()
+
+    earliest_join: set[str] = set()
+    for nid in common:
+        is_earliest = True
+        for other in common:
+            if other != nid:
+                q = [other]
+                vis = set()
+                reaches_nid = False
+                while q:
+                    c = q.pop(0)
+                    if c == nid:
+                        reaches_nid = True
+                        break
+                    if c in vis or c in stop:
+                        continue
+                    vis.add(c)
+                    for e in outgoing_map.get(c, []):
+                        t = e.get("target")
+                        if t and t not in vis and t not in stop:
+                            q.append(t)
+                if reaches_nid:
+                    is_earliest = False
+                    break
+        if is_earliest:
+            earliest_join.add(nid)
+
+    return earliest_join
 
 
 @workflow.defn(name="DynamicWorkflow")
@@ -34,450 +139,379 @@ class DynamicWorkflow:
     ) -> dict[str, Any]:
 
         execution_id = payload["execution_id"]
-
-        workflow_definition = payload[
-            "workflow_definition"
-        ]
+        workflow_id = payload.get("workflow_id")
+        workflow_definition = payload["workflow_definition"]
 
         nodes = {
             node["id"]: node
-            for node in workflow_definition["nodes"]
+            for node in workflow_definition.get("nodes", [])
         }
-
-        order = compute_execution_order(
-            workflow_definition
-        )
 
         workflow.logger.info(
             f"[WORKFLOW] starting "
-            f"workflow_id={payload.get('workflow_id')} "
+            f"workflow_id={workflow_id} "
             f"execution_id={execution_id} "
-            f"nodes={order}"
+            f"nodes_count={len(nodes)}"
         )
 
         await workflow.execute_activity(
             "mark_execution_started",
             execution_id,
-            schedule_to_close_timeout=timedelta(
-                seconds=30
-            ),
+            schedule_to_close_timeout=timedelta(seconds=30),
         )
 
-         # ---------------------------------------------------------
-        # Runtime context
-        # ---------------------------------------------------------
-        #
-        # This context exists only for this workflow execution.
-        #
-        # It is NOT saved as part of the workflow definition.
-        #
-        # Example:
-        #
-        # {
-        #     "browser_session_id": "browser_abc123"
-        # }
-        #
-        # browser_open creates the session.
-        # Every following browser activity receives the same session.
-        #
+        context: ExpressionContext = ExpressionContext(
+            variables=dict(payload.get("input_data") or {}),
+            workflow_info={
+                "id": workflow_id,
+                "execution_id": execution_id,
+            },
+        )
+        for node in workflow_definition.get("nodes", []):
+            nid = node.get("id")
+            if nid:
+                nname = (
+                    node.get("node_name")
+                    or node.get("name")
+                    or (node.get("data") or {}).get("node_name")
+                    or (node.get("data") or {}).get("name")
+                    or (node.get("data") or {}).get("label")
+                    or node.get("label")
+                    or node.get("activity_key")
+                    or node.get("type")
+                    or nid
+                )
+                act_k = str(node.get("activity_key") or node.get("type") or "")
+                context.register_node_metadata(str(nid), str(nname), act_k)
 
-        context: dict[str, Any] = {}
-
-        browser_session_id: str | None = None
+        has_control_flow = any(
+            is_control_flow_node(node.get("activity_key") or node.get("type"))
+            for node in nodes.values()
+        )
 
         try:
+            if not has_control_flow:
+                # -------------------------------------------------------------
+                # Legacy Linear DAG Execution Path (100% Backward Compatible)
+                # -------------------------------------------------------------
+                order = compute_execution_order(workflow_definition)
+                browser_session_id: str | None = None
 
-            for node_id in order:
-
-                node = nodes[node_id]
-
-                data = node.get(
-                    "data",
-                    {},
-                ) or {}
-
-                activity_key = (
-                    node.get("activity_key")
-                    or node.get("type")
-                )
-
-                if not activity_key:
-                    raise ApplicationError(
-                        f"Node '{node_id}' does not contain "
-                        "activity_key or type",
-                        non_retryable=True,
-                    )
-
-                workflow.logger.info(
-                    f"[WORKFLOW] executing node: "
-                    f"node_id={node_id} "
-                    f"activity={activity_key}"
-                )
-
-                # -------------------------------------------------
-                # Email connection handling
-                # -------------------------------------------------
-
-                email_connection_node_id = None
-                if activity_key in EMAIL_ACTIVITY_KEYS:
-                    email_connection_node_id = (
-                        find_email_connection_node(
-                            workflow_definition,
-                            node_id,
-                        )
-                    )
-
-                email_receive_node_id = None
-                if activity_key in (
-                    "email_reply",
-                    "email_forward",
-                    "email_move",
-                    "email_delete",
-                    "email_mark_read",
-                ):
-                    email_receive_node_id = (
-                        find_email_receive_node(
-                            workflow_definition,
-                            node_id,
-                        )
-                    )
-
-                # -------------------------------------------------
-                # S3 connection handling
-                # -------------------------------------------------
-
-                s3_connection_node_id = None
-                if activity_key in S3_ACTIVITY_KEYS:
-                    s3_connection_node_id = (
-                        find_s3_connection_node(
-                            workflow_definition,
-                            node_id,
-                        )
-                    )
-
-                # Build input/config from the workflow node.
-                #
-                # Frontend workflow nodes currently store their
-                # values inside:
-                #
-                # data.fields = [
-                #     {"label": "...", "value": "..."},
-                #     ...
-                # ]
-                #
-                # Keep support for the existing input/config structure
-                # (both on ``data`` and at the node top level) so older
-                # workflows continue working.
-
-                # Include direct parameters from data (excluding structural keys 'input', 'config', 'fields')
-                direct_data = {
-                    k: v for k, v in data.items()
-                    if k not in ("input", "config", "fields")
-                } if isinstance(data, dict) else {}
-
-                input_data = {**direct_data, **dict(data.get("input") or {})}
-                if isinstance(node.get("input"), dict):
-                    input_data.update(node["input"])
-
-                config = {**direct_data, **dict(data.get("config") or {})}
-                if isinstance(node.get("config"), dict):
-                    config.update(node["config"])
-
-                # Convert frontend fields into a dictionary.
-                fields = data.get("fields") or []
-
-                if fields:
-                    field_values: dict[str, Any] = {}
-                    for field in fields:
-                        if not isinstance(field, dict):
-                            continue
-                        val = field.get("value")
-                        # Priority for field identification:
-                        # 1. id
-                        # 2. name
-                        # 3. key
-                        # 4. label as last-resort backward compatibility
-                        primary_key = (
-                            field.get("id")
-                            or field.get("name")
-                            or field.get("key")
-                            or field.get("label")
-                        )
-                        if primary_key:
-                            pk_str = str(primary_key)
-                            if pk_str in field_values and val not in (None, ""):
-                                prev_val = field_values[pk_str]
-                                if isinstance(prev_val, list):
-                                    prev_val.append(val)
-                                else:
-                                    field_values[pk_str] = [prev_val, val]
-                            else:
-                                field_values[pk_str] = val
-
-                        # Keep label as fallback for older activities that might reference label
-                        label = field.get("label")
-                        if label and str(label) not in field_values:
-                            field_values[str(label)] = val
-
-                    # Fields should be treated as activity input.
-                    input_data = {
-                        **field_values,
-                        **input_data,
-                    }
-
-                    config = {
-                        **field_values,
-                        **config,
-                    }
-
-                    if activity_key == "http_api_request":
-                        # Check whether an explicit body with non-empty content was already configured
-                        # in data.config, node.config, data.input, node.input, or
-                        # as a field specifically identifying "body" or "payload".
-                        explicit_body_val = (
-                            (data.get("config", {}).get("body") if isinstance(data.get("config"), dict) else None)
-                            or (node.get("config", {}).get("body") if isinstance(node.get("config"), dict) else None)
-                            or (data.get("input", {}).get("body") if isinstance(data.get("input"), dict) else None)
-                            or (node.get("input", {}).get("body") if isinstance(node.get("input"), dict) else None)
-                        )
-                        has_explicit_body = explicit_body_val not in (None, "", {}, [])
-                        if not has_explicit_body:
-                            for f in fields:
-                                if isinstance(f, dict):
-                                    fid = str(f.get("id") or f.get("name") or f.get("key") or "").strip().lower()
-                                    if fid in ("body", "payload") and f.get("value") not in (None, "", {}, []):
-                                        has_explicit_body = True
-                                        break
-
-                        current_body_type = config.get("body_type") or input_data.get("body_type")
-                        normalized_btype = (
-                            str(current_body_type).strip().upper()
-                            if current_body_type
-                            else ""
-                        )
-
-                        http_config_keys = {
-                            "url",
-                            "method",
-                            "headers",
-                            "query_params",
-                            "params",
-                            "body_type",
-                            "timeout",
-                            "file_field_name",
-                        }
-                        http_config_labels = {
-                            "request url",
-                            "http method",
-                            "query params",
-                            "query parameters",
-                            "body type",
-                            "timeout (seconds)",
-                        }
-
-                        http_body_rows: list[dict[str, Any]] = []
-                        for field in fields:
-                            if not isinstance(field, dict):
-                                continue
-                            pkey = (
-                                field.get("id")
-                                or field.get("name")
-                                or field.get("key")
-                                or field.get("label")
-                            )
-                            if not pkey:
-                                continue
-                            pkey_str = str(pkey).strip()
-                            plabel_str = str(field.get("label") or "").strip()
-                            ftype = str(field.get("type") or "text").strip().lower()
-
-                            # Skip HTTP configuration controls unless it's a file field
-                            if ftype not in ("file", "multifile"):
-                                if (
-                                    pkey_str.lower() in http_config_keys
-                                    or plabel_str.lower() in http_config_labels
-                                    or pkey_str.lower() in ("body", "payload")
-                                ):
-                                    continue
-
-                            row: dict[str, Any] = {
-                                "key": pkey_str,
-                                "value": field.get("value"),
-                                "type": ftype,
-                            }
-                            if field.get("id") is not None:
-                                row["id"] = field["id"]
-                            if field.get("label") is not None:
-                                row["label"] = field["label"]
-                            http_body_rows.append(row)
-
-                        if http_body_rows and not has_explicit_body:
-                            has_file_row = any(
-                                r.get("type") in ("file", "multifile")
-                                for r in http_body_rows
-                            )
-
-                            if not normalized_btype or normalized_btype in ("NONE", ""):
-                                if has_file_row:
-                                    config["body_type"] = "FORM_DATA"
-                                    input_data["body_type"] = "FORM_DATA"
-                                    normalized_btype = "FORM_DATA"
-
-                            if normalized_btype in ("FORM_DATA", "FORM_URLENCODED", "") or has_file_row:
-                                config["body"] = http_body_rows
-                                input_data["body"] = http_body_rows
-                                if has_file_row and normalized_btype != "FORM_DATA":
-                                    config["body_type"] = "FORM_DATA"
-                                    input_data["body_type"] = "FORM_DATA"
-
-
-                result = await workflow.execute_activity(
-                    "execute_activity",
-                    {
-                        "execution_id": execution_id,
-                        "node_id": node_id,
-                        "activity_key": activity_key,
-                        "input_data": input_data,
-                        "config": config,
-                        "context": context,
-                        # Runtime-only value.
-                        "browser_session_id": (
-                            browser_session_id
-                        ),
-                        "email_connection_node_id": (
-                            email_connection_node_id
-                        ),
-                        "email_receive_node_id": (
-                            email_receive_node_id
-                        ),
-                        "s3_connection_node_id": (
-                            s3_connection_node_id
-                        ),
-                    },
-                    schedule_to_close_timeout=timedelta(
-                        minutes=5
-                    ),
-                )
-
-                context[node_id] = result
-
-                if not result.get("success"):
-                    raise ApplicationError(
-                        f"Node '{node_id}' "
-                        f"({activity_key}) failed: "
-                        f"{result.get('error')}",
-                        non_retryable=True,
-                    )
-
-                # -------------------------------------------------
-                # Browser session propagation
-                # -------------------------------------------------
-                #
-                # browser_open creates the browser.
-                #
-                # Example result:
-                #
-                # {
-                #     "success": true,
-                #     "data": {
-                #         "session_id": "browser_abc123"
-                #     }
-                # }
-                #
-                # Store it in runtime memory.
-                #
-                # The NEXT activity automatically receives it.
-                #
-
-                if activity_key == BROWSER_OPEN_ACTIVITY_KEY:
-
-                    browser_data = (
-                        result.get("data")
-                        or {}
-                    )
-
-                    created_session_id = (
-                        browser_data.get(
-                            "session_id"
-                        )
-                    )
-
-                    if (
-                        not isinstance(
-                            created_session_id,
-                            str,
-                        )
-                        or not created_session_id.strip()
-                    ):
-
+                for node_id in order:
+                    node = nodes[node_id]
+                    activity_key = node.get("activity_key") or node.get("type")
+                    if not activity_key:
                         raise ApplicationError(
-                            "browser_open completed successfully "
-                            "but did not return a valid session_id",
+                            f"Node '{node_id}' does not contain activity_key or type",
                             non_retryable=True,
                         )
 
-                    browser_session_id = (
-                        created_session_id.strip()
+                    input_data, config = self._extract_node_payload(node, node.get("data", {}), activity_key)
+
+                    result, browser_session_id = await self._execute_normal_activity_direct(
+                        node_id=node_id,
+                        node=node,
+                        activity_key=activity_key,
+                        input_data=input_data,
+                        config=config,
+                        context=context,
+                        browser_session_id=browser_session_id,
+                        execution_id=execution_id,
+                        workflow_definition=workflow_definition,
                     )
-
-                    workflow.logger.info(
-                        f"[WORKFLOW] browser session created "
-                        f"execution_id={execution_id} "
-                        f"session_id={browser_session_id}"
+                    node_name = (
+                        node.get("node_name")
+                        or node.get("name")
+                        or (node.get("data") or {}).get("node_name")
+                        or (node.get("data") or {}).get("name")
+                        or (node.get("data") or {}).get("label")
+                        or node.get("label")
+                        or activity_key
+                        or node_id
                     )
-
-                # -------------------------------------------------
-                # Log browser session propagation
-                # -------------------------------------------------
-
-                elif activity_key.startswith(
-                    BROWSER_ACTIVITY_PREFIX
-                ):
-
-                    workflow.logger.info(
-                        f"[WORKFLOW] browser activity completed "
-                        f"node_id={node_id} "
-                        f"session_id={browser_session_id}"
+                    context.register_node(
+                        node_name=str(node_name),
+                        activity_type=activity_key,
+                        node_id=node_id,
+                        data=result,
                     )
+                    context[node_id] = result
+
+                    self._apply_variable_activity_result(
+                        activity_key=str(activity_key),
+                        result=result,
+                        context=context,
+                    )
+            else:
+                # -------------------------------------------------------------
+                # Dynamic Control-Flow Execution Path (Interpreted Graph Engine)
+                # -------------------------------------------------------------
+                await self._run_interpreted_workflow(
+                    workflow_definition=workflow_definition,
+                    context=context,
+                    execution_id=execution_id,
+                    workflow_id=workflow_id,
+                )
+
+        except WorkflowHaltSignal as halt:
+            workflow.logger.info(
+                f"[WORKFLOW] workflow halted gracefully via End node execution_id={execution_id}"
+            )
+            if halt.output is not None:
+                context["__output"] = halt.output
 
         except Exception as exc:
-
+            serializable_ctx = (
+                context.to_serializable_dict()
+                if hasattr(context, "to_serializable_dict")
+                else dict(context)
+            )
             await workflow.execute_activity(
                 "mark_execution_finished",
                 {
                     "execution_id": execution_id,
                     "status": "FAILED",
-                    "output_data": context,
+                    "output_data": serializable_ctx,
                     "error": str(exc),
                 },
-                schedule_to_close_timeout=timedelta(
-                    seconds=30
-                ),
+                schedule_to_close_timeout=timedelta(seconds=30),
             )
-
             raise
 
+        serializable_ctx = (
+            context.to_serializable_dict()
+            if hasattr(context, "to_serializable_dict")
+            else dict(context)
+        )
         await workflow.execute_activity(
             "mark_execution_finished",
             {
                 "execution_id": execution_id,
                 "status": "COMPLETED",
-                "output_data": context,
+                "output_data": serializable_ctx,
                 "error": None,
             },
-            schedule_to_close_timeout=timedelta(
-                seconds=30
-            ),
+            schedule_to_close_timeout=timedelta(seconds=30),
         )
 
         workflow.logger.info(
-            "[WORKFLOW] workflow completed"
-            f"execution_id={execution_id}"
+            f"[WORKFLOW] workflow completed execution_id={execution_id}"
+        )
+        return serializable_ctx
+
+    def _apply_variable_activity_result(
+        self,
+        *,
+        activity_key: str,
+        result: dict[str, Any],
+        context: ExpressionContext,
+    ) -> None:
+        """Apply successful variable activity results to workflow state.
+
+        Variable state is owned by the Temporal workflow. Variable activities
+        validate/prepare their result in the worker, and this method applies
+        the mutation to the workflow-local ``context["variables"]`` after
+        the activity completes successfully.
+        """
+
+        if not result.get("success"):
+            return
+
+        data = result.get("data") or {}
+
+        variables = context.get("variables")
+
+        if not isinstance(variables, dict):
+            variables = {}
+            context["variables"] = variables
+
+        if activity_key == "declared_variable":
+            declared_variables = data.get("variables")
+
+            if not isinstance(declared_variables, dict):
+                return
+
+            variables.update(declared_variables)
+            return
+
+        if activity_key == "set_variable":
+            name = data.get("name")
+
+            if not isinstance(name, str) or not name.strip():
+                return
+
+            variables[name] = data.get("value")
+
+
+    def _extract_node_payload(
+        self,
+        node: dict[str, Any],
+        data: dict[str, Any],
+        activity_key: str,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Extract input_data and config from node, data, and frontend fields."""
+        direct_data = {
+            k: v
+            for k, v in data.items()
+            if k not in ("input", "config", "fields")
+        } if isinstance(data, dict) else {}
+
+        input_data = {**direct_data, **dict(data.get("input") or {})}
+        if isinstance(node.get("input"), dict):
+            input_data.update(node["input"])
+
+        config = {**direct_data, **dict(data.get("config") or {})}
+        if isinstance(node.get("config"), dict):
+            config.update(node["config"])
+
+        fields = data.get("fields") or []
+        if fields:
+            field_values: dict[str, Any] = {}
+            for field in fields:
+                if not isinstance(field, dict):
+                    continue
+                val = field.get("value")
+                primary_key = (
+                    field.get("id")
+                    or field.get("name")
+                    or field.get("key")
+                    or field.get("label")
+                )
+                if primary_key:
+                    pk_str = str(primary_key)
+                    if pk_str in field_values and val not in (None, ""):
+                        prev_val = field_values[pk_str]
+                        if isinstance(prev_val, list):
+                            prev_val.append(val)
+                        else:
+                            field_values[pk_str] = [prev_val, val]
+                    else:
+                        field_values[pk_str] = val
+
+                label = field.get("label")
+                if label and str(label) not in field_values:
+                    field_values[str(label)] = val
+
+            input_data = {**field_values, **input_data}
+            config = {**field_values, **config}
+
+            if activity_key == "http_api_request":
+                explicit_body_val = (
+                    (data.get("config", {}).get("body") if isinstance(data.get("config"), dict) else None)
+                    or (node.get("config", {}).get("body") if isinstance(node.get("config"), dict) else None)
+                    or (data.get("input", {}).get("body") if isinstance(data.get("input"), dict) else None)
+                    or (node.get("input", {}).get("body") if isinstance(node.get("input"), dict) else None)
+                )
+                has_explicit_body = explicit_body_val not in (None, "", {}, [])
+                if not has_explicit_body:
+                    for f in fields:
+                        if isinstance(f, dict):
+                            fid = str(f.get("id") or f.get("name") or f.get("key") or "").strip().lower()
+                            if fid in ("body", "payload") and f.get("value") not in (None, "", {}, []):
+                                has_explicit_body = True
+                                break
+
+                current_body_type = config.get("body_type") or input_data.get("body_type")
+                normalized_btype = (
+                    str(current_body_type).strip().upper()
+                    if current_body_type
+                    else ""
+                )
+
+                http_config_keys = {
+                    "url",
+                    "method",
+                    "headers",
+                    "query_params",
+                    "params",
+                    "body_type",
+                    "timeout",
+                    "file_field_name",
+                }
+                http_config_labels = {
+                    "request url",
+                    "http method",
+                    "query params",
+                    "query parameters",
+                    "body type",
+                    "timeout (seconds)",
+                }
+
+                http_body_rows: list[dict[str, Any]] = []
+                for field in fields:
+                    if not isinstance(field, dict):
+                        continue
+                    pkey = (
+                        field.get("id")
+                        or field.get("name")
+                        or field.get("key")
+                        or field.get("label")
+                    )
+                    if not pkey:
+                        continue
+                    pkey_str = str(pkey).strip()
+                    plabel_str = str(field.get("label") or "").strip()
+                    ftype = str(field.get("type") or "text").strip().lower()
+
+                    if ftype not in ("file", "multifile"):
+                        if (
+                            pkey_str.lower() in http_config_keys
+                            or plabel_str.lower() in http_config_labels
+                            or pkey_str.lower() in ("body", "payload")
+                        ):
+                            continue
+
+                    row: dict[str, Any] = {
+                        "key": pkey_str,
+                        "value": field.get("value"),
+                        "type": ftype,
+                    }
+                    if field.get("id") is not None:
+                        row["id"] = field["id"]
+                    if field.get("label") is not None:
+                        row["label"] = field["label"]
+                    http_body_rows.append(row)
+
+                if http_body_rows and not has_explicit_body:
+                    has_file_row = any(
+                        r.get("type") in ("file", "multifile")
+                        for r in http_body_rows
+                    )
+
+                    if not normalized_btype or normalized_btype in ("NONE", ""):
+                        if has_file_row:
+                            config["body_type"] = "FORM_DATA"
+                            input_data["body_type"] = "FORM_DATA"
+                            normalized_btype = "FORM_DATA"
+
+                    if normalized_btype in ("FORM_DATA", "FORM_URLENCODED", "") or has_file_row:
+                        config["body"] = http_body_rows
+                        input_data["body"] = http_body_rows
+                        if has_file_row and normalized_btype != "FORM_DATA":
+                            config["body_type"] = "FORM_DATA"
+                            input_data["body_type"] = "FORM_DATA"
+
+        return input_data, config
+
+    async def _execute_normal_activity_direct(
+        self,
+        *,
+        node_id: str,
+        node: dict[str, Any],
+        activity_key: str,
+        input_data: dict[str, Any],
+        config: dict[str, Any],
+        context: dict[str, Any],
+        browser_session_id: str | None,
+        execution_id: Any,
+        workflow_definition: dict[str, Any],
+        activity_timeout: float | None = None,
+    ) -> tuple[dict[str, Any], str | None]:
+        """Execute a normal activity via execute_activity Temporal activity."""
+        workflow.logger.info(
+            f"[WORKFLOW] executing node: node_id={node_id} activity={activity_key}"
         )
 
-<<<<<<< Updated upstream
-        return context
-=======
         email_connection_node_id = None
         if activity_key in EMAIL_ACTIVITY_KEYS:
             email_connection_node_id = find_email_connection_node(
@@ -512,6 +546,12 @@ class DynamicWorkflow:
             else timedelta(minutes=5)
         )
 
+        serializable_ctx = (
+            context.to_serializable_dict()
+            if hasattr(context, "to_serializable_dict")
+            else dict(context)
+        )
+
         result = await workflow.execute_activity(
             "execute_activity",
             {
@@ -520,7 +560,7 @@ class DynamicWorkflow:
                 "activity_key": activity_key,
                 "input_data": input_data,
                 "config": config,
-                "context": context,
+                "context": serializable_ctx,
                 "browser_session_id": browser_session_id,
                 "email_connection_node_id": email_connection_node_id,
                 "email_receive_node_id": email_receive_node_id,
@@ -611,12 +651,40 @@ class DynamicWorkflow:
                     workflow_definition=workflow_definition,
                     activity_timeout=activity_timeout,
                 )
+                node_name = (
+                    node.get("node_name")
+                    or node.get("name")
+                    or (node.get("data") or {}).get("node_name")
+                    or (node.get("data") or {}).get("name")
+                    or (node.get("data") or {}).get("label")
+                    or node.get("label")
+                    or activity_key
+                    or node_id
+                )
+                if hasattr(context, "register_node"):
+                    context.register_node(
+                        node_name=str(node_name),
+                        activity_type=activity_key,
+                        node_id=node_id,
+                        data=result,
+                    )
                 context[node_id] = result
+
+                self._apply_variable_activity_result(
+                    activity_key=activity_key,
+                    result=result,
+                    context=context,
+                )
 
                 for e in outgoing_map.get(node_id, []):
                     tgt = e.get("target")
                     if tgt and tgt not in scope_executed:
-                        await execute_node_and_downstream(tgt, stop_nodes, scope_executed, activity_timeout)
+                        await execute_node_and_downstream(
+                            tgt, 
+                            stop_nodes, 
+                            scope_executed, 
+                            activity_timeout, 
+                        )
                 return
 
             # ---------------------------------------------------------
@@ -722,9 +790,26 @@ class DynamicWorkflow:
                     ]
                     handle_strs = [str(h).strip().lower() for h in handles if h is not None and str(h).strip()]
 
-                    if any(h in ("true", "then", "yes", "1") for h in handle_strs):
+                    # Check explicit handle keywords (including substrings like 'source-true', 'handle-false', etc.)
+                    is_h_true = any(
+                        h in ("true", "then", "yes", "1", "right", "success") or "true" in h or "yes" in h
+                        for h in handle_strs
+                    )
+                    is_h_false = any(
+                        h in ("false", "else", "no", "0", "left", "fail", "failure") or "false" in h or "else" in h
+                        for h in handle_strs
+                    )
+
+                    tgt_node = nodes_map.get(tgt, {})
+                    tgt_act = str(tgt_node.get("activity_key") or tgt_node.get("type") or "").strip().lower()
+                    tgt_label = str((tgt_node.get("data") or {}).get("label") or tgt_node.get("label") or "").strip().lower()
+
+                    if is_h_true and not is_h_false:
                         true_edges.append(tgt)
-                    elif any(h in ("false", "else", "no", "0") for h in handle_strs):
+                    elif is_h_false and not is_h_true:
+                        false_edges.append(tgt)
+                    elif tgt_act in ("else", "else_if", "elif") or "else" in tgt_label or "else" in tgt_act:
+                        # Target is an Else or Else-If node -> definitely the FALSE/ELSE fallback branch!
                         false_edges.append(tgt)
                     else:
                         unhandled_edges.append(tgt)
@@ -1262,4 +1347,3 @@ class DynamicWorkflow:
             for nid in nodes_map.keys():
                 if nid not in root_executed:
                     await execute_node_and_downstream(nid, scope_executed=root_executed)
->>>>>>> Stashed changes

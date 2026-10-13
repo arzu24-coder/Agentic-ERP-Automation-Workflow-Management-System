@@ -78,6 +78,11 @@ from app.activities.browser_activities.browser_get_attribute import BrowserGetAt
 from app.activities.browser_activities.browser_set_attribute import BrowserSetAttributeActivity
 from app.activities.browser_activities.browser_select_dropdown import BrowserSelectDropdownActivity
 from app.activities.browser_activities.browser_check_checkbox import BrowserCheckCheckboxActivity
+from app.activities.browser_activities.browser_uncheck_checkbox import BrowserUncheckCheckboxActivity
+from app.activities.browser_activities.browser_close import BrowserCloseActivity
+
+# Variable Activities
+from app.activities.variable_activities.declared_variable import DeclaredVariableActivity
 
 
 
@@ -154,7 +159,11 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "browser_set_attribute": BrowserSetAttributeActivity,
     "browser_select_dropdown": BrowserSelectDropdownActivity,
     "browser_check_checkbox": BrowserCheckCheckboxActivity,
+    "browser_uncheck_checkbox": BrowserUncheckCheckboxActivity,
+    "browser_close": BrowserCloseActivity,
 
+    # Variable activities
+    "declared_variable": DeclaredVariableActivity,
     
 }
 
@@ -176,3 +185,20 @@ def get_activity(activity_key: str) -> BaseActivity:
 
 def registered_types() -> set[str]:
     return set(ACTIVITY_REGISTRY.keys())
+
+
+from app.activities.control_flow import CONTROL_FLOW_ACTIVITIES
+
+
+def is_control_flow(activity_key: str) -> bool:
+    """Return whether *activity_key* is a recognized workflow control-flow node."""
+    return activity_key in CONTROL_FLOW_ACTIVITIES
+
+
+def get_control_flow_activity(activity_key: str) -> BaseActivity:
+    """Instantiate the control-flow activity class for *activity_key*."""
+    activity_cls = CONTROL_FLOW_ACTIVITIES.get(activity_key)
+    if activity_cls is None:
+        raise KeyError(f"No control-flow activity for '{activity_key}'")
+    return activity_cls()
+

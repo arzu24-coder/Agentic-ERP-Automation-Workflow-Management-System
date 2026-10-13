@@ -324,7 +324,24 @@ async def execute_workflow(
         nodes=order,
     )
 
-    context: dict[str, Any] = {}
+    from app.services.expression import ExpressionContext
+    context = ExpressionContext()
+    for n in workflow_json.get("nodes") or []:
+        nid = n.get("id")
+        if nid:
+            nname = (
+                n.get("node_name")
+                or n.get("name")
+                or (n.get("data") or {}).get("node_name")
+                or (n.get("data") or {}).get("name")
+                or (n.get("data") or {}).get("label")
+                or n.get("label")
+                or n.get("activity_key")
+                or n.get("type")
+                or nid
+            )
+            act_k = str(n.get("activity_key") or n.get("type") or "")
+            context.register_node_metadata(str(nid), str(nname), act_k)
 
     for node_id in order:
         logger.info(
@@ -338,6 +355,24 @@ async def execute_workflow(
             workflow_json,
         )
 
+        node_obj = nodes[node_id]
+        act_key = str(node_obj.get("activity_key") or node_obj.get("type") or "")
+        node_name = (
+            node_obj.get("node_name")
+            or node_obj.get("name")
+            or (node_obj.get("data") or {}).get("node_name")
+            or (node_obj.get("data") or {}).get("name")
+            or (node_obj.get("data") or {}).get("label")
+            or node_obj.get("label")
+            or act_key
+            or node_id
+        )
+        context.register_node(
+            node_name=str(node_name),
+            activity_type=act_key,
+            node_id=node_id,
+            data=result,
+        )
         context[node_id] = result
 
         if not result.get("success"):

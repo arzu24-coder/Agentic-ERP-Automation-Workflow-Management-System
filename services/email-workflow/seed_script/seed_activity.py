@@ -1500,6 +1500,18 @@ S3_PRESIGNED_URL_ACTIVITY = {
                 "default": 3600,
                 "description": "URL expiration time in seconds (default: 3600)",
             },
+            "response_content_type": {
+                "type": "string",
+                "x-label": "Response Content Type",
+                "x-widget": "text",
+                "description": "Content-Type header override (e.g. application/pdf)",
+            },
+            "response_content_disposition": {
+                "type": "string",
+                "x-label": "Response Content Disposition",
+                "x-widget": "text",
+                "description": "Content-Disposition header override (e.g. inline or attachment)",
+            },
         },
         "required": [
             "object_key",
@@ -4607,8 +4619,929 @@ BROWSER_CHECK_CHECKBOX_ACTIVITY = {
     "created_by": None,
 }
 
+BROWSER_UNCHECK_CHECKBOX_ACTIVITY = {
+    "activity_key": "browser_uncheck_checkbox",
+    "activity_name": "Uncheck Checkbox",
+    "category": "browser",
+    "description": (
+        "Unchecks a checkbox in an existing "
+        "browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
 
-ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTIVITY, EMAIL_REPLY_ACTIVITY, EMAIL_FORWARD_ACTIVITY, EMAIL_MOVE_ACTIVITY, EMAIL_DELETE_ACTIVITY, EMAIL_MARK_READ_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
+    "input_schema": {
+        "type": "object",
+
+        "properties": {
+            "selector": {
+                "type": "string",
+                "x-label": "Checkbox Selector",
+                "x-widget": "text",
+                "description": (
+                    "Selector of the checkbox to uncheck."
+                ),
+            },
+
+            "force": {
+                "type": "boolean",
+                "default": False,
+                "x-label": "Force",
+                "x-widget": "checkbox",
+                "description": (
+                    "Force the uncheck operation even "
+                    "if the checkbox is not normally actionable."
+                ),
+            },
+
+            "timeout": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 300000,
+                "x-label": "Timeout (ms)",
+                "x-widget": "number",
+                "description": (
+                    "Maximum time to wait for the "
+                    "checkbox operation."
+                ),
+            },
+        },
+
+        "required": [
+            "selector",
+        ],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "selector": {
+                "type": "string",
+            },
+
+            "checked": {
+                "type": "boolean",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "UNCHECKED",
+                ],
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+
+            "force": {
+                "type": "boolean",
+            },
+        },
+
+        "required": [
+            "session_id",
+            "selector",
+            "checked",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+
+BROWSER_CLOSE_ACTIVITY = {
+    "activity_key": "browser_close",
+    "activity_name": "Close Browser",
+    "category": "browser",
+    "description": (
+        "Closes an existing Playwright browser session"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+
+        "x-runtime-injected-fields": [
+            "session_id",
+        ],
+
+        "properties": {},
+
+        "required": [],
+
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+
+        "properties": {
+            "session_id": {
+                "type": "string",
+            },
+
+            "url": {
+                "type": "string",
+            },
+
+            "title": {
+                "type": "string",
+            },
+
+            "status": {
+                "type": "string",
+                "enum": [
+                    "CLOSED",
+                ],
+            },
+        },
+
+        "required": [
+            "session_id",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+
+
+# ==============================================================================
+# CONTROL-FLOW ACTIVITIES
+# ==============================================================================
+
+START_ACTIVITY = {
+    "activity_key": "start",
+    "activity_name": "Start",
+    "category": "control_flow",
+    "description": "Entry point for workflow execution",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {"type": "object", "properties": {}, "required": []},
+    "output_schema": {
+        "type": "object",
+        "properties": {"started": {"type": "boolean"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+END_ACTIVITY = {
+    "activity_key": "end",
+    "activity_name": "End",
+    "category": "control_flow",
+    "description": "Terminates the current workflow path",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {"result": {"type": "string", "x-label": "Result / Status"}},
+        "required": [],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"ended": {"type": "boolean"}, "result": {"type": "string"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+IF_ACTIVITY = {
+    "activity_key": "if",
+    "activity_name": "If Condition",
+    "category": "control_flow",
+    "description": "Conditionally branches execution based on an expression",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "condition": {
+                "type": "string",
+                "x-label": "Condition Expression",
+                "x-widget": "text",
+            }
+        },
+        "required": ["condition"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"condition_result": {"type": "boolean"}},
+        "required": ["condition_result"],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+ELSE_ACTIVITY = {
+    "activity_key": "else",
+    "activity_name": "Else",
+    "category": "control_flow",
+    "description": "Fallback branch when preceding condition evaluates to false",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {"type": "object", "properties": {}, "required": []},
+    "output_schema": {
+        "type": "object",
+        "properties": {"branch": {"type": "string"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+ELSE_IF_ACTIVITY = {
+    "activity_key": "else_if",
+    "activity_name": "Else If Condition",
+    "category": "control_flow",
+    "description": "Chained conditional branch when prior condition is false",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "condition": {
+                "type": "string",
+                "x-label": "Condition Expression",
+                "x-widget": "text",
+            }
+        },
+        "required": ["condition"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"condition_result": {"type": "boolean"}},
+        "required": ["condition_result"],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+SWITCH_ACTIVITY = {
+    "activity_key": "switch",
+    "activity_name": "Switch",
+    "category": "control_flow",
+    "description": "Multi-branch dispatch based on expression value matching case handles",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "expression": {
+                "type": "string",
+                "x-label": "Switch Value / Expression",
+                "x-widget": "text",
+            },
+            "cases": {
+                "type": "array",
+                "items": {"type": "string"},
+                "x-label": "Cases",
+            },
+        },
+        "required": ["expression"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"matched_case": {"type": "string"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+FOR_EACH_ACTIVITY = {
+    "activity_key": "for_each",
+    "activity_name": "For Each",
+    "category": "control_flow",
+    "description": "Iterates over each item in a collection or list",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "collection": {
+                "type": "string",
+                "x-label": "Collection / Array (e.g. {{node.data.items}})",
+                "x-widget": "text",
+            },
+            "item_variable": {
+                "type": "string",
+                "x-label": "Item Variable Name (default: currentItem)",
+                "x-widget": "text",
+            },
+            "index_variable": {
+                "type": "string",
+                "x-label": "Index Variable Name (default: currentIndex)",
+                "x-widget": "text",
+            },
+        },
+        "required": ["collection"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"iterations": {"type": "integer"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+FOR_EACH_ROW_ACTIVITY = {
+    "activity_key": "for_each_row",
+    "activity_name": "For Each Row",
+    "category": "control_flow",
+    "description": "Iterates over rows of tabular or data table records",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "collection": {
+                "type": "string",
+                "x-label": "Table Rows / Dataset",
+                "x-widget": "text",
+            },
+            "row_variable": {
+                "type": "string",
+                "x-label": "Row Variable Name (default: currentRow)",
+                "x-widget": "text",
+            },
+        },
+        "required": ["collection"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"total_rows": {"type": "integer"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+WHILE_ACTIVITY = {
+    "activity_key": "while",
+    "activity_name": "While Loop",
+    "category": "control_flow",
+    "description": "Executes body while condition evaluates to true (pre-check)",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "condition": {
+                "type": "string",
+                "x-label": "Condition Expression",
+                "x-widget": "text",
+            },
+            "max_iterations": {
+                "type": "integer",
+                "x-label": "Max Iterations (default: 1000)",
+            },
+        },
+        "required": ["condition"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"iterations": {"type": "integer"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+DO_WHILE_ACTIVITY = {
+    "activity_key": "do_while",
+    "activity_name": "Do While Loop",
+    "category": "control_flow",
+    "description": "Executes body once then repeats while condition is true (post-check)",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "condition": {
+                "type": "string",
+                "x-label": "Condition Expression",
+                "x-widget": "text",
+            },
+            "max_iterations": {
+                "type": "integer",
+                "x-label": "Max Iterations (default: 1000)",
+            },
+        },
+        "required": ["condition"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"iterations": {"type": "integer"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+REPEAT_ACTIVITY = {
+    "activity_key": "repeat",
+    "activity_name": "Repeat",
+    "category": "control_flow",
+    "description": "Repeats a sequence a fixed number of times",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "count": {
+                "type": "integer",
+                "x-label": "Iteration Count",
+                "x-widget": "number",
+            },
+            "index_variable": {
+                "type": "string",
+                "x-label": "Index Variable Name (default: currentIndex)",
+                "x-widget": "text",
+            },
+        },
+        "required": ["count"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"completed_iterations": {"type": "integer"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+BREAK_ACTIVITY = {
+    "activity_key": "break",
+    "activity_name": "Break",
+    "category": "control_flow",
+    "description": "Immediately terminates the nearest enclosing loop",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {"type": "object", "properties": {}, "required": []},
+    "output_schema": {
+        "type": "object",
+        "properties": {"signal": {"type": "string"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+CONTINUE_ACTIVITY = {
+    "activity_key": "continue",
+    "activity_name": "Continue",
+    "category": "control_flow",
+    "description": "Skips remainder of current loop iteration and advances to next",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {"type": "object", "properties": {}, "required": []},
+    "output_schema": {
+        "type": "object",
+        "properties": {"signal": {"type": "string"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+SEQUENCE_ACTIVITY = {
+    "activity_key": "sequence",
+    "activity_name": "Sequence",
+    "category": "control_flow",
+    "description": "Executes child steps sequentially in order",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {"description": {"type": "string", "x-label": "Description"}},
+        "required": [],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"executed": {"type": "boolean"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+PARALLEL_ACTIVITY = {
+    "activity_key": "parallel",
+    "activity_name": "Parallel",
+    "category": "control_flow",
+    "description": "Forks and executes multiple branches concurrently then joins",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {"description": {"type": "string", "x-label": "Description"}},
+        "required": [],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"executed": {"type": "boolean"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+DELAY_ACTIVITY = {
+    "activity_key": "delay",
+    "activity_name": "Delay",
+    "category": "control_flow",
+    "description": "Pauses workflow execution using deterministic Temporal timer",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "duration": {
+                "type": "number",
+                "x-label": "Duration (seconds)",
+                "x-widget": "number",
+            }
+        },
+        "required": ["duration"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"delayed_seconds": {"type": "number"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+TIMEOUT_ACTIVITY = {
+    "activity_key": "timeout",
+    "activity_name": "Timeout",
+    "category": "control_flow",
+    "description": "Sets an execution timeout constraint for scoped downstream execution",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "timeout": {
+                "type": "number",
+                "x-label": "Timeout Limit (seconds)",
+                "x-widget": "number",
+            }
+        },
+        "required": ["timeout"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"timeout_seconds": {"type": "number"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+TRY_ACTIVITY = {
+    "activity_key": "try",
+    "activity_name": "Try",
+    "category": "control_flow",
+    "description": "Error handling block: monitors enclosed execution for exceptions",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {"description": {"type": "string", "x-label": "Description"}},
+        "required": [],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"status": {"type": "string"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+CATCH_ACTIVITY = {
+    "activity_key": "catch",
+    "activity_name": "Catch",
+    "category": "control_flow",
+    "description": "Executes when an exception occurs inside the corresponding Try block",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "error_variable": {
+                "type": "string",
+                "x-label": "Error Variable Name (default: error)",
+                "x-widget": "text",
+            }
+        },
+        "required": [],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"caught_error": {"type": "string"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+FINALLY_ACTIVITY = {
+    "activity_key": "finally",
+    "activity_name": "Finally",
+    "category": "control_flow",
+    "description": "Executes cleanup logic always, regardless of Try success or Catch failure",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {"description": {"type": "string", "x-label": "Description"}},
+        "required": [],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"executed": {"type": "boolean"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+THROW_ACTIVITY = {
+    "activity_key": "throw",
+    "activity_name": "Throw",
+    "category": "control_flow",
+    "description": "Explicitly raises a workflow error",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "error": {
+                "type": "string",
+                "x-label": "Error Message",
+                "x-widget": "text",
+            }
+        },
+        "required": ["error"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"error": {"type": "string"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+RETHROW_ACTIVITY = {
+    "activity_key": "rethrow",
+    "activity_name": "Rethrow",
+    "category": "control_flow",
+    "description": "Rethrows the current exception from inside a Catch block",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {"type": "object", "properties": {}, "required": []},
+    "output_schema": {"type": "object", "properties": {}, "required": []},
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+LOG_MESSAGE_ACTIVITY = {
+    "activity_key": "log_message",
+    "activity_name": "Log Message",
+    "category": "control_flow",
+    "description": "Resolves template variables and logs a message at info/warn/error level",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "message": {
+                "type": "string",
+                "x-label": "Log Message (supports {{template}})",
+                "x-widget": "text",
+            },
+            "level": {
+                "type": "string",
+                "enum": ["info", "warning", "error"],
+                "x-label": "Log Level",
+                "x-widget": "select",
+            },
+        },
+        "required": ["message"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "message": {"type": "string"},
+            "level": {"type": "string"},
+        },
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+COMMENT_ACTIVITY = {
+    "activity_key": "comment",
+    "activity_name": "Comment",
+    "category": "control_flow",
+    "description": "Non-executable documentation annotation node",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "comment": {
+                "type": "string",
+                "x-label": "Comment Note",
+                "x-widget": "textarea",
+            }
+        },
+        "required": [],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {"comment": {"type": "string"}},
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+INVOKE_WORKFLOW_ACTIVITY = {
+    "activity_key": "invoke_workflow",
+    "activity_name": "Invoke Workflow",
+    "category": "control_flow",
+    "description": "Invokes a child workflow and awaits its output",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "target_workflow": {
+                "type": "string",
+                "x-label": "Target Workflow ID or Key",
+                "x-widget": "text",
+            },
+            "input_data": {
+                "type": "object",
+                "x-label": "Workflow Input Data",
+            },
+        },
+        "required": ["target_workflow"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string"},
+            "result": {"type": "object"},
+        },
+        "required": [],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+
+# ==============================================================================
+# VARIABLE ACTIVITIES
+# ==============================================================================
+
+DECLARED_VARIABLE_ACTIVITY = {
+    "activity_key": "declared_variable",
+    "activity_name": "Declared Variable",
+    "category": "variable",
+    "description": (
+        "Declares one or more workflow variables "
+        "for downstream activities"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "variables": {
+                "type": "array",
+                "x-label": "Variables",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {
+                            "type": "string",
+                            "x-label": "Variable Name",
+                            "x-widget": "text",
+                            "x-placeholder": "Enter variable name",
+                        },
+                        "value": {
+                            "type": [
+                                "string",
+                                "number",
+                                "boolean",
+                                "object",
+                                "array",
+                                "null",
+                            ],
+                            "x-label": "Value",
+                            "x-widget": "text",
+                        },
+                    },
+                    "required": [
+                        "name",
+                        "value",
+                    ],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": [
+            "variables",
+        ],
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "variables": {
+                "type": "object",
+                "x-label": "Declared Variables",
+            },
+        },
+        "required": [
+            "variables",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+
+ACTIVITIES = [
+    EMAIL_CONNECTION_ACTIVITY,
+    EMAIL_SEND_ACTIVITY,
+    EMAIL_RECEIVE_ACTIVITY,
+    EMAIL_REPLY_ACTIVITY,
+    EMAIL_FORWARD_ACTIVITY,
+    EMAIL_MOVE_ACTIVITY,
+    EMAIL_DELETE_ACTIVITY,
+    EMAIL_MARK_READ_ACTIVITY,
+    HTTP_API_REQUEST_ACTIVITY,
+    S3_CONNECTION_ACTIVITY,
     S3_UPLOAD_ACTIVITY,
     S3_DOWNLOAD_ACTIVITY,
     S3_LIST_OBJECTS_ACTIVITY,
@@ -4616,32 +5549,79 @@ ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, EMAIL_RECEIVE_ACTI
     S3_PRESIGNED_URL_ACTIVITY,
     S3_GET_OBJECT_ACTIVITY,
     S3_COPY_OBJECT_ACTIVITY, 
-    #Browser activities
-    BROWSER_OPEN_ACTIVITY, BROWSER_NAVIGATE_ACTIVITY, BROWSER_CLICK_ACTIVITY, 
-    BROWSER_TYPE_ACTIVITY, BROWSER_FIND_ELEMENT_ACTIVITY, BROWSER_DOUBLE_CLICK_ACTIVITY,
-    BROWSER_CLEAR_TEXT_ACTIVITY, BROWSER_GET_TEXT_ACTIVITY, BROWSER_UPLOAD_FILE_ACTIVITY, BROWSER_DOWNLOAD_FILE_ACTIVITY,
-    BROWSER_SCREENSHOT_ACTIVITY, BROWSER_HOVER_ACTIVITY, BROWSER_SCROLL_ACTIVITY, BROWSER_REFRESH_ACTIVITY, BROWSER_BACK_ACTIVITY,
-    BROWSER_FORWARD_ACTIVITY, BROWSER_GET_ATTRIBUTE_ACTIVITY, BROWSER_SET_ATTRIBUTE_ACTIVITY, BROWSER_SELECT_DROPDOWN_ACTIVITY,
+    # Browser activities
+    BROWSER_OPEN_ACTIVITY,
+    BROWSER_NAVIGATE_ACTIVITY,
+    BROWSER_CLICK_ACTIVITY, 
+    BROWSER_TYPE_ACTIVITY,
+    BROWSER_FIND_ELEMENT_ACTIVITY,
+    BROWSER_DOUBLE_CLICK_ACTIVITY,
+    BROWSER_CLEAR_TEXT_ACTIVITY,
+    BROWSER_GET_TEXT_ACTIVITY,
+    BROWSER_UPLOAD_FILE_ACTIVITY,
+    BROWSER_DOWNLOAD_FILE_ACTIVITY,
+    BROWSER_SCREENSHOT_ACTIVITY,
+    BROWSER_HOVER_ACTIVITY,
+    BROWSER_SCROLL_ACTIVITY,
+    BROWSER_REFRESH_ACTIVITY,
+    BROWSER_BACK_ACTIVITY,
+    BROWSER_FORWARD_ACTIVITY,
+    BROWSER_GET_ATTRIBUTE_ACTIVITY,
+    BROWSER_SET_ATTRIBUTE_ACTIVITY,
+    BROWSER_SELECT_DROPDOWN_ACTIVITY,
     BROWSER_CHECK_CHECKBOX_ACTIVITY,
-    #PDF activties
+    BROWSER_UNCHECK_CHECKBOX_ACTIVITY, 
+    BROWSER_CLOSE_ACTIVITY,
+
+    # PDF activities
     MERGE_PDF_ACTIVITY,
-        SPLIT_PDF_ACTIVITY,
-        DELETE_PAGES_ACTIVITY,
-        ADD_PAGES_ACTIVITY,
-        COMPRESS_PDF_ACTIVITY,
-        PROTECT_PDF_ACTIVITY,
-        UNLOCK_PDF_ACTIVITY,
-        CONVERT_PDF_ACTIVITY,
-        PDF_TO_WORD_ACTIVITY,
-        PDF_TO_EXCEL_ACTIVITY,
-        PDF_TO_IMAGE_ACTIVITY,
-        WORD_TO_PDF_ACTIVITY,
-        SEARCH_PDF_ACTIVITY,
-        GET_PDF_METADATA_ACTIVITY,
-        DIGITAL_SIGNATURE_ACTIVITY,
-        WATERMARK_PDF_ACTIVITY,
-        STAMP_PDF_ACTIVITY,
-        CREATE_PDF_ACTIVITY,]
+    SPLIT_PDF_ACTIVITY,
+    DELETE_PAGES_ACTIVITY,
+    ADD_PAGES_ACTIVITY,
+    COMPRESS_PDF_ACTIVITY,
+    PROTECT_PDF_ACTIVITY,
+    UNLOCK_PDF_ACTIVITY,
+    CONVERT_PDF_ACTIVITY,
+    PDF_TO_WORD_ACTIVITY,
+    PDF_TO_EXCEL_ACTIVITY,
+    PDF_TO_IMAGE_ACTIVITY,
+    WORD_TO_PDF_ACTIVITY,
+    SEARCH_PDF_ACTIVITY,
+    GET_PDF_METADATA_ACTIVITY,
+    DIGITAL_SIGNATURE_ACTIVITY,
+    WATERMARK_PDF_ACTIVITY,
+    STAMP_PDF_ACTIVITY,
+    CREATE_PDF_ACTIVITY,
+    # Control-Flow Activities
+    START_ACTIVITY,
+    END_ACTIVITY,
+    IF_ACTIVITY,
+    ELSE_ACTIVITY,
+    ELSE_IF_ACTIVITY,
+    SWITCH_ACTIVITY,
+    FOR_EACH_ACTIVITY,
+    FOR_EACH_ROW_ACTIVITY,
+    WHILE_ACTIVITY,
+    DO_WHILE_ACTIVITY,
+    REPEAT_ACTIVITY,
+    BREAK_ACTIVITY,
+    CONTINUE_ACTIVITY,
+    SEQUENCE_ACTIVITY,
+    PARALLEL_ACTIVITY,
+    DELAY_ACTIVITY,
+    TIMEOUT_ACTIVITY,
+    TRY_ACTIVITY,
+    CATCH_ACTIVITY,
+    FINALLY_ACTIVITY,
+    THROW_ACTIVITY,
+    RETHROW_ACTIVITY,
+    LOG_MESSAGE_ACTIVITY,
+    COMMENT_ACTIVITY,
+    INVOKE_WORKFLOW_ACTIVITY,
+
+    #Variable Activities
+    DECLARED_VARIABLE_ACTIVITY,
+]
 
 # ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
 #     S3_UPLOAD_ACTIVITY,

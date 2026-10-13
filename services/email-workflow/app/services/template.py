@@ -6,13 +6,18 @@ Supports:
     {{node_id.data.field}}
 
   These preserve the original Python type. For example, a referenced
-  list remains a list and a referenced dict remains a dict.
+  list remains a list, a referenced dict remains a dict, and None remains None.
 
 - Embedded references:
     "Invoice {{invoice_1.data.invoice_number}} processed"
 
   These are converted to strings because they are part of a larger
-  string value.
+  string value. Embedded None values resolve to an empty string.
+
+- Variables fallback:
+    {{user_id}}
+
+  Resolves from context["variables"]["user_id"] if not present as a top-level node.
 """
 
 from __future__ import annotations
@@ -22,11 +27,11 @@ from typing import Any
 
 
 _TEMPLATE_PATTERN = re.compile(
-    r"\{\{\s*([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_-]+)*)\s*\}\}"
+    r"\{\{\s*([a-zA-Z0-9_.\-\[\]]+)\s*\}\}"
 )
 
 _FULL_TEMPLATE_PATTERN = re.compile(
-    r"^\{\{\s*([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_-]+)*)\s*\}\}$"
+    r"^\{\{\s*([a-zA-Z0-9_.\-\[\]]+)\s*\}\}$"
 )
 
 
@@ -40,37 +45,149 @@ def resolve_path(
     *,
     strict: bool = True,
 ) -> Any:
-    """Resolve a dotted path against workflow execution context.
+    """Resolve a dotted path (supporting [index] array syntax) against workflow execution context.
 
     If strict is True, raises VariableResolutionError when a node or property
-    in the path cannot be found.
+    in the path cannot be found, or when traversing further into a null/None value.
+    Existing keys with value None are valid and return None.
     """
+    if not path or not path.strip():
+        if strict:
+            raise VariableResolutionError("Variable path cannot be empty.")
+        return None
 
     value: Any = context
-    parts = path.split(".")
+    # Normalize array brackets like messages[0].from -> messages.0.from
+    normalized_path = re.sub(r"\[(\d+)\]", r".\1", path.strip())
+    parts = [p for p in normalized_path.split(".") if p]
     traversed: list[str] = []
 
     for part in parts:
         traversed.append(part)
         if isinstance(value, dict):
             if part not in value:
-                if strict:
-                    if len(traversed) == 1:
+                # 1. Check fallback to context["variables"] if looking up top-level variable
+                if (
+                    len(traversed) == 1
+                    and isinstance(value.get("variables"), dict)
+                    and part in value["variables"]
+                ):
+                    value = value["variables"][part]
+                # 2. Check fallback by resolve_node, activity_key or prefix if looking up top-level node
+                elif len(traversed) == 1:
+                    matched_val = None
+                    if hasattr(value, "resolve_node"):
+                        try:
+                            matched_val = value.resolve_node(part)
+                        except Exception:
+                            matched_val = None
+
+                    if matched_val is None:
+                        norm_part = part.lower().replace(" ", "_")
+                        for k, v in value.items():
+                            if k in ("variables", "workflow", "error", "__output") or not isinstance(v, dict):
+                                continue
+                            act = (v.get("metadata") or {}).get("activity") or v.get("activity_key")
+                            if act and str(act).lower() == norm_part:
+                                matched_val = v
+                                break
+                            if k.lower().startswith(norm_part) or norm_part in k.lower():
+                                matched_val = v
+                                break
+
+                    # 3. Direct top-level shortcuts for email fields (e.g. {{subject}}, {{from}}, {{body}}, {{email}}, {{count}})
+                    if matched_val is None:
+                        for k, v in reversed(list(value.items())):
+                            if k in ("variables", "workflow", "error", "__output") or not isinstance(v, dict):
+                                continue
+                            v_data = v.get("data")
+                            if isinstance(v_data, dict):
+                                msgs = v_data.get("messages")
+                                act_name = str((v.get("metadata") or {}).get("activity") or v.get("activity_key") or "").lower()
+                                if norm_part in ("email", "mail"):
+                                    if "email" in act_name or (isinstance(msgs, list) and msgs):
+                                        first_msg = msgs[0] if (isinstance(msgs, list) and msgs and isinstance(msgs[0], dict)) else {}
+                                        wrapper = {**v_data, **first_msg}
+                                        if "body" not in wrapper and "body_text" in wrapper:
+                                            wrapper["body"] = wrapper["body_text"]
+                                        if "sender" not in wrapper and "from" in wrapper:
+                                            wrapper["sender"] = wrapper["from"]
+                                        matched_val = wrapper
+                                        break
+                                if norm_part == "count" and "count" in v_data:
+                                    matched_val = v_data["count"]
+                                    break
+                                if isinstance(msgs, list) and msgs and isinstance(msgs[0], dict):
+                                    first_msg = msgs[0]
+                                    if norm_part in first_msg:
+                                        matched_val = first_msg[norm_part]
+                                        break
+                                    if norm_part == "sender" and "from" in first_msg:
+                                        matched_val = first_msg["from"]
+                                        break
+                                    if norm_part in ("body", "text"):
+                                        matched_val = first_msg.get("body") or first_msg.get("body_text")
+                                        break
+                                if norm_part in v_data:
+                                    matched_val = v_data[norm_part]
+                                    break
+
+                    if matched_val is not None:
+                        value = matched_val
+                    elif strict:
                         available = sorted(list(context.keys()))
                         raise VariableResolutionError(
                             f"Variable reference '{{{{{path}}}}}' failed: "
-                            f"Node '{part}' not found in execution context. "
+                            f"Node or field '{part}' not found in execution context. "
                             f"Available nodes: {available}"
                         )
-                    parent_path = ".".join(traversed[:-1])
-                    available_keys = sorted(list(value.keys()))
-                    raise VariableResolutionError(
-                        f"Variable reference '{{{{{path}}}}}' failed: "
-                        f"Key '{part}' not found in '{parent_path}'. "
-                        f"Available keys: {available_keys}"
-                    )
-                return None
-            value = value[part]
+                    else:
+                        return None
+                else:
+                    # Traversal step > 1 (e.g. email_receive.subject or node_3.subject or email.body)
+                    found = False
+                    norm_part = part.lower().replace(" ", "_")
+                    v_data = value.get("data") if isinstance(value.get("data"), dict) else None
+
+                    # Check inside messages of data (e.g. node_3.subject -> messages[0].subject)
+                    if v_data and isinstance(v_data.get("messages"), list) and v_data["messages"]:
+                        first_msg = v_data["messages"][0]
+                        if isinstance(first_msg, dict):
+                            if norm_part in first_msg:
+                                value = first_msg[norm_part]
+                                found = True
+                            elif norm_part == "sender" and "from" in first_msg:
+                                value = first_msg["from"]
+                                found = True
+                            elif norm_part in ("body", "text"):
+                                value = first_msg.get("body") or first_msg.get("body_text")
+                                found = True
+
+                    # Check directly in data
+                    if not found and v_data and norm_part in v_data:
+                        value = v_data[norm_part]
+                        found = True
+
+                    # Check if value itself has body_text when searching for body
+                    if not found and norm_part in ("body", "text") and ("body_text" in value or "body" in value):
+                        value = value.get("body") or value.get("body_text")
+                        found = True
+                    elif not found and norm_part == "sender" and "from" in value:
+                        value = value["from"]
+                        found = True
+
+                    if not found:
+                        if strict:
+                            parent_path = ".".join(traversed[:-1])
+                            available_keys = sorted(list(value.keys()))
+                            raise VariableResolutionError(
+                                f"Variable reference '{{{{{path}}}}}' failed: "
+                                f"Key '{part}' not found in '{parent_path}'. "
+                                f"Available keys: {available_keys}"
+                            )
+                        return None
+            else:
+                value = value[part]
         elif isinstance(value, (list, tuple)):
             try:
                 index = int(part)
@@ -82,9 +199,19 @@ def resolve_path(
                         f"Variable reference '{{{{{path}}}}}' failed: "
                         f"Index '{part}' invalid or out of range for '{parent_path}'."
                     )
+        elif hasattr(value, "get_field"):
+            try:
+                value = value.get_field(part)
+            except Exception as exc:
+                if strict:
+                    parent_path = ".".join(traversed[:-1])
+                    raise VariableResolutionError(
+                        f"Variable reference '{{{{{path}}}}}' failed: "
+                        f"Field '{part}' not found on '{parent_path}'."
+                    ) from exc
                 return None
         else:
-            if not hasattr(value, part):
+            if part.startswith("_") or not hasattr(value, part):
                 if strict:
                     parent_path = ".".join(traversed[:-1])
                     raise VariableResolutionError(
@@ -94,6 +221,7 @@ def resolve_path(
                 return None
             value = getattr(value, part)
 
+        # If an intermediate value is None, traversing further into it is invalid
         if value is None and len(traversed) < len(parts):
             if strict:
                 parent_path = ".".join(traversed)
@@ -101,11 +229,6 @@ def resolve_path(
                     f"Variable reference '{{{{{path}}}}}' failed: '{parent_path}' is null/None."
                 )
             return None
-
-    if value is None and strict:
-        raise VariableResolutionError(
-            f"Variable reference '{{{{{path}}}}}' resolved to null/None."
-        )
 
     return value
 
@@ -148,7 +271,7 @@ def resolve_value(
     """Recursively resolve workflow template values.
 
     A string consisting only of one template preserves the resolved
-    object's original type.
+    object's original type (dict, list, int, float, bool, None, etc.).
     """
 
     if isinstance(value, str):
@@ -189,4 +312,4 @@ def resolve_value(
             for item in value
         ]
 
-    return value
+    return value
