@@ -81,6 +81,9 @@ from app.activities.browser_activities.browser_check_checkbox import BrowserChec
 from app.activities.browser_activities.browser_uncheck_checkbox import BrowserUncheckCheckboxActivity
 from app.activities.browser_activities.browser_close import BrowserCloseActivity
 
+# Variable Activities
+from app.activities.variable_activities.declared_variable import DeclaredVariableActivity
+
 
 
 
@@ -159,6 +162,8 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "browser_uncheck_checkbox": BrowserUncheckCheckboxActivity,
     "browser_close": BrowserCloseActivity,
 
+    # Variable activities
+    "declared_variable": DeclaredVariableActivity,
     
 }
 

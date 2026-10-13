@@ -5455,6 +5455,82 @@ INVOKE_WORKFLOW_ACTIVITY = {
 }
 
 
+# ==============================================================================
+# VARIABLE ACTIVITIES
+# ==============================================================================
+
+DECLARED_VARIABLE_ACTIVITY = {
+    "activity_key": "declared_variable",
+    "activity_name": "Declared Variable",
+    "category": "variable",
+    "description": (
+        "Declares one or more workflow variables "
+        "for downstream activities"
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "variables": {
+                "type": "array",
+                "x-label": "Variables",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {
+                            "type": "string",
+                            "x-label": "Variable Name",
+                            "x-widget": "text",
+                            "x-placeholder": "Enter variable name",
+                        },
+                        "value": {
+                            "type": [
+                                "string",
+                                "number",
+                                "boolean",
+                                "object",
+                                "array",
+                                "null",
+                            ],
+                            "x-label": "Value",
+                            "x-widget": "text",
+                        },
+                    },
+                    "required": [
+                        "name",
+                        "value",
+                    ],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": [
+            "variables",
+        ],
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "variables": {
+                "type": "object",
+                "x-label": "Declared Variables",
+            },
+        },
+        "required": [
+            "variables",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+
 ACTIVITIES = [
     EMAIL_CONNECTION_ACTIVITY,
     EMAIL_SEND_ACTIVITY,
@@ -5542,6 +5618,9 @@ ACTIVITIES = [
     LOG_MESSAGE_ACTIVITY,
     COMMENT_ACTIVITY,
     INVOKE_WORKFLOW_ACTIVITY,
+
+    #Variable Activities
+    DECLARED_VARIABLE_ACTIVITY,
 ]
 
 # ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,

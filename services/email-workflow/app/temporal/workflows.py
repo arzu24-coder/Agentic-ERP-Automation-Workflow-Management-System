@@ -235,6 +235,12 @@ class DynamicWorkflow:
                         data=result,
                     )
                     context[node_id] = result
+
+                    self._apply_variable_activity_result(
+                        activity_key=str(activity_key),
+                        result=result,
+                        context=context,
+                    )
             else:
                 # -------------------------------------------------------------
                 # Dynamic Control-Flow Execution Path (Interpreted Graph Engine)
@@ -291,6 +297,50 @@ class DynamicWorkflow:
             f"[WORKFLOW] workflow completed execution_id={execution_id}"
         )
         return serializable_ctx
+
+    def _apply_variable_activity_result(
+        self,
+        *,
+        activity_key: str,
+        result: dict[str, Any],
+        context: ExpressionContext,
+    ) -> None:
+        """Apply successful variable activity results to workflow state.
+
+        Variable state is owned by the Temporal workflow. Variable activities
+        validate/prepare their result in the worker, and this method applies
+        the mutation to the workflow-local ``context["variables"]`` after
+        the activity completes successfully.
+        """
+
+        if not result.get("success"):
+            return
+
+        data = result.get("data") or {}
+
+        variables = context.get("variables")
+
+        if not isinstance(variables, dict):
+            variables = {}
+            context["variables"] = variables
+
+        if activity_key == "declared_variable":
+            declared_variables = data.get("variables")
+
+            if not isinstance(declared_variables, dict):
+                return
+
+            variables.update(declared_variables)
+            return
+
+        if activity_key == "set_variable":
+            name = data.get("name")
+
+            if not isinstance(name, str) or not name.strip():
+                return
+
+            variables[name] = data.get("value")
+
 
     def _extract_node_payload(
         self,
@@ -619,10 +669,21 @@ class DynamicWorkflow:
                     )
                 context[node_id] = result
 
+                self._apply_variable_activity_result(
+                    activity_key=activity_key,
+                    result=result,
+                    context=context,
+                )
+
                 for e in outgoing_map.get(node_id, []):
                     tgt = e.get("target")
                     if tgt and tgt not in scope_executed:
-                        await execute_node_and_downstream(tgt, stop_nodes, scope_executed, activity_timeout)
+                        await execute_node_and_downstream(
+                            tgt, 
+                            stop_nodes, 
+                            scope_executed, 
+                            activity_timeout, 
+                        )
                 return
 
             # ---------------------------------------------------------
