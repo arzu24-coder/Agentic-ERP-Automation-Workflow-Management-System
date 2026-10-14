@@ -5459,13 +5459,14 @@ INVOKE_WORKFLOW_ACTIVITY = {
 # VARIABLE ACTIVITIES
 # ==============================================================================
 
+
 DECLARED_VARIABLE_ACTIVITY = {
     "activity_key": "declared_variable",
     "activity_name": "Declared Variable",
     "category": "variable",
     "description": (
-        "Declares one or more workflow variables "
-        "for downstream activities"
+        "Declares one or more variables that can be used "
+        "by downstream workflow activities"
     ),
     "version": "1.0",
     "executor_type": "temporal",
@@ -5476,6 +5477,18 @@ DECLARED_VARIABLE_ACTIVITY = {
             "variables": {
                 "type": "array",
                 "x-label": "Variables",
+                "x-widget": "repeatable",
+
+                # Frontend UI behavior
+                "x-add-button": True,
+                "x-add-button-label": "Add Variable",
+                "x-delete-button": True,
+                "x-delete-icon": "delete",
+
+                # Optional frontend behavior
+                "x-item-label": "Variable",
+                "x-min-items": 1,
+
                 "items": {
                     "type": "object",
                     "properties": {
@@ -5486,29 +5499,20 @@ DECLARED_VARIABLE_ACTIVITY = {
                             "x-placeholder": "Enter variable name",
                         },
                         "value": {
-                            "type": [
-                                "string",
-                                "number",
-                                "boolean",
-                                "object",
-                                "array",
-                                "null",
-                            ],
+                            "type": "string",
                             "x-label": "Value",
                             "x-widget": "text",
+                            "x-placeholder": "Enter value",
                         },
                     },
-                    "required": [
-                        "name",
-                        "value",
-                    ],
+                    "required": ["name", "value"],
                     "additionalProperties": False,
                 },
-            },
+
+                "minItems": 1,
+            }
         },
-        "required": [
-            "variables",
-        ],
+        "required": ["variables"],
         "additionalProperties": False,
     },
 
@@ -5518,17 +5522,16 @@ DECLARED_VARIABLE_ACTIVITY = {
             "variables": {
                 "type": "object",
                 "x-label": "Declared Variables",
-            },
+            }
         },
-        "required": [
-            "variables",
-        ],
+        "required": ["variables"],
     },
 
     "config_schema": None,
     "is_active": True,
     "created_by": None,
 }
+
 
 
 ACTIVITIES = [
