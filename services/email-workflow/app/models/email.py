@@ -10,12 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 
 class EmailConnection(Base):
-    """A stored email connection used by the workflow engine.
-
-    This is the foundation for future email-workflow features (incoming
-    mail triggers, IMAP/OAuth connections, etc.). For now it is created
-    with this minimal schema so the workflow-service can grow from scratch.
-    """
+    """A stored email connection identity used by the workflow engine."""
 
     __tablename__ = "email_connections"
 
@@ -24,6 +19,11 @@ class EmailConnection(Base):
     connection_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     email_address: Mapped[str] = mapped_column(String(255), nullable=False)
     provider: Mapped[str | None] = mapped_column(String(50), nullable=True)  # e.g. "gmail", "outlook"
+
+    # Fernet-encrypted mailbox app password (ciphertext). Never returned by the API.
+    # Column added manually: ALTER TABLE email_connections ADD COLUMN app_password VARCHAR(500);
+    app_password: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=True
     )
