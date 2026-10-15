@@ -5533,6 +5533,60 @@ DECLARED_VARIABLE_ACTIVITY = {
 }
 
 
+GET_VARIABLE_ACTIVITY = {
+    "activity_key": "get_variable",
+    "activity_name": "Get Variable",
+    "category": "variable",
+    "description": "Gets the current value of an existing workflow variable",
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "x-label": "Variable Name",
+                "x-widget": "text",
+                "x-placeholder": "Enter variable name",
+                "description": "Name of the existing workflow variable.",
+            }
+        },
+        "required": ["name"],
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "x-label": "Variable Name",
+            },
+            "value": {
+                "type": [
+                    "string",
+                    "number",
+                    "integer",
+                    "boolean",
+                    "object",
+                    "array",
+                    "null",
+                ],
+                "x-label": "Value",
+                "description": "Current value of the requested variable.",
+            },
+        },
+        "required": ["name", "value"],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+
+
 
 ACTIVITIES = [
     EMAIL_CONNECTION_ACTIVITY,

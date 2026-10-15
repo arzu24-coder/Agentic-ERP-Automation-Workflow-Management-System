@@ -83,6 +83,7 @@ from app.activities.browser_activities.browser_close import BrowserCloseActivity
 
 # Variable Activities
 from app.activities.variable_activities.declared_variable import DeclaredVariableActivity
+from app.activities.variable_activities.get_variable import GetVariableActivity
 
 
 
@@ -164,6 +165,7 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
 
     # Variable activities
     "declared_variable": DeclaredVariableActivity,
+    "get_variable": GetVariableActivity,
     
 }
 
