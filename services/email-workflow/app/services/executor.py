@@ -6,9 +6,11 @@ from typing import Any
 
 from app.config import logger
 from app.services.graph import (
+    DB_ACTIVITY_KEYS,
     EMAIL_ACTIVITY_KEYS,
     S3_ACTIVITY_KEYS,
     compute_execution_order,
+    find_db_connection_node,
     find_email_connection_node,
     find_email_receive_node,
     find_s3_connection_node,
@@ -180,6 +182,45 @@ def _inject_s3_connection(
     return merged_config
 
 
+def _inject_db_connection(
+    *,
+    node_id: str,
+    activity_key: str,
+    workflow_json: dict[str, Any],
+    config: dict[str, Any],
+    context: dict[str, Any],
+) -> dict[str, Any]:
+    """Inject upstream db_connection into a database activity."""
+
+    if activity_key not in DB_ACTIVITY_KEYS:
+        return config
+
+    if config.get("connection_id") is not None:
+        return config
+
+    connection_node_id = find_db_connection_node(
+        workflow_json,
+        node_id,
+    )
+
+    if connection_node_id is None:
+        return config
+
+    connection_data = (
+        (context.get(connection_node_id) or {}).get("data") or {}
+    )
+
+    connection_id = connection_data.get("connection_id")
+
+    if connection_id is None:
+        return config
+
+    merged_config = dict(config)
+    merged_config["connection_id"] = connection_id
+
+    return merged_config
+
+
 async def execute_node(
     node: dict[str, Any],
     context: dict[str, Any],
@@ -265,6 +306,14 @@ async def execute_node(
     )
 
     config = _inject_s3_connection(
+        node_id=node_id,
+        activity_key=activity_key,
+        workflow_json=workflow_json,
+        config=config,
+        context=context,
+    )
+
+    config = _inject_db_connection(
         node_id=node_id,
         activity_key=activity_key,
         workflow_json=workflow_json,

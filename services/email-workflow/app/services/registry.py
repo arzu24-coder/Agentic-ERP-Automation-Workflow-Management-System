@@ -80,11 +80,17 @@ from app.activities.browser_activities.browser_select_dropdown import BrowserSel
 from app.activities.browser_activities.browser_check_checkbox import BrowserCheckCheckboxActivity
 from app.activities.browser_activities.browser_uncheck_checkbox import BrowserUncheckCheckboxActivity
 from app.activities.browser_activities.browser_close import BrowserCloseActivity
+from app.activities.database_activities import (
+    DbConnectionActivity,
+    DbDeleteRowsActivity,
+    DbExecuteActivity,
+    DbInsertRowsActivity,
+    DbQueryActivity,
+    DbUpdateRowsActivity,
+)
 
 # Variable Activities
 from app.activities.variable_activities.declared_variable import DeclaredVariableActivity
-from app.activities.variable_activities.get_variable import GetVariableActivity
-from app.activities.variable_activities.set_variable import SetVariableActivity
 
 
 
@@ -164,10 +170,16 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
     "browser_uncheck_checkbox": BrowserUncheckCheckboxActivity,
     "browser_close": BrowserCloseActivity,
 
+    # Database
+    "db_connection": DbConnectionActivity,
+    "db_query": DbQueryActivity,
+    "db_execute": DbExecuteActivity,
+    "db_insert_rows": DbInsertRowsActivity,
+    "db_update_rows": DbUpdateRowsActivity,
+    "db_delete_rows": DbDeleteRowsActivity,
+
     # Variable activities
     "declared_variable": DeclaredVariableActivity,
-    "get_variable": GetVariableActivity,
-    "set_variable": SetVariableActivity,
     
 }
 
