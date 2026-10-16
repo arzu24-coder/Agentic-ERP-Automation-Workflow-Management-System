@@ -1,6 +1,0 @@
-MULTIPART UPLOAD TEST FILE
-==========================
-Filename: test_upload_file.txt
-Purpose: HTTP multipart/form-data testing
-Content-Type: text/plain
-This file can be uploaded through the frontend file widget.
