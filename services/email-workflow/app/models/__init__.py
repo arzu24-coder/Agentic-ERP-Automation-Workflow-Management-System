@@ -3,7 +3,6 @@
 from docforensic_common.db.base import Base
 
 from app.models.activity import WorkflowActivity
-from app.models.db_connection import DbConnection
 from app.models.email import EmailConnection
 from app.models.execution import ActivityExecution, WorkflowExecution
 from app.models.outlook_email_attachment import OutlookEmailAttachment
@@ -15,7 +14,6 @@ __all__ = [
     "WorkflowActivity",
     "EmailConnection",
     "S3Connection",
-    "DbConnection",
     "Workflow",
     "WorkflowExecution",
     "ActivityExecution",

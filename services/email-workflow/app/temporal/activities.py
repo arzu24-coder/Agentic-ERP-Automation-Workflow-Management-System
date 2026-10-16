@@ -529,33 +529,6 @@ def _inject_s3_connection(
     return merged_config
 
 
-def _inject_db_connection(
-    config: dict[str, Any],
-    context: dict[str, Any],
-    db_connection_node_id: str | None,
-) -> dict[str, Any]:
-
-    if db_connection_node_id is None:
-        return config
-
-    if config.get("connection_id") is not None:
-        return config
-
-    connection_data = (
-        (context.get(db_connection_node_id) or {}).get("data") or {}
-    )
-
-    connection_id = connection_data.get("connection_id")
-
-    if connection_id is None:
-        return config
-
-    merged_config = dict(config)
-    merged_config["connection_id"] = connection_id
-
-    return merged_config
-
-
 @activity.defn(
     name="execute_activity"
 )
@@ -731,18 +704,6 @@ async def execute_activity(
         context=context,
         s3_connection_node_id=payload.get(
             "s3_connection_node_id"
-        ),
-    )
-
-    # -------------------------------------------------------------
-    # Database connection injection
-    # -------------------------------------------------------------
-
-    config = _inject_db_connection(
-        config=config,
-        context=context,
-        db_connection_node_id=payload.get(
-            "db_connection_node_id"
         ),
     )
 

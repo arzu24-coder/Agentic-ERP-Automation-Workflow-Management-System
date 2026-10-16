@@ -138,7 +138,6 @@ RESERVED_HTTP_KEYS: set[str] = {
     "email_connection_node_id",
     "email_receive_node_id",
     "s3_connection_node_id",
-    "db_connection_node_id",
 }
 
 

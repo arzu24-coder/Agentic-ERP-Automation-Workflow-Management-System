@@ -45,23 +45,6 @@ S3_ACTIVITY_KEYS = {
     "s3_copy_object",
 }
 
-DB_CONNECTION_ACTIVITY_KEY = "db_connection"
-
-DB_ACTIVITY_KEYS = {
-    "db_query",
-    "db_execute",
-    "db_insert_rows",
-    "db_update_rows",
-    "db_delete_rows",
-}
-
-# db_* nodes whose ``query`` is raw SQL: {{templates}} are not allowed there
-# because they would be pasted into the SQL text (use ``params`` instead).
-DB_RAW_SQL_ACTIVITY_KEYS = {
-    "db_query",
-    "db_execute",
-}
-
 CONTROL_FLOW_TYPES: set[str] = {
     "start",
     "end",
@@ -617,121 +600,6 @@ def validate_s3_connection_dependencies(
             )
 
 
-def _node_activity_key(node: dict[str, Any]) -> str:
-    data = node.get("data") or {}
-    return str(
-        node.get("type")
-        or data.get("activity_key")
-        or data.get("type")
-        or node.get("activity_key")
-        or ""
-    ).strip().lower()
-
-
-def _node_param_values(node: dict[str, Any], name: str) -> list[Any]:
-    """Collect every value the node supplies for *name* (input/config/fields)."""
-    data = node.get("data") or {}
-    values: list[Any] = []
-    for source in (
-        data.get("input"),
-        data.get("config"),
-        node.get("input"),
-        node.get("config"),
-    ):
-        if isinstance(source, dict) and name in source:
-            values.append(source[name])
-    if name in data:
-        values.append(data[name])
-    for field in data.get("fields") or []:
-        if not isinstance(field, dict):
-            continue
-        key = field.get("id") or field.get("name") or field.get("key") or field.get("label")
-        if key == name:
-            values.append(field.get("value"))
-    return values
-
-
-def find_db_connection_node(
-    workflow_json: dict[str, Any],
-    target_node_id: str,
-) -> str | None:
-    """Find the nearest upstream db_connection node."""
-    nodes = workflow_json.get("nodes") or []
-    node_map = {node["id"]: node for node in nodes}
-
-    if target_node_id not in node_map:
-        raise WorkflowValidationError(f"Unknown node '{target_node_id}'")
-
-    incoming = get_incoming_nodes(workflow_json)
-    queue = deque((parent_id, 1) for parent_id in incoming.get(target_node_id, []))
-    visited: set[str] = set()
-    current_distance: int | None = None
-    matches: list[str] = []
-
-    while queue:
-        node_id, distance = queue.popleft()
-        if node_id in visited:
-            continue
-        visited.add(node_id)
-
-        if current_distance is not None and distance > current_distance and matches:
-            break
-
-        if _node_activity_key(node_map[node_id]) == DB_CONNECTION_ACTIVITY_KEY:
-            current_distance = distance
-            matches.append(node_id)
-            continue
-
-        for parent_id in incoming.get(node_id, []):
-            queue.append((parent_id, distance + 1))
-
-    if len(matches) > 1:
-        raise WorkflowValidationError(
-            f"Database activity '{target_node_id}' has multiple possible "
-            f"db_connection nodes: {sorted(matches)}"
-        )
-
-    return matches[0] if matches else None
-
-
-def validate_db_connection_dependencies(
-    workflow_json: dict[str, Any],
-) -> None:
-    """Validate db_* nodes: a connection must be available and raw SQL
-    must not contain {{templates}} (values belong in ``params``)."""
-    nodes = workflow_json.get("nodes") or []
-
-    for node in nodes:
-        node_id = node["id"]
-        node_type = _node_activity_key(node)
-
-        if node_type not in DB_ACTIVITY_KEYS:
-            continue
-
-        if node_type in DB_RAW_SQL_ACTIVITY_KEYS:
-            for query in _node_param_values(node, "query"):
-                if isinstance(query, str) and "{{" in query:
-                    raise WorkflowValidationError(
-                        f"Database activity '{node_id}' ({node_type}): '{{{{...}}}}' "
-                        "is not allowed inside 'query'. Use ':name' in the query "
-                        "and pass the value in 'params', e.g. "
-                        "params: {\"name\": \"{{node.data.value}}\"}"
-                    )
-
-        has_explicit_conn = any(
-            value not in (None, "")
-            for value in _node_param_values(node, "connection_id")
-        )
-        if has_explicit_conn:
-            continue
-
-        if find_db_connection_node(workflow_json, node_id) is None:
-            raise WorkflowValidationError(
-                f"Database activity '{node_id}' ({node_type}) requires an "
-                "upstream 'db_connection' node"
-            )
-
-
 def validate_workflow_definition(
     workflow_json: dict[str, Any],
     known_types: set[str],
@@ -828,10 +696,6 @@ def validate_workflow_definition(
     )
 
     validate_s3_connection_dependencies(
-        workflow_json
-    )
-
-    validate_db_connection_dependencies(
         workflow_json
     )
 

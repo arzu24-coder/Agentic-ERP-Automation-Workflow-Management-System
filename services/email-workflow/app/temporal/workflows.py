@@ -14,7 +14,6 @@ from temporalio.exceptions import ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from app.services.graph import (
-        DB_ACTIVITY_KEYS,
         EMAIL_ACTIVITY_KEYS,
         S3_ACTIVITY_KEYS,
         CONTROL_FLOW_TYPES,
@@ -24,7 +23,6 @@ with workflow.unsafe.imports_passed_through():
         find_email_connection_node,
         find_email_receive_node,
         find_s3_connection_node,
-        find_db_connection_node,
         find_start_node_id,
         is_control_flow_node,
     )
@@ -541,13 +539,6 @@ class DynamicWorkflow:
                 node_id,
             )
 
-        db_connection_node_id = None
-        if activity_key in DB_ACTIVITY_KEYS:
-            db_connection_node_id = find_db_connection_node(
-                workflow_definition,
-                node_id,
-            )
-
         # Use activity_timeout if provided, else preserve default 5 minutes
         timeout_delta = (
             timedelta(seconds=max(1.0, activity_timeout))
@@ -574,7 +565,6 @@ class DynamicWorkflow:
                 "email_connection_node_id": email_connection_node_id,
                 "email_receive_node_id": email_receive_node_id,
                 "s3_connection_node_id": s3_connection_node_id,
-                "db_connection_node_id": db_connection_node_id,
             },
             schedule_to_close_timeout=timeout_delta,
         )
