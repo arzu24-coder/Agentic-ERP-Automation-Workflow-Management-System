@@ -5532,7 +5532,6 @@ DECLARED_VARIABLE_ACTIVITY = {
     "created_by": None,
 }
 
-
 GET_VARIABLE_ACTIVITY = {
     "activity_key": "get_variable",
     "activity_name": "Get Variable",
@@ -5663,6 +5662,342 @@ SET_VARIABLE_ACTIVITY = {
 
 
 
+# ---------------------------------------------------------------------------
+# Database Activities
+# ---------------------------------------------------------------------------
+
+_DB_COMMON_INPUTS = {
+    "database": {
+        "type": "string",
+        "x-label": "Database (optional)",
+        "x-widget": "text",
+        "description": "Override the connection's database on the same server",
+    },
+    "timeout": {
+        "type": "integer",
+        "x-label": "Timeout (seconds)",
+        "x-widget": "number",
+        "default": 30,
+        "description": "Statement timeout, max 300 seconds",
+    },
+}
+
+DB_CONNECTION_ACTIVITY = {
+    "activity_key": "db_connection",
+    "activity_name": "Database Connection",
+    "category": "database",
+    "description": "Verifies and stores database credentials (PostgreSQL) for downstream database activities",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "connection_name": {
+                "type": "string",
+                "x-label": "Connection Name",
+                "x-widget": "text",
+            },
+            "db_type": {
+                "type": "string",
+                "enum": ["postgresql"],
+                "default": "postgresql",
+                "x-label": "Database Type",
+                "x-widget": "select",
+            },
+            "host": {
+                "type": "string",
+                "x-label": "Host",
+                "x-widget": "text",
+            },
+            "port": {
+                "type": "integer",
+                "default": 5432,
+                "x-label": "Port",
+                "x-widget": "number",
+            },
+            "database": {
+                "type": "string",
+                "x-label": "Database",
+                "x-widget": "text",
+            },
+            "username": {
+                "type": "string",
+                "x-label": "Username",
+                "x-widget": "text",
+            },
+            "password": {
+                "type": "string",
+                "x-label": "Password",
+                "x-widget": "password",
+            },
+            "ssl_mode": {
+                "type": "string",
+                "enum": ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"],
+                "x-label": "SSL Mode (optional)",
+                "x-widget": "select",
+            },
+            "owner_email": {
+                "type": "string",
+                "x-label": "Owner Email (optional)",
+                "x-widget": "email",
+            },
+        },
+        "required": ["connection_name", "host", "database", "username", "password"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "connection_id": {"type": "integer", "x-label": "Connection ID"},
+            "connection_name": {"type": "string", "x-label": "Connection Name"},
+            "db_type": {"type": "string", "x-label": "Database Type"},
+            "host": {"type": "string", "x-label": "Host"},
+            "port": {"type": "integer", "x-label": "Port"},
+            "database": {"type": "string", "x-label": "Database"},
+            "username": {"type": "string", "x-label": "Username"},
+            "server_version": {"type": "string", "x-label": "Server Version"},
+            "reused": {"type": "boolean", "x-label": "Reused Existing"},
+        },
+        "required": ["connection_id", "db_type", "database"],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+DB_QUERY_ACTIVITY = {
+    "activity_key": "db_query",
+    "activity_name": "Database Query",
+    "category": "database",
+    "description": (
+        "Runs a read-only SELECT query on the upstream database connection. "
+        "Reference values as :name in the query and set them in Parameters."
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "x-label": "SQL Query",
+                "x-widget": "textarea",
+                "description": "e.g. SELECT id, status FROM orders WHERE status = :status",
+            },
+            "params": {
+                "type": "object",
+                "x-label": "Parameters",
+                "x-widget": "key-value",
+                "description": "Values for :name placeholders, e.g. status = pending",
+            },
+            "max_rows": {
+                "type": "integer",
+                "x-label": "Max Rows",
+                "x-widget": "number",
+                "default": 1000,
+                "description": "Maximum rows returned, up to 10000",
+            },
+            **_DB_COMMON_INPUTS,
+        },
+        "required": ["query"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "rows": {"type": "array", "x-label": "Rows"},
+            "row_count": {"type": "integer", "x-label": "Row Count"},
+            "columns": {"type": "array", "x-label": "Columns"},
+            "truncated": {"type": "boolean", "x-label": "Truncated"},
+            "first_row": {"type": "object", "x-label": "First Row"},
+        },
+        "required": ["rows", "row_count"],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+DB_EXECUTE_ACTIVITY = {
+    "activity_key": "db_execute",
+    "activity_name": "Database Execute",
+    "category": "database",
+    "description": (
+        "Runs an INSERT, UPDATE or DELETE statement on the upstream database "
+        "connection. Reference values as :name and set them in Parameters."
+    ),
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "query": {
+                "type": "string",
+                "x-label": "SQL Statement",
+                "x-widget": "textarea",
+                "description": "e.g. UPDATE orders SET status = :status WHERE id = :id",
+            },
+            "params": {
+                "type": "object",
+                "x-label": "Parameters",
+                "x-widget": "key-value",
+            },
+            "allow_ddl": {
+                "type": "boolean",
+                "x-label": "Allow DDL (CREATE / DROP / ALTER / TRUNCATE)",
+                "x-widget": "checkbox",
+                "default": False,
+            },
+            **_DB_COMMON_INPUTS,
+        },
+        "required": ["query"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "rows_affected": {"type": "integer", "x-label": "Rows Affected"},
+            "returning": {"type": "array", "x-label": "Returned Rows"},
+            "statement_type": {"type": "string", "x-label": "Statement Type"},
+        },
+        "required": ["rows_affected"],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+DB_INSERT_ROWS_ACTIVITY = {
+    "activity_key": "db_insert_rows",
+    "activity_name": "Database Insert Rows",
+    "category": "database",
+    "description": "Inserts a list of rows into a table without writing SQL",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "table": {
+                "type": "string",
+                "x-label": "Table",
+                "x-widget": "text",
+                "description": "table or schema.table",
+            },
+            "rows": {
+                "type": "array",
+                "x-label": "Rows (JSON)",
+                "x-widget": "textarea",
+                "description": 'List of objects, e.g. [{"name": "A", "qty": 2}] or {{node.data.rows}}',
+            },
+            "on_conflict": {
+                "type": "string",
+                "enum": ["error", "ignore", "update"],
+                "default": "error",
+                "x-label": "On Conflict",
+                "x-widget": "select",
+            },
+            "conflict_columns": {
+                "type": "string",
+                "x-label": "Conflict Columns",
+                "x-widget": "text",
+                "description": "Comma separated, e.g. id (required for update)",
+            },
+            **_DB_COMMON_INPUTS,
+        },
+        "required": ["table", "rows"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "inserted_count": {"type": "integer", "x-label": "Inserted Count"},
+            "input_count": {"type": "integer", "x-label": "Input Count"},
+        },
+        "required": ["inserted_count"],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+DB_UPDATE_ROWS_ACTIVITY = {
+    "activity_key": "db_update_rows",
+    "activity_name": "Database Update Rows",
+    "category": "database",
+    "description": "Updates rows matching the conditions without writing SQL",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "table": {
+                "type": "string",
+                "x-label": "Table",
+                "x-widget": "text",
+                "description": "table or schema.table",
+            },
+            "values": {
+                "type": "object",
+                "x-label": "Set Values (JSON)",
+                "x-widget": "textarea",
+                "description": 'e.g. {"status": "done"}',
+            },
+            "where": {
+                "type": "object",
+                "x-label": "Where (JSON)",
+                "x-widget": "textarea",
+                "description": 'Equality conditions, e.g. {"id": 42}. A list means IN, null means IS NULL',
+            },
+            **_DB_COMMON_INPUTS,
+        },
+        "required": ["table", "values", "where"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "rows_affected": {"type": "integer", "x-label": "Rows Affected"},
+        },
+        "required": ["rows_affected"],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+DB_DELETE_ROWS_ACTIVITY = {
+    "activity_key": "db_delete_rows",
+    "activity_name": "Database Delete Rows",
+    "category": "database",
+    "description": "Deletes rows matching the conditions without writing SQL",
+    "version": "1.0",
+    "executor_type": "temporal",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "table": {
+                "type": "string",
+                "x-label": "Table",
+                "x-widget": "text",
+                "description": "table or schema.table",
+            },
+            "where": {
+                "type": "object",
+                "x-label": "Where (JSON)",
+                "x-widget": "textarea",
+                "description": 'Equality conditions, e.g. {"status": "cancelled"}. Must not be empty',
+            },
+            **_DB_COMMON_INPUTS,
+        },
+        "required": ["table", "where"],
+    },
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "rows_affected": {"type": "integer", "x-label": "Rows Affected"},
+        },
+        "required": ["rows_affected"],
+    },
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
 
 
 ACTIVITIES = [
@@ -5757,6 +6092,14 @@ ACTIVITIES = [
     DECLARED_VARIABLE_ACTIVITY,
     GET_VARIABLE_ACTIVITY,
     SET_VARIABLE_ACTIVITY,
+
+    # Database Activities
+    DB_CONNECTION_ACTIVITY,
+    DB_QUERY_ACTIVITY,
+    DB_EXECUTE_ACTIVITY,
+    DB_INSERT_ROWS_ACTIVITY,
+    DB_UPDATE_ROWS_ACTIVITY,
+    DB_DELETE_ROWS_ACTIVITY,
 ]
 
 # ACTIVITIES = [EMAIL_CONNECTION_ACTIVITY, EMAIL_SEND_ACTIVITY, HTTP_API_REQUEST_ACTIVITY, S3_CONNECTION_ACTIVITY,
