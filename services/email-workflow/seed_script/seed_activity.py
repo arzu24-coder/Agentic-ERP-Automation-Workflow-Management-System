@@ -5532,6 +5532,134 @@ DECLARED_VARIABLE_ACTIVITY = {
     "created_by": None,
 }
 
+GET_VARIABLE_ACTIVITY = {
+    "activity_key": "get_variable",
+    "activity_name": "Get Variable",
+    "category": "variable",
+    "description": "Gets the current value of an existing workflow variable",
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "x-label": "Variable Name",
+                "x-widget": "text",
+                "x-placeholder": "Enter variable name",
+                "description": "Name of the existing workflow variable.",
+            }
+        },
+        "required": ["name"],
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "x-label": "Variable Name",
+            },
+            "value": {
+                "type": [
+                    "string",
+                    "number",
+                    "integer",
+                    "boolean",
+                    "object",
+                    "array",
+                    "null",
+                ],
+                "x-label": "Value",
+                "description": "Current value of the requested variable.",
+            },
+        },
+        "required": ["name", "value"],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+
+SET_VARIABLE_ACTIVITY = {
+    "activity_key": "set_variable",
+    "activity_name": "Set Variable",
+    "category": "variable",
+    "description": "Updates the value of an existing workflow variable",
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "x-label": "Variable Name",
+                "x-widget": "text",
+                "x-placeholder": "Enter variable name",
+                "description": "Name of the variable to update.",
+            },
+            "value": {
+                "type": "string",
+                "x-label": "New Value",
+                "x-widget": "text",
+                "x-placeholder": "Enter new value",
+                "description": "New value for the existing variable.",
+            },
+        },
+        "required": ["name", "value"],
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "x-label": "Variable Name",
+            },
+            "old_value": {
+                "type": [
+                    "string",
+                    "number",
+                    "integer",
+                    "boolean",
+                    "object",
+                    "array",
+                    "null",
+                ],
+                "x-label": "Previous Value",
+            },
+            "value": {
+                "type": [
+                    "string",
+                    "number",
+                    "integer",
+                    "boolean",
+                    "object",
+                    "array",
+                    "null",
+                ],
+                "x-label": "Updated Value",
+            },
+            "status": {
+                "type": "string",
+                "enum": ["UPDATED"],
+                "x-label": "Status",
+            },
+        },
+        "required": ["name", "old_value", "value", "status"],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
 
 
 # ---------------------------------------------------------------------------
@@ -5962,6 +6090,8 @@ ACTIVITIES = [
 
     #Variable Activities
     DECLARED_VARIABLE_ACTIVITY,
+    GET_VARIABLE_ACTIVITY,
+    SET_VARIABLE_ACTIVITY,
 
     # Database Activities
     DB_CONNECTION_ACTIVITY,

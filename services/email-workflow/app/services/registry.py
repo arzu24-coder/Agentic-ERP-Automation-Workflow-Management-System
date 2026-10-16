@@ -91,6 +91,8 @@ from app.activities.database_activities import (
 
 # Variable Activities
 from app.activities.variable_activities.declared_variable import DeclaredVariableActivity
+from app.activities.variable_activities.get_variable import GetVariableActivity
+from app.activities.variable_activities.set_variable import SetVariableActivity
 
 
 
@@ -180,7 +182,8 @@ ACTIVITY_REGISTRY: dict[str, type[BaseActivity]] = {
 
     # Variable activities
     "declared_variable": DeclaredVariableActivity,
-    
+    "get_variable": GetVariableActivity,
+    "set_variable": SetVariableActivity,
 }
 
 
