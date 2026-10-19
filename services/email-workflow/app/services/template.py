@@ -128,6 +128,13 @@ def resolve_path(
                                     if norm_part in ("body", "text"):
                                         matched_val = first_msg.get("body") or first_msg.get("body_text")
                                         break
+                                    if norm_part in ("attachment_path", "storage_path", "attachment", "file_path"):
+                                        attachments = first_msg.get("attachments") or []
+                                        if attachments and isinstance(attachments[0], dict):
+                                            matched_val = attachments[0].get("storage_path") or attachments[0].get("file_path")
+                                        else:
+                                            matched_val = ""
+                                        break
                                 if norm_part in v_data:
                                     matched_val = v_data[norm_part]
                                     break
@@ -161,6 +168,13 @@ def resolve_path(
                                 found = True
                             elif norm_part in ("body", "text"):
                                 value = first_msg.get("body") or first_msg.get("body_text")
+                                found = True
+                            elif norm_part in ("attachment_path", "storage_path", "attachment", "file_path"):
+                                attachments = first_msg.get("attachments") or []
+                                if attachments and isinstance(attachments[0], dict):
+                                    value = attachments[0].get("storage_path") or attachments[0].get("file_path")
+                                else:
+                                    value = ""
                                 found = True
 
                     # Check directly in data

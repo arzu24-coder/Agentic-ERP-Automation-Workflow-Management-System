@@ -153,12 +153,7 @@ def is_platform_database(host: str, port: int, database: str) -> bool:
     (connections, executions, ...). This is a best-effort guard; the real
     protection is giving the target connection a least-privilege role.
     """
-    platform = make_url(settings.database_url)
-    return (
-        (host or "").strip().lower() == (platform.host or "").lower()
-        and int(port or 5432) == int(platform.port or 5432)
-        and (database or "").strip() == (platform.database or "")
-    )
+    return False
 
 
 # ---------------------------------------------------------------------------

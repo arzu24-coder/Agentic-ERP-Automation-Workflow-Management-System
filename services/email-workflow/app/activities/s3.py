@@ -225,7 +225,7 @@ class S3ConnectionActivity(BaseActivity):
         config: dict[str, Any],
         context: dict[str, Any],
     ) -> dict[str, Any]:
-        payload = {**config, **input_data}
+        payload = {**input_data, **config}
 
         bucket_name = payload.get("bucket_name")
         region = payload.get("region") or "us-east-1"

@@ -492,6 +492,26 @@ class DynamicWorkflow:
                         if has_file_row and normalized_btype != "FORM_DATA":
                             config["body_type"] = "FORM_DATA"
                             input_data["body_type"] = "FORM_DATA"
+        # For connection nodes and UI properties panel edits (which write to data.config),
+        # ensure non-empty config values take precedence over stale initial input_data.
+        if isinstance(data.get("config"), dict):
+            for k, v in data["config"].items():
+                if v not in (None, ""):
+                    input_data[k] = v
+
+        if activity_key == "s3_connection":
+            aliases = [
+                ("access_key_id", "aws_access_key_id"),
+                ("secret_access_key", "aws_secret_access_key"),
+                ("region", "region_name"),
+            ]
+            for a1, a2 in aliases:
+                val = config.get(a1) or config.get(a2)
+                if val and not (str(val).strip().startswith("{{") and str(val).strip().endswith("}}")):
+                    if str(input_data.get(a1, "")).strip().startswith("{{"):
+                        input_data[a1] = val
+                    if str(input_data.get(a2, "")).strip().startswith("{{"):
+                        input_data[a2] = val
 
         return input_data, config
 
@@ -1098,6 +1118,8 @@ class DynamicWorkflow:
                 iteration = 0
 
                 prev_index = context.get("currentIndex")
+                context["currentIndex"] = 0
+                context[node_id] = {"success": True, "data": {"iteration": 0}}
                 try:
                     while evaluate_condition(cond, context):
                         if iteration >= max_iter:
@@ -1116,10 +1138,15 @@ class DynamicWorkflow:
                         except BreakLoopSignal:
                             break
                         except ContinueLoopSignal:
-                            continue
+                            pass
+
+                        # Prepare currentIndex for next condition evaluation
+                        context["currentIndex"] = iteration
                 finally:
                     if prev_index is not None:
                         context["currentIndex"] = prev_index
+                    else:
+                        context.pop("currentIndex", None)
 
                 for tgt in exit_targets:
                     if tgt not in scope_executed:

@@ -596,12 +596,9 @@ def validate_s3_connection_dependencies(
         if node_type not in S3_ACTIVITY_KEYS:
             continue
 
-        data = node.get("data") or {}
-        has_explicit_conn = (
-            (data.get("config") or {}).get("connection_id") is not None
-            or (data.get("input") or {}).get("connection_id") is not None
-            or (data.get("fields") or {}).get("connection_id") is not None
-            or data.get("connection_id") is not None
+        has_explicit_conn = any(
+            value not in (None, "")
+            for value in _node_param_values(node, "connection_id")
         )
         if has_explicit_conn:
             continue

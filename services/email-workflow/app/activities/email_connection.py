@@ -53,8 +53,8 @@ class EmailConnectionActivity(BaseActivity):
         context: dict[str, Any],
     ) -> dict[str, Any]:
 
-        # Input values override config values.
-        payload = {**config, **input_data}
+        # User properties panel in UI sets config values; they override input_data defaults.
+        payload = {**input_data, **config}
 
         connection_name = payload.get("connection_name")
         email_address = payload.get("email_address")
