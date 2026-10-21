@@ -91,19 +91,20 @@ def resolve_file_path(path_or_str: Any) -> Path | None:
                     pass
 
         for k in (
+            "storage_path",
+            "file_path",
+            "filePath",
             "path",
             "file",
-            "filePath",
-            "file_path",
+            "local_path",
+            "destination",
+            "location",
             "filename",
             "file_name",
             "name",
             "url",
             "value",
-            "storage_path",
-            "location",
             "key",
-            "destination",
         ):
             val = path_or_str.get(k)
             if val and val != path_or_str:
@@ -308,4 +309,47 @@ def sanitize_error_for_log(exc: Any, max_len: int = 500) -> str:
         msg = msg[:max_len] + "... [truncated]"
 
     return msg
+
+
+def find_upstream_pdf_file(payload: dict[str, Any], context: dict[str, Any]) -> Any:
+    """Retrieve file from payload, or automatically inherit from upstream edge/context."""
+    file_input = payload.get("file") or payload.get("file_path")
+    if file_input:
+        return file_input
+
+    # 1. Check currentItem from for_each loop
+    current_item = context.get("currentItem") or context.get("item")
+    if current_item:
+        return current_item
+
+    # 2. Search context in reverse (most recent upstream node first)
+    for node_id, node_res in reversed(list(context.items())):
+        if not isinstance(node_res, dict):
+            continue
+        data = node_res.get("data")
+        if isinstance(data, dict):
+            if data.get("attachment_path"):
+                return data["attachment_path"]
+            if data.get("output_pdf_path"):
+                return data["output_pdf_path"]
+            if data.get("file_path"):
+                return data["file_path"]
+            if data.get("file"):
+                return data["file"]
+            attachments = data.get("attachments")
+            if isinstance(attachments, list) and attachments:
+                first = attachments[0]
+                if isinstance(first, str):
+                    return first
+                if isinstance(first, dict) and first.get("storage_path"):
+                    return first["storage_path"]
+            messages = data.get("messages")
+            if isinstance(messages, list):
+                for msg in messages:
+                    if isinstance(msg, dict):
+                        for att in msg.get("attachments", []):
+                            if isinstance(att, dict) and att.get("storage_path"):
+                                return att["storage_path"]
+    return None
+
 

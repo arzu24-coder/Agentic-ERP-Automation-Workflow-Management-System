@@ -365,25 +365,48 @@ class S3UploadActivity(BaseActivity):
         configured_bucket = str(raw_bucket).strip() if raw_bucket and str(raw_bucket).strip() else None
         content_type = input_data.get("content_type") or config.get("content_type")
 
-        # Auto-discover file output from upstream completed nodes in context if not explicitly provided
+        # Auto-discover file output from loop context or upstream completed nodes
         if not file_path and not base64_content and context:
-            for k, val in reversed(list(context.items())):
-                if k in ("variables", "workflow", "error", "__output") or not isinstance(val, dict):
-                    continue
-                if not val.get("success"):
-                    continue
-                data_val = val.get("data")
-                if isinstance(data_val, dict):
-                    candidate = (
-                        data_val.get("file")
-                        or data_val.get("file_path")
-                        or data_val.get("filePath")
-                        or data_val.get("output_file")
-                        or data_val.get("output_path")
-                        or data_val.get("dest_path")
-                        or data_val.get("download_path")
-                        or data_val.get("path")
+            for loop_key in ("currentItem", "item", "current_item"):
+                loop_val = context.get(loop_key)
+                if isinstance(loop_val, dict):
+                    cand = (
+                        loop_val.get("storage_path")
+                        or loop_val.get("file_path")
+                        or loop_val.get("file")
+                        or loop_val.get("filePath")
+                        or loop_val.get("path")
                     )
+                    if cand and isinstance(cand, str) and cand.strip():
+                        file_path = cand.strip()
+                        if not filename:
+                            filename = loop_val.get("filename") or Path(file_path).name
+                        logger.info(
+                            "[S3_UPLOAD] auto-discovered file '%s' from %s",
+                            file_path,
+                            loop_key,
+                        )
+                        break
+
+            if not file_path:
+                for k, val in reversed(list(context.items())):
+                    if k in ("variables", "workflow", "error", "__output") or not isinstance(val, dict):
+                        continue
+                    if not val.get("success"):
+                        continue
+                    data_val = val.get("data")
+                    if isinstance(data_val, dict):
+                        candidate = (
+                            data_val.get("file")
+                            or data_val.get("file_path")
+                            or data_val.get("storage_path")
+                            or data_val.get("filePath")
+                            or data_val.get("output_file")
+                            or data_val.get("output_path")
+                            or data_val.get("dest_path")
+                            or data_val.get("download_path")
+                            or data_val.get("path")
+                        )
                     if candidate and isinstance(candidate, str) and candidate.strip():
                         file_path = candidate.strip()
                         if not filename:
@@ -421,16 +444,6 @@ class S3UploadActivity(BaseActivity):
 
         if object_key:
             object_key = str(object_key).strip()
-            if not Path(object_key).suffix and not object_key.endswith("/"):
-                ext = ""
-                if filename and Path(filename).suffix:
-                    ext = Path(filename).suffix
-                elif file_path and Path(file_path).suffix:
-                    ext = Path(file_path).suffix
-                elif content_type:
-                    ext = guess_extension_from_mime(content_type)
-                if ext:
-                    object_key = f"{object_key}{ext}"
 
         if not file_path and not base64_content:
             return build_result(False, error="Either 'file_path' or 'base64' is required for s3_upload", activity_key=self.activity_key)

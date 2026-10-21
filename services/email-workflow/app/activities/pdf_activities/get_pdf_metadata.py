@@ -7,7 +7,7 @@ from typing import Any
 from pypdf import PdfReader
 
 from app.activities.base import BaseActivity, build_result
-from app.activities.pdf_activities.utils import resolve_file_path
+from app.activities.pdf_activities.utils import find_upstream_pdf_file, resolve_file_path
 
 
 class GetPdfMetadataActivity(BaseActivity):
@@ -23,13 +23,14 @@ class GetPdfMetadataActivity(BaseActivity):
     ) -> dict[str, Any]:
         payload = {**config, **input_data}
 
-        file_input = payload.get("file") or payload.get("file_path")
+        file_input = find_upstream_pdf_file(payload, context)
         if not file_input:
             return build_result(
                 False,
-                error="'file' parameter is required for get_pdf_metadata",
+                error="'file' parameter could not be found or resolved from upstream activities for get_pdf_metadata",
                 activity_key=self.activity_key,
             )
+
 
         resolved_path = resolve_file_path(file_input)
         if not resolved_path or not resolved_path.is_file():

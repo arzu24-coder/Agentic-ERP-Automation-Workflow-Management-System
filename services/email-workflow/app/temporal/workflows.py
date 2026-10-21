@@ -1019,8 +1019,14 @@ class DynamicWorkflow:
                     context,
                     strict=False,
                 )
+                if isinstance(items_val, str) and "." in items_val and not items_val.startswith("{"):
+                    auto_val = resolve_value(f"{{{{{items_val}}}}}", context, strict=False)
+                    if isinstance(auto_val, (list, tuple)):
+                        items_val = auto_val
+
                 if not isinstance(items_val, (list, tuple)):
                     items_val = [items_val] if items_val is not None else []
+
 
                 raw_max = node_params.get("max_iterations")
                 try:
