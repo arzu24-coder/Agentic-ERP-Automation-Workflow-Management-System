@@ -134,6 +134,19 @@ def normalize_expression_syntax(expr_str: str) -> str:
         parts[i] = re.sub(r'([a-zA-Z0-9._%+-]*@[a-zA-Z0-9.-]+)', r'"\1"', parts[i])
     cleaned = "".join(parts)
 
+    # Automatically normalize node names with spaces (e.g. 'Receive Email.count' -> 'receive_email.count')
+    def _norm_node_ref(m: re.Match[str]) -> str:
+        prefix = m.group(1).strip()
+        field = m.group(2).strip()
+        norm_prefix = re.sub(r"\s+", "_", prefix).lower()
+        return f"{norm_prefix}.{field}"
+
+    cleaned = re.sub(
+        r"\b([A-Za-z][A-Za-z0-9]*(?:\s+[A-Za-z0-9]+)+)\.([a-zA-Z_][a-zA-Z0-9_]*)",
+        _norm_node_ref,
+        cleaned,
+    )
+
     target_pattern = r'(?:\{\{[^{}]+\}\}|"[^"]*"|\'[^\']*\'|[a-zA-Z0-9_\.\[\]]+)'
     value_pattern = r'(?:\{\{[^{}]+\}\}|"[^"]*"|\'[^\']*\'|[^\s\)]+)'
 

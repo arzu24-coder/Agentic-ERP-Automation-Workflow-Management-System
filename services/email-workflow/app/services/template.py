@@ -27,11 +27,11 @@ from typing import Any
 
 
 _TEMPLATE_PATTERN = re.compile(
-    r"\{\{\s*([a-zA-Z0-9_.\-\[\]]+)\s*\}\}"
+    r"\{\{\s*([a-zA-Z0-9_.\-\[\] ]+?)\s*\}\}"
 )
 
 _FULL_TEMPLATE_PATTERN = re.compile(
-    r"^\{\{\s*([a-zA-Z0-9_.\-\[\]]+)\s*\}\}$"
+    r"^\{\{\s*([a-zA-Z0-9_.\-\[\] ]+?)\s*\}\}$"
 )
 
 
