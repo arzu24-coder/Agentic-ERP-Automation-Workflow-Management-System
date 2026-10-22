@@ -429,6 +429,15 @@ class DynamicWorkflow:
                     "body_type",
                     "timeout",
                     "file_field_name",
+                    "auth_type",
+                    "username",
+                    "password",
+                    "auth",
+                    "auth_username",
+                    "auth_password",
+                    "token",
+                    "bearer_token",
+                    "auth_token",
                 }
                 http_config_labels = {
                     "request url",
@@ -437,6 +446,12 @@ class DynamicWorkflow:
                     "query parameters",
                     "body type",
                     "timeout (seconds)",
+                    "authentication type",
+                    "username",
+                    "password",
+                    "auth",
+                    "bearer token",
+                    "token",
                 }
 
                 http_body_rows: list[dict[str, Any]] = []
