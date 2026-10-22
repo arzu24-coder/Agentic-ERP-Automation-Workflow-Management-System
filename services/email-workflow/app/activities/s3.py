@@ -433,6 +433,17 @@ class S3UploadActivity(BaseActivity):
                         )
                         break
 
+        if isinstance(file_path, dict):
+            if "base64" in file_path or "b64" in file_path or (isinstance(file_path.get("data"), str) and str(file_path.get("data")).startswith("data:")):
+                base64_content = file_path.get("base64") or file_path.get("b64") or file_path.get("data")
+                filename = filename or file_path.get("filename") or file_path.get("fileName") or file_path.get("file_name") or file_path.get("name")
+                file_path = None
+            else:
+                for k in ("file_path", "path", "file", "local_path", "filename", "name"):
+                    if file_path.get(k):
+                        file_path = file_path[k]
+                        break
+
         # Auto-default object_key from filename or file_path if not explicitly provided
         if not object_key:
             if filename:

@@ -29,8 +29,16 @@ from app.models.s3 import S3Connection
 from docforensic_common.exceptions.http import BadRequestException
 
 # Default downloads directory for workflow runtime
-DOWNLOADS_DIR = Path("/app/downloads") if Path("/app").is_dir() else Path("downloads").resolve()
-DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+try:
+    if Path("/app").is_dir():
+        DOWNLOADS_DIR = Path("/app/downloads")
+        DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    else:
+        DOWNLOADS_DIR = Path("downloads").resolve()
+        DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+except Exception:
+    DOWNLOADS_DIR = (Path.cwd() / "downloads").resolve()
+    DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
 # Allowed parent directories for writing files
 ALLOWED_WRITE_ROOTS = [
@@ -324,6 +332,7 @@ def save_file_locally(
     safe_name = sanitize_filename(filename) or f"upload_{uuid.uuid4().hex[:8]}"
     safe_name = ensure_file_extension(safe_name, content=content)
     target_path = (out_dir / safe_name).resolve()
+    target_path.parent.mkdir(parents=True, exist_ok=True)
     target_path.write_bytes(content)
     return str(target_path).replace("\\", "/")
 
@@ -378,9 +387,11 @@ def is_uploaded_file_item(item: Any) -> bool:
     """Determine whether an object represents a frontend UploadedFileItem."""
     if not isinstance(item, dict):
         return False
-    has_b64 = "base64" in item
-    has_filename = "filename" in item or "fileName" in item or "file_name" in item
-    return has_b64 and has_filename
+    has_b64 = any(k in item for k in ("base64", "b64")) or (
+        isinstance(item.get("data"), str) and str(item.get("data")).startswith("data:")
+    )
+    has_filename = any(k in item for k in ("filename", "fileName", "file_name", "name"))
+    return bool(has_b64 and has_filename)
 
 
 def has_uploaded_files(data: Any) -> bool:
@@ -408,7 +419,7 @@ def process_uploaded_file_item(
         or "uploaded_file"
     )
     safe_name = sanitize_filename(fname) or f"upload_{uuid.uuid4().hex[:8]}"
-    base64_data = item.get("base64") or ""
+    base64_data = item.get("base64") or item.get("b64") or item.get("data") or ""
 
     raw_bytes, inferred_mime = decode_base64_content(base64_data, filename=safe_name)
 
@@ -845,6 +856,12 @@ async def transform_uploaded_files(data: Any, uploader: Any) -> Any:
         except Exception:
             pass
 
+        # Always also save locally to DOWNLOADS_DIR so disk has the file on both Local and Live
+        try:
+            save_file_locally(raw_bytes, safe_filename)
+        except Exception:
+            pass
+
         upload_res = uploader.upload_base64(
             base64_data=base64_data,
             filename=safe_filename,
@@ -875,16 +892,8 @@ async def process_workflow_uploaded_files(
 
     If none found, returns workflow_json unchanged.
     If found:
-    - If node contains UploadedFileItem AND node is S3-dependent:
-        require an explicit S3 connection
-        use S3 uploader
-        replace uploaded file with S3 URL/object reference as currently designed
-    - If node contains UploadedFileItem AND node is NOT S3-dependent:
-        DO NOT resolve S3 connection
-        DO NOT call S3Uploader
-        DO NOT upload the file to S3
-        use transform_uploaded_files_locally()
-        replace the UploadedFileItem with a local DOWNLOADS_DIR path
+    - Save all uploaded files directly into DOWNLOADS_DIR so they are physically
+      available on disk across all nodes and activities on both Local and Live environments.
     """
     if not isinstance(workflow_json, dict):
         return workflow_json
@@ -942,8 +951,13 @@ async def process_workflow_uploaded_files(
                     node_cfg["output_path"] = clean_out
 
         if has_uploaded_files(node):
-            if is_s3_dependent_activity(node):
-                # Check node-specific S3 connection, or fallback to workflow S3 connection
+            node_type = str(node.get("type") or node.get("activity_key") or (node.get("data") or {}).get("type") or "").strip().lower()
+            # For s3_upload and all general/PDF activities, save uploaded files locally to DOWNLOADS_DIR
+            # so they are immediately available on disk at runtime on both Local and Live environments.
+            if node_type == "s3_upload" or not is_s3_dependent_activity(node):
+                node = transform_uploaded_files_locally(node)
+            else:
+                # Other S3 activities: check node-specific S3 connection, or fallback to local DOWNLOADS_DIR
                 node_conn_id = (
                     _extract_explicit_s3_override(node)
                     or _extract_s3_connection_id_from_s3_node(node)
@@ -951,22 +965,13 @@ async def process_workflow_uploaded_files(
                 )
 
                 if node_conn_id is not None:
-                    uploader = await get_uploader(node_conn_id)
-                    node = await transform_uploaded_files(node, uploader)
+                    try:
+                        uploader = await get_uploader(node_conn_id)
+                        node = await transform_uploaded_files(node, uploader)
+                    except Exception:
+                        node = transform_uploaded_files_locally(node)
                 else:
-                    node_id = node.get("id") or "unknown"
-                    node_type = str(node.get("type") or node.get("activity_key") or "s3_activity")
-                    raise BadRequestException(
-                        message="Missing S3 connection ID",
-                        detail=(
-                            f"S3 activity '{node_id}' ({node_type}) requires an S3 connection "
-                            f"but no S3 connection was found in the node configuration or workflow."
-                        ),
-                    )
-            else:
-                # Non-S3 activities (e.g. merge_pdf, split_pdf, http_api_request) do NOT require S3!
-                # Save uploaded files locally to DOWNLOADS_DIR and replace with local paths.
-                node = transform_uploaded_files_locally(node)
+                    node = transform_uploaded_files_locally(node)
 
         processed_nodes.append(node)
 

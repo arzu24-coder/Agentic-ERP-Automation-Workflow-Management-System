@@ -66,7 +66,7 @@ def resolve_file_path(path_or_str: Any) -> Path | None:
     # Handle dictionary representation (e.g. from widgets or upstream nodes)
     if isinstance(path_or_str, dict):
         # Direct UploadedFileItem check (base64 + filename)
-        if "base64" in path_or_str:
+        if "base64" in path_or_str or "b64" in path_or_str or (isinstance(path_or_str.get("data"), str) and str(path_or_str.get("data")).startswith("data:")):
             fname = (
                 path_or_str.get("filename")
                 or path_or_str.get("fileName")
@@ -75,7 +75,7 @@ def resolve_file_path(path_or_str: Any) -> Path | None:
                 or "uploaded_file"
             )
             safe_fname = sanitize_filename(fname) or f"upload_{uuid.uuid4().hex[:8]}"
-            b64_content = path_or_str["base64"]
+            b64_content = path_or_str.get("base64") or path_or_str.get("b64") or path_or_str.get("data")
             if isinstance(b64_content, str):
                 if b64_content.startswith("data:") and ";base64," in b64_content:
                     b64_content = b64_content.split(";base64,", 1)[1]
@@ -84,7 +84,9 @@ def resolve_file_path(path_or_str: Any) -> Path | None:
 
                     raw = b64_mod.b64decode(b64_content)
                     safe_fname = ensure_file_extension(safe_fname, content=raw)
+                    DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
                     out_path = (DOWNLOADS_DIR / safe_fname).resolve()
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
                     out_path.write_bytes(raw)
                     return out_path
                 except Exception:
@@ -109,7 +111,7 @@ def resolve_file_path(path_or_str: Any) -> Path | None:
             val = path_or_str.get(k)
             if val and val != path_or_str:
                 resolved = resolve_file_path(val)
-                if resolved:
+                if resolved and resolved.is_file():
                     return resolved
         return None
 
@@ -128,7 +130,9 @@ def resolve_file_path(path_or_str: Any) -> Path | None:
         url_clean = path_str.split("?")[0].split("#")[0]
         url_filename = url_clean.rsplit("/", 1)[-1]
         safe_url_name = sanitize_filename(url_filename) or f"download_{uuid.uuid4().hex[:8]}.bin"
+        DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
         local_target = (DOWNLOADS_DIR / safe_url_name).resolve()
+        local_target.parent.mkdir(parents=True, exist_ok=True)
 
         if local_target.is_file() and local_target.stat().st_size > 0:
             return local_target
@@ -214,6 +218,16 @@ def resolve_file_path(path_or_str: Any) -> Path | None:
         if candidate.is_file():
             return candidate.resolve()
 
+        # Case-insensitive fallback for Linux/Docker environments
+        if DOWNLOADS_DIR.is_dir():
+            safe_lower = safe_name.lower()
+            try:
+                for f in DOWNLOADS_DIR.iterdir():
+                    if f.is_file() and f.name.lower() == safe_lower:
+                        return f.resolve()
+            except Exception:
+                pass
+
     # 3. Check direct relative to DOWNLOADS_DIR (in case of subdirectories)
     try:
         cand_dl = (DOWNLOADS_DIR / path_str).resolve()
@@ -237,6 +251,24 @@ def resolve_file_path(path_or_str: Any) -> Path | None:
             cand_container = (container_downloads / safe_name).resolve()
             if cand_container.is_file():
                 return cand_container
+            safe_lower = safe_name.lower()
+            for f in container_downloads.iterdir():
+                if f.is_file() and f.name.lower() == safe_lower:
+                    return f.resolve()
+    except Exception:
+        pass
+
+    # 6. Check cwd / downloads if different
+    try:
+        cwd_dl = (Path.cwd() / "downloads").resolve()
+        if cwd_dl.is_dir() and safe_name and cwd_dl != DOWNLOADS_DIR.resolve():
+            cand_cwd_dl = (cwd_dl / safe_name).resolve()
+            if cand_cwd_dl.is_file():
+                return cand_cwd_dl
+            safe_lower = safe_name.lower()
+            for f in cwd_dl.iterdir():
+                if f.is_file() and f.name.lower() == safe_lower:
+                    return f.resolve()
     except Exception:
         pass
 

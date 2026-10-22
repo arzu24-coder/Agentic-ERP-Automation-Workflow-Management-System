@@ -780,6 +780,25 @@ async def execute_activity(
     )
 
     # -------------------------------------------------------------
+    # Persist uploaded files locally to DOWNLOADS_DIR
+    # -------------------------------------------------------------
+    try:
+        from app.services.uploaded_file_processor import (
+            has_uploaded_files,
+            transform_uploaded_files_locally,
+        )
+
+        if has_uploaded_files(input_data):
+            input_data = transform_uploaded_files_locally(input_data)
+        if has_uploaded_files(config):
+            config = transform_uploaded_files_locally(config)
+    except Exception as proc_exc:
+        logger.warning(
+            "[ACTIVITY] error persisting uploaded files locally: %s",
+            proc_exc,
+        )
+
+    # -------------------------------------------------------------
     # Log activity
     # -------------------------------------------------------------
 
