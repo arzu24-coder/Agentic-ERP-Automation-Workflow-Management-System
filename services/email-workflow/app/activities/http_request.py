@@ -139,6 +139,15 @@ RESERVED_HTTP_KEYS: set[str] = {
     "email_receive_node_id",
     "s3_connection_node_id",
     "db_connection_node_id",
+    "auth_type",
+    "auth",
+    "username",
+    "password",
+    "auth_username",
+    "auth_password",
+    "token",
+    "bearer_token",
+    "auth_token",
 }
 
 
@@ -206,6 +215,25 @@ class HttpApiRequestActivity(BaseActivity):
         params = self._normalize_params(payload.get("params") or payload.get("query_params"))
 
         # ------------------------------------------------------------------
+        # 4b. Authentication extraction & validation
+        # ------------------------------------------------------------------
+        basic_credentials, bearer_token, auth_err = self._resolve_auth(
+            payload,
+            method=method,
+            body_type=payload.get("body_type"),
+        )
+        if auth_err:
+            return build_http_result(
+                False,
+                error=auth_err,
+                url=safe_url,
+                activity_key=self.activity_key,
+            )
+
+        if bearer_token and not any(k.lower() == "authorization" for k in headers):
+            headers["Authorization"] = f"Bearer {bearer_token}"
+
+        # ------------------------------------------------------------------
         # 5. Body & Files extraction & normalization
         # ------------------------------------------------------------------
         raw_body = payload.get("body")
@@ -259,12 +287,14 @@ class HttpApiRequestActivity(BaseActivity):
 
         safe_headers = self._sanitize_headers(headers)
 
+        auth_log_mode = "BASIC" if basic_credentials else ("BEARER" if bearer_token else "NONE")
         logger.info(
             "[HTTP_API_REQUEST] sending request",
             method=method,
             url=safe_url,
             body_type=body_type,
             headers=safe_headers,
+            auth_type=auth_log_mode,
         )
 
         # ------------------------------------------------------------------
@@ -392,6 +422,9 @@ class HttpApiRequestActivity(BaseActivity):
                 "params": params if params else None,
             }
 
+            if basic_credentials:
+                request_kwargs["auth"] = basic_credentials
+
             if body_type == "JSON" and json_payload is not None:
                 request_kwargs["json"] = json_payload
             elif body_type == "FORM_DATA":
@@ -414,23 +447,26 @@ class HttpApiRequestActivity(BaseActivity):
                 async with httpx.AsyncClient(timeout=timeout_seconds, follow_redirects=True) as client:
                     response = await client.request(**request_kwargs)
             except httpx.TimeoutException as exc:
+                err_text = self._sanitize_error_message(str(exc), basic_credentials, bearer_token)
                 return build_http_result(
                     False,
-                    error=f"HTTP request to '{safe_url}' timed out after {timeout_seconds}s: {exc}",
+                    error=f"HTTP request to '{safe_url}' timed out after {timeout_seconds}s: {err_text}",
                     url=safe_url,
                     activity_key=self.activity_key,
                 )
             except httpx.RequestError as exc:
+                err_text = self._sanitize_error_message(str(exc), basic_credentials, bearer_token)
                 return build_http_result(
                     False,
-                    error=f"HTTP request to '{safe_url}' failed: {exc}",
+                    error=f"HTTP request to '{safe_url}' failed: {err_text}",
                     url=safe_url,
                     activity_key=self.activity_key,
                 )
             except Exception as exc:
+                err_text = self._sanitize_error_message(str(exc), basic_credentials, bearer_token)
                 return build_http_result(
                     False,
-                    error=f"Unexpected error during HTTP request to '{safe_url}': {exc}",
+                    error=f"Unexpected error during HTTP request to '{safe_url}': {err_text}",
                     url=safe_url,
                     activity_key=self.activity_key,
                 )
@@ -493,7 +529,7 @@ class HttpApiRequestActivity(BaseActivity):
                 data=response_data,
                 status_code=response.status_code,
                 headers=dict(response.headers),
-                url=str(response.url),
+                url=self._sanitize_url(str(response.url)),
                 activity_key=self.activity_key,
             )
         else:
@@ -509,8 +545,8 @@ class HttpApiRequestActivity(BaseActivity):
                 data=response_data,
                 status_code=response.status_code,
                 headers=dict(response.headers),
-                url=str(response.url),
-                error=error_msg,
+                url=self._sanitize_url(str(response.url)),
+                error=self._sanitize_error_message(error_msg, basic_credentials, bearer_token),
                 activity_key=self.activity_key,
             )
 
@@ -1363,13 +1399,131 @@ class HttpApiRequestActivity(BaseActivity):
 
         return {}
 
+    @classmethod
+    def _resolve_auth(
+        cls,
+        payload: dict[str, Any],
+        method: str = "GET",
+        body_type: Any = None,
+    ) -> tuple[tuple[str, str] | None, str | None, str | None]:
+        """Extract and validate authentication credentials from payload.
+
+        Returns (basic_auth_tuple, bearer_token, error_message).
+        Supports:
+          - auth_type="BASIC" (or "basic_auth", "Basic Auth") with username and password
+          - auth_type="BEARER" (or "bearer_token", "Bearer") with token
+          - auth_username and auth_password
+          - auth={"username": "...", "password": "..."} or auth={"token": "..."}
+          - auth=("username", "password") or ["username", "password"]
+          - Default/unauthenticated: returns (None, None, None)
+        """
+        raw_auth_type = payload.get("auth_type")
+        raw_auth = payload.get("auth")
+
+        # 1. Handle auth passed directly as tuple/list
+        if isinstance(raw_auth, (tuple, list)):
+            if len(raw_auth) == 2:
+                u = str(raw_auth[0]).strip()
+                p = str(raw_auth[1]) if raw_auth[1] is not None else ""
+                if not u:
+                    return None, None, "Username is required when Basic Authentication is selected"
+                return (u, p), None, None
+            elif len(raw_auth) == 1:
+                tok = str(raw_auth[0]).strip()
+                if not tok:
+                    return None, None, "Token is required when Bearer Authentication is selected"
+                return None, tok, None
+            return None, None, "Invalid authentication format: 'auth' list/tuple must contain [username, password] or [token]"
+
+        # 2. Extract auth_type if embedded in auth dict
+        if raw_auth_type is None and isinstance(raw_auth, dict):
+            raw_auth_type = raw_auth.get("auth_type") or raw_auth.get("type")
+
+        # 3. Determine if an authentication type is specified
+        norm_type: str | None = None
+        if raw_auth_type is not None and str(raw_auth_type).strip():
+            raw_str = str(raw_auth_type).strip().upper()
+            if raw_str in {"BASIC", "BASIC_AUTH", "BASIC-AUTH", "HTTP BASIC", "HTTP_BASIC"}:
+                norm_type = "BASIC"
+            elif raw_str in {"BEARER", "BEARER_TOKEN", "BEARER-TOKEN", "TOKEN"}:
+                norm_type = "BEARER"
+            elif raw_str in {"NONE", "NO AUTH", "NO_AUTH", "DISABLED", "OFF", "NULL"}:
+                norm_type = "NONE"
+            else:
+                return None, None, f"Unsupported authentication type '{raw_auth_type}'. Supported types: NONE, BASIC, BEARER"
+
+        # Explicit NONE disables authentication
+        if norm_type == "NONE":
+            return None, None, None
+
+        # If not explicitly specified, check for explicit auth objects or auth_username/bearer_token
+        if norm_type is None:
+            if isinstance(raw_auth, dict):
+                if "token" in raw_auth or "bearer" in raw_auth:
+                    norm_type = "BEARER"
+                elif "username" in raw_auth or "user" in raw_auth:
+                    norm_type = "BASIC"
+            elif payload.get("auth_username"):
+                norm_type = "BASIC"
+            elif payload.get("bearer_token") or payload.get("auth_token"):
+                norm_type = "BEARER"
+            elif (
+                payload.get("username") is not None
+                and payload.get("password") is not None
+                and (
+                    method.upper() in {"GET", "HEAD", "OPTIONS"}
+                    or str(body_type).strip().upper() in {"NONE", ""}
+                )
+            ):
+                norm_type = "BASIC"
+
+        if norm_type == "BASIC":
+            username = payload.get("username")
+            if username is None:
+                username = payload.get("auth_username")
+            if username is None and isinstance(raw_auth, dict):
+                username = raw_auth.get("username") or raw_auth.get("user")
+
+            password = payload.get("password")
+            if password is None:
+                password = payload.get("auth_password")
+            if password is None and isinstance(raw_auth, dict):
+                password = raw_auth.get("password") or raw_auth.get("pass")
+
+            if username is None or not str(username).strip():
+                return None, None, "Username is required when Basic Authentication is selected"
+
+            u_str = str(username).strip()
+            p_str = str(password) if password is not None else ""
+            return (u_str, p_str), None, None
+
+        elif norm_type == "BEARER":
+            token = payload.get("token")
+            if token is None:
+                token = payload.get("bearer_token")
+            if token is None:
+                token = payload.get("auth_token")
+            if token is None and isinstance(raw_auth, dict):
+                token = raw_auth.get("token") or raw_auth.get("bearer")
+
+            if token is None or not str(token).strip():
+                return None, None, "Token is required when Bearer Authentication is selected"
+
+            return None, str(token).strip(), None
+
+        return None, None, None
+
     @staticmethod
     def _sanitize_url(url: str) -> str:
-        """Mask sensitive query parameters (token, secret, password, api_key) in URLs for safe logging."""
-        if not url or "?" not in url:
+        """Mask sensitive query parameters (token, secret, password, api_key) and user credentials in URLs for safe logging."""
+        if not url:
             return url
+        # Mask user:pass in http(s)://user:pass@host
+        masked_url = re.sub(r"(://[^:]+:)([^@]+)(@)", r"\1***\3", url)
+        if "?" not in masked_url:
+            return masked_url
         try:
-            base, query = url.split("?", 1)
+            base, query = masked_url.split("?", 1)
             parts = query.split("&")
             sensitive_keys = {"token", "access_token", "api_key", "apikey", "secret", "password", "auth", "key"}
             sanitized_parts = []
@@ -1384,7 +1538,7 @@ class HttpApiRequestActivity(BaseActivity):
                     sanitized_parts.append(part)
             return f"{base}?{'&'.join(sanitized_parts)}"
         except Exception:
-            return url
+            return masked_url
 
     @staticmethod
     def _sanitize_headers(headers: dict[str, str]) -> dict[str, str]:
@@ -1396,8 +1550,30 @@ class HttpApiRequestActivity(BaseActivity):
                 str_v = str(v)
                 if k.lower() == "authorization" and str_v.lower().startswith("bearer "):
                     sanitized[k] = "Bearer ***"
+                elif k.lower() == "authorization" and str_v.lower().startswith("basic "):
+                    sanitized[k] = "Basic ***"
                 else:
                     sanitized[k] = "***"
             else:
                 sanitized[k] = v
         return sanitized
+
+    @staticmethod
+    def _sanitize_error_message(
+        msg: str,
+        basic_credentials: tuple[str, str] | None = None,
+        bearer_token: str | None = None,
+    ) -> str:
+        """Strip passwords and authorization tokens from error messages."""
+        if not msg:
+            return msg
+        cleaned = re.sub(r"Basic\s+[A-Za-z0-9+/=]+", "Basic ***", msg, flags=re.IGNORECASE)
+        cleaned = re.sub(r"Bearer\s+[A-Za-z0-9._~+/-]+", "Bearer ***", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"(://[^:]+:)([^@]+)(@)", r"\1***\3", cleaned)
+        if basic_credentials and len(basic_credentials) >= 2:
+            password = basic_credentials[1]
+            if password and len(password) >= 2:
+                cleaned = cleaned.replace(password, "***")
+        if bearer_token and len(bearer_token) >= 3:
+            cleaned = cleaned.replace(bearer_token, "***")
+        return cleaned

@@ -941,6 +941,72 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "x-widget": "url"
             },
 
+            "auth_type": {
+                "type": "string",
+                "enum": [
+                    "NONE",
+                    "BASIC",
+                    "BEARER"
+                ],
+                "default": "NONE",
+                "options": [
+                    {"label": "none", "value": "NONE"},
+                    {"label": "basic", "value": "BASIC"},
+                    {"label": "bearer", "value": "BEARER"}
+                ],
+                "x-options": [
+                    {"label": "none", "value": "NONE"},
+                    {"label": "basic", "value": "BASIC"},
+                    {"label": "bearer", "value": "BEARER"}
+                ],
+                "x-enum-labels": {
+                    "NONE": "none",
+                    "BASIC": "basic",
+                    "BEARER": "bearer"
+                },
+                "x-label": "Authentication Type",
+                "x-widget": "select"
+            },
+
+            "username": {
+                "type": "string",
+                "x-label": "Username",
+                "x-widget": "text",
+                "x-depends-on": "auth_type",
+                "depends_on": "auth_type",
+                "x-show-if": {"auth_type": "BASIC"},
+                "show_if": {"auth_type": "BASIC"},
+                "x-condition": {"auth_type": "BASIC"},
+                "x-display-if": {"auth_type": "BASIC"},
+                "description": "Username for Basic Authentication."
+            },
+
+            "password": {
+                "type": "string",
+                "x-label": "Password",
+                "x-widget": "password",
+                "x-depends-on": "auth_type",
+                "depends_on": "auth_type",
+                "x-show-if": {"auth_type": "BASIC"},
+                "show_if": {"auth_type": "BASIC"},
+                "x-condition": {"auth_type": "BASIC"},
+                "x-display-if": {"auth_type": "BASIC"},
+                "description": "Password for Basic Authentication."
+            },
+
+            "token": {
+                "type": "string",
+                "x-label": "Bearer Token",
+                "x-widget": "password",
+                "x-depends-on": "auth_type",
+                "depends_on": "auth_type",
+                "x-show-if": {"auth_type": "BEARER"},
+                "show_if": {"auth_type": "BEARER"},
+                "x-condition": {"auth_type": "BEARER"},
+                "x-display-if": {"auth_type": "BEARER"},
+                "description": "Token for Bearer Token Authentication."
+            },
+
             "headers": {
                 "type": "object",
                 "x-label": "Headers",
@@ -1014,6 +1080,31 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "minimum": 1,
                 "x-label": "Timeout (seconds)",
                 "x-widget": "number"
+            }
+        },
+
+        "dependencies": {
+            "auth_type": {
+                "oneOf": [
+                    {
+                        "properties": {
+                            "auth_type": {"enum": ["NONE"]}
+                        }
+                    },
+                    {
+                        "properties": {
+                            "auth_type": {"enum": ["BASIC"]},
+                            "username": {"type": "string"},
+                            "password": {"type": "string"}
+                        }
+                    },
+                    {
+                        "properties": {
+                            "auth_type": {"enum": ["BEARER"]},
+                            "token": {"type": "string"}
+                        }
+                    }
+                ]
             }
         },
 
@@ -1077,6 +1168,72 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "x-widget": "url"
             },
 
+            "auth_type": {
+                "type": "string",
+                "enum": [
+                    "NONE",
+                    "BASIC",
+                    "BEARER"
+                ],
+                "default": "NONE",
+                "options": [
+                    {"label": "none", "value": "NONE"},
+                    {"label": "basic", "value": "BASIC"},
+                    {"label": "bearer", "value": "BEARER"}
+                ],
+                "x-options": [
+                    {"label": "none", "value": "NONE"},
+                    {"label": "basic", "value": "BASIC"},
+                    {"label": "bearer", "value": "BEARER"}
+                ],
+                "x-enum-labels": {
+                    "NONE": "none",
+                    "BASIC": "basic",
+                    "BEARER": "bearer"
+                },
+                "x-label": "Authentication Type",
+                "x-widget": "select"
+            },
+
+            "username": {
+                "type": "string",
+                "x-label": "Username",
+                "x-widget": "text",
+                "x-depends-on": "auth_type",
+                "depends_on": "auth_type",
+                "x-show-if": {"auth_type": "BASIC"},
+                "show_if": {"auth_type": "BASIC"},
+                "x-condition": {"auth_type": "BASIC"},
+                "x-display-if": {"auth_type": "BASIC"},
+                "description": "Username for Basic Authentication."
+            },
+
+            "password": {
+                "type": "string",
+                "x-label": "Password",
+                "x-widget": "password",
+                "x-depends-on": "auth_type",
+                "depends_on": "auth_type",
+                "x-show-if": {"auth_type": "BASIC"},
+                "show_if": {"auth_type": "BASIC"},
+                "x-condition": {"auth_type": "BASIC"},
+                "x-display-if": {"auth_type": "BASIC"},
+                "description": "Password for Basic Authentication."
+            },
+
+            "token": {
+                "type": "string",
+                "x-label": "Bearer Token",
+                "x-widget": "password",
+                "x-depends-on": "auth_type",
+                "depends_on": "auth_type",
+                "x-show-if": {"auth_type": "BEARER"},
+                "show_if": {"auth_type": "BEARER"},
+                "x-condition": {"auth_type": "BEARER"},
+                "x-display-if": {"auth_type": "BEARER"},
+                "description": "Token for Bearer Token Authentication."
+            },
+
             "headers": {
                 "type": "object",
                 "x-label": "Headers",
@@ -1150,6 +1307,31 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "minimum": 1,
                 "x-label": "Timeout (seconds)",
                 "x-widget": "number"
+            }
+        },
+
+        "dependencies": {
+            "auth_type": {
+                "oneOf": [
+                    {
+                        "properties": {
+                            "auth_type": {"enum": ["NONE"]}
+                        }
+                    },
+                    {
+                        "properties": {
+                            "auth_type": {"enum": ["BASIC"]},
+                            "username": {"type": "string"},
+                            "password": {"type": "string"}
+                        }
+                    },
+                    {
+                        "properties": {
+                            "auth_type": {"enum": ["BEARER"]},
+                            "token": {"type": "string"}
+                        }
+                    }
+                ]
             }
         }
     },
