@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
 from app.activities.base import BaseActivity, build_result
-from app.activities.pdf_activities.utils import get_output_path, resolve_file_path
+from app.activities.pdf_activities.utils import find_upstream_pdf_file, get_output_path, resolve_file_path
 
 
 class DigitalSignatureActivity(BaseActivity):
@@ -31,11 +31,11 @@ class DigitalSignatureActivity(BaseActivity):
     ) -> dict[str, Any]:
         payload = {**config, **input_data}
 
-        file_input = payload.get("file") or payload.get("file_path")
+        file_input = find_upstream_pdf_file(payload, context)
         if not file_input:
             return build_result(
                 False,
-                error="'file' parameter is required for digital_signature",
+                error="'file' parameter could not be found or resolved from upstream activities for digital_signature",
                 activity_key=self.activity_key,
             )
 

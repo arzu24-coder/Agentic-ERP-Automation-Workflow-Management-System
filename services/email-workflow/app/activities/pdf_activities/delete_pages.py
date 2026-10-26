@@ -9,6 +9,7 @@ from pypdf import PdfReader, PdfWriter
 
 from app.activities.base import BaseActivity, build_result
 from app.activities.pdf_activities.utils import (
+    find_upstream_pdf_file,
     get_output_path,
     normalize_page_indices,
     resolve_file_path,
@@ -30,11 +31,11 @@ class DeletePagesActivity(BaseActivity):
     ) -> dict[str, Any]:
         payload = {**config, **input_data}
 
-        file_input = payload.get("file") or payload.get("file_path")
+        file_input = find_upstream_pdf_file(payload, context)
         if not file_input:
             return build_result(
                 False,
-                error="'file' parameter is required for delete_pages",
+                error="'file' parameter could not be found or resolved from upstream activities for delete_pages",
                 activity_key=self.activity_key,
             )
 

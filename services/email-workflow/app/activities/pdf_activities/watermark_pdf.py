@@ -48,13 +48,7 @@ class WatermarkPdfActivity(BaseActivity):
                 activity_key=self.activity_key,
             )
 
-        text = payload.get("text") or payload.get("watermark_text")
-        if not text or not isinstance(text, str):
-            return build_result(
-                False,
-                error="'text' parameter is required for watermark_pdf (e.g. 'CONFIDENTIAL')",
-                activity_key=self.activity_key,
-            )
+        text = payload.get("text") or payload.get("watermark_text") or "CONFIDENTIAL"
 
         try:
             opacity = float(payload.get("opacity", 0.3))

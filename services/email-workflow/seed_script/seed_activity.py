@@ -2352,7 +2352,7 @@ MERGE_PDF_ACTIVITY = {
                 "x-widget": "text",
             },
         },
-        "required": ["files"],
+        "required": [],
     },
     "output_schema": {
         "type": "object",
@@ -2381,7 +2381,7 @@ SPLIT_PDF_ACTIVITY = {
             "pages": {"type": "array", "items": {"type": "integer"}, "x-label": "Pages (optional)", "x-widget": "text"},
             "output_prefix": {"type": "string", "x-label": "Output Prefix", "x-widget": "text"},
         },
-        "required": ["file"],
+        "required": [],
     },
     "output_schema": {
         "type": "object",
@@ -2411,7 +2411,7 @@ DELETE_PAGES_ACTIVITY = {
             "pages": {"type": "array", "items": {"type": "integer"}, "x-label": "Pages to Delete", "x-widget": "text"},
             "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
-        "required": ["file", "pages"],
+        "required": ["pages"],
     },
     "output_schema": {
         "type": "object",
@@ -2442,7 +2442,7 @@ ADD_PAGES_ACTIVITY = {
             "position": {"type": "string", "x-label": "Position ('beginning', 'end', or page number)", "x-widget": "text"},
             "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
-        "required": ["file", "source_file"],
+        "required": ["source_file"],
     },
     "output_schema": {
         "type": "object",
@@ -2525,7 +2525,7 @@ COMPRESS_PDF_ACTIVITY = {
                 "x-widget": "text",
             },
         },
-        "required": ["file"],
+        "required": [],
     },
     "output_schema": {
         "type": "object",
@@ -2564,7 +2564,7 @@ PROTECT_PDF_ACTIVITY = {
             "password": {"type": "string", "x-label": "Password", "x-widget": "password"},
             "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
-        "required": ["file", "password"],
+        "required": ["password"],
     },
     "output_schema": {
         "type": "object",
@@ -2592,7 +2592,7 @@ UNLOCK_PDF_ACTIVITY = {
             "password": {"type": "string", "x-label": "Password", "x-widget": "password"},
             "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
-        "required": ["file", "password"],
+        "required": ["password"],
     },
     "output_schema": {
         "type": "object",
@@ -2620,7 +2620,7 @@ CONVERT_PDF_ACTIVITY = {
             "target_format": {"type": "string", "enum": ["docx", "xlsx", "image", "txt"], "x-label": "Target Format", "x-widget": "select"},
             "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
-        "required": ["file", "target_format"],
+        "required": ["target_format"],
     },
     "output_schema": {
         "type": "object",
@@ -2648,7 +2648,7 @@ PDF_TO_WORD_ACTIVITY = {
             "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
             "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
-        "required": ["file"],
+        "required": [],
     },
     "output_schema": {
         "type": "object",
@@ -2676,7 +2676,7 @@ PDF_TO_EXCEL_ACTIVITY = {
             "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
             "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
-        "required": ["file"],
+        "required": [],
     },
     "output_schema": {
         "type": "object",
@@ -2706,7 +2706,7 @@ PDF_TO_IMAGE_ACTIVITY = {
             "dpi": {"type": "integer", "x-label": "DPI (resolution)", "x-widget": "number"},
             "pages": {"type": "string", "x-label": "Pages ('all' or array of numbers)", "x-widget": "text"},
         },
-        "required": ["file"],
+        "required": [],
     },
     "output_schema": {
         "type": "object",
@@ -2734,7 +2734,7 @@ WORD_TO_PDF_ACTIVITY = {
             "file": {"type": "string", "x-label": "Input Word Document (.docx)", "x-widget": "file"},
             "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
-        "required": ["file"],
+        "required": [],
     },
     "output_schema": {
         "type": "object",
@@ -2762,7 +2762,7 @@ SEARCH_PDF_ACTIVITY = {
             "query": {"type": "string", "x-label": "Search Query", "x-widget": "search"},
             "case_sensitive": {"type": "boolean", "x-label": "Case Sensitive", "x-widget": "checkbox"},
         },
-        "required": ["file", "query"],
+        "required": ["query"],
     },
     "output_schema": {
         "type": "object",
@@ -2790,7 +2790,7 @@ GET_PDF_METADATA_ACTIVITY = {
         "properties": {
             "file": {"type": "string", "x-label": "Input PDF", "x-widget": "file"},
         },
-        "required": ["file"],
+        "required": [],
     },
     "output_schema": {
         "type": "object",
@@ -2819,7 +2819,7 @@ DIGITAL_SIGNATURE_ACTIVITY = {
             "passphrase": {"type": "string", "x-label": "Passphrase (optional)", "x-widget": "password"},
             "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
-        "required": ["file", "private_key"],
+        "required": ["private_key"],
     },
     "output_schema": {
         "type": "object",
@@ -2855,7 +2855,7 @@ WATERMARK_PDF_ACTIVITY = {
             "pages": {"type": "string", "x-label": "Pages ('all' or array)", "x-widget": "text"},
             "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
-        "required": ["file", "text"],
+        "required": [],
     },
     "output_schema": {
         "type": "object",
@@ -2887,7 +2887,7 @@ STAMP_PDF_ACTIVITY = {
             "date": {"type": "string", "x-label": "Date Stamp", "x-widget": "date"},
             "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
-        "required": ["file", "text"],
+        "required": [],
     },
     "output_schema": {
         "type": "object",

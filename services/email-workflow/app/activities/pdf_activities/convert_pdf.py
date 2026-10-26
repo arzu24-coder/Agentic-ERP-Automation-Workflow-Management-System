@@ -10,7 +10,7 @@ from app.activities.base import BaseActivity, build_result
 from app.activities.pdf_activities.pdf_to_excel import PdfToExcelActivity
 from app.activities.pdf_activities.pdf_to_image import PdfToImageActivity
 from app.activities.pdf_activities.pdf_to_word import PdfToWordActivity
-from app.activities.pdf_activities.utils import get_output_path, resolve_file_path
+from app.activities.pdf_activities.utils import find_upstream_pdf_file, get_output_path, resolve_file_path
 
 
 class ConvertPdfActivity(BaseActivity):
@@ -26,11 +26,11 @@ class ConvertPdfActivity(BaseActivity):
     ) -> dict[str, Any]:
         payload = {**config, **input_data}
 
-        file_input = payload.get("file") or payload.get("file_path")
+        file_input = find_upstream_pdf_file(payload, context)
         if not file_input:
             return build_result(
                 False,
-                error="'file' parameter is required for convert_pdf",
+                error="'file' parameter could not be found or resolved from upstream activities for convert_pdf",
                 activity_key=self.activity_key,
             )
 

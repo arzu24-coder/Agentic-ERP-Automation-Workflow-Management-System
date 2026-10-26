@@ -9,6 +9,7 @@ from pypdf import PdfReader, PdfWriter
 
 from app.activities.base import BaseActivity, build_result
 from app.activities.pdf_activities.utils import (
+    find_upstream_pdf_file,
     get_output_path,
     normalize_page_indices,
     resolve_file_path,
@@ -30,11 +31,11 @@ class AddPagesActivity(BaseActivity):
     ) -> dict[str, Any]:
         payload = {**config, **input_data}
 
-        target_input = payload.get("file") or payload.get("target_file")
+        target_input = payload.get("file") or payload.get("target_file") or find_upstream_pdf_file(payload, context)
         if not target_input:
             return build_result(
                 False,
-                error="'file' (target PDF) parameter is required for add_pages",
+                error="'file' (target PDF) parameter could not be found or resolved from upstream activities for add_pages",
                 activity_key=self.activity_key,
             )
 
