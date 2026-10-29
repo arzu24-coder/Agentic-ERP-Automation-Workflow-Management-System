@@ -443,8 +443,12 @@ class HttpApiRequestActivity(BaseActivity):
             elif body_type == "RAW" and content_payload is not None:
                 request_kwargs["content"] = content_payload
 
+            verify_ssl = payload.get("verify_ssl", payload.get("ssl_verify", False))
+            if isinstance(verify_ssl, str):
+                verify_ssl = verify_ssl.strip().lower() in ("true", "1", "yes")
+
             try:
-                async with httpx.AsyncClient(timeout=timeout_seconds, follow_redirects=True) as client:
+                async with httpx.AsyncClient(timeout=timeout_seconds, follow_redirects=True, verify=bool(verify_ssl)) as client:
                     response = await client.request(**request_kwargs)
             except httpx.TimeoutException as exc:
                 err_text = self._sanitize_error_message(str(exc), basic_credentials, bearer_token)

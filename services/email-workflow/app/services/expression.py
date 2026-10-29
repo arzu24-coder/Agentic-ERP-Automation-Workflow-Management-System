@@ -864,6 +864,21 @@ class _ASTEvaluator:
                     if isinstance(obj, str):
                         return getattr(obj, method_name)(*args)
                     return False
+                elif method_name == "get":
+                    args = [self.eval(a) for a in node.args]
+                    if isinstance(obj, dict):
+                        return obj.get(*args)
+                    if isinstance(obj, NodeProxy) and args:
+                        try:
+                            return obj.get_field(str(args[0]))
+                        except Exception:
+                            return args[1] if len(args) > 1 else None
+                    if hasattr(obj, "get") and callable(getattr(obj, "get")):
+                        try:
+                            return obj.get(*args)
+                        except Exception:
+                            return args[1] if len(args) > 1 else None
+                    return args[1] if len(args) > 1 else None
                 raise UnsafeExpressionError(f"Unsupported or unauthorized method call: .{method_name}()")
 
             if isinstance(node.func, ast.Name):
