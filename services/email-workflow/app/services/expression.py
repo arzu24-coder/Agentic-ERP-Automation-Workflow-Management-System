@@ -260,7 +260,7 @@ class NodeProxy:
                 first_msg = msgs[0]
                 if name in first_msg or norm_name in first_msg:
                     return True
-                if norm_name == "sender" and "from" in first_msg:
+                if norm_name in ("sender", "sender_email") and ("from" in first_msg or "sender_email" in first_msg):
                     return True
                 if norm_name in ("body", "text") and ("body" in first_msg or "body_text" in first_msg):
                     return True
@@ -300,7 +300,6 @@ class NodeProxy:
                 return self._node.data[name]
             if norm_name in self._node.data:
                 return self._node.data[norm_name]
-
             # Messages array fallback (e.g. email_receive)
             msgs = self._node.data.get("messages")
             if isinstance(msgs, list) and msgs and isinstance(msgs[0], dict):
@@ -309,8 +308,8 @@ class NodeProxy:
                     return first_msg[name]
                 if norm_name in first_msg:
                     return first_msg[norm_name]
-                if norm_name == "sender" and "from" in first_msg:
-                    return first_msg["from"]
+                if norm_name in ("sender", "sender_email"):
+                    return first_msg.get("sender_email") or first_msg.get("from")
                 if norm_name in ("body", "text"):
                     return first_msg.get("body") or first_msg.get("body_text")
 
@@ -867,6 +866,13 @@ class _ASTEvaluator:
                 elif method_name == "get":
                     args = [self.eval(a) for a in node.args]
                     if isinstance(obj, dict):
+                        if args and args[0] in obj:
+                            return obj.get(*args)
+                        if args:
+                            key_lookup = str(args[0]).lower().replace(" ", "_").replace("-", "_")
+                            for k, v in obj.items():
+                                if str(k).lower().replace(" ", "_").replace("-", "_") == key_lookup:
+                                    return v
                         return obj.get(*args)
                     if isinstance(obj, NodeProxy) and args:
                         try:

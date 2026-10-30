@@ -309,25 +309,31 @@ class HttpApiRequestActivity(BaseActivity):
             # --------------------------------------------------------------
             # Process body based on body_type
             # --------------------------------------------------------------
-            if body_type == "JSON":
+            if body_type == "JSON" or (body_type in ("NONE", "") and raw_body not in (None, "") and not has_files_input):
                 if raw_body not in (None, ""):
                     if isinstance(raw_body, (dict, list)):
                         json_payload = raw_body
                     elif isinstance(raw_body, str):
                         try:
                             json_payload = json.loads(raw_body)
-                        except Exception as exc:
-                            return build_http_result(
-                                False,
-                                error=f"Invalid JSON body: {exc}",
-                                url=safe_url,
-                                activity_key=self.activity_key,
-                            )
+                        except Exception:
+                            # If body_type was explicitly JSON, return error, else treat as raw
+                            if body_type == "JSON":
+                                return build_http_result(
+                                    False,
+                                    error=f"Invalid JSON body in request",
+                                    url=safe_url,
+                                    activity_key=self.activity_key,
+                                )
+                            json_payload = None
                     else:
                         json_payload = raw_body
-
-                    if not any(k.lower() == "content-type" for k in headers) and json_payload is not None:
+                if json_payload is not None:
+                    body_type = "JSON"
+                    if not any(k.lower() == "content-type" for k in headers):
                         headers["Content-Type"] = "application/json"
+                    if not any(k.lower() == "accept" for k in headers):
+                        headers["Accept"] = "application/json"
 
             elif body_type == "FORM_DATA":
                 # Extract text fields and file specifications
@@ -522,6 +528,24 @@ class HttpApiRequestActivity(BaseActivity):
         if should_truncate_b64:
             response_data = self._sanitize_response_data(response_data)
 
+        # Collect response headers and aggregate session cookies for downstream requests
+        resp_headers = dict(response.headers)
+        if hasattr(response, "cookies") and response.cookies:
+            cookie_parts = [f"{c.name}={c.value}" for c in response.cookies.jar]
+            if cookie_parts:
+                full_cookie_str = "; ".join(cookie_parts)
+                resp_headers["cookie"] = full_cookie_str
+                resp_headers["cookies"] = full_cookie_str
+                resp_headers["set-cookie"] = full_cookie_str
+        elif "set-cookie" in response.headers:
+            all_set_cookies = response.headers.get_list("set-cookie")
+            cookie_parts = [sc.split(";")[0].strip() for sc in all_set_cookies if sc]
+            if cookie_parts:
+                full_cookie_str = "; ".join(cookie_parts)
+                resp_headers["cookie"] = full_cookie_str
+                resp_headers["cookies"] = full_cookie_str
+                resp_headers["set-cookie"] = full_cookie_str
+
         if response.is_success:
             logger.info(
                 "[HTTP_API_REQUEST] request succeeded",
@@ -532,7 +556,7 @@ class HttpApiRequestActivity(BaseActivity):
                 True,
                 data=response_data,
                 status_code=response.status_code,
-                headers=dict(response.headers),
+                headers=resp_headers,
                 url=self._sanitize_url(str(response.url)),
                 activity_key=self.activity_key,
             )
@@ -548,7 +572,7 @@ class HttpApiRequestActivity(BaseActivity):
                 False,
                 data=response_data,
                 status_code=response.status_code,
-                headers=dict(response.headers),
+                headers=resp_headers,
                 url=self._sanitize_url(str(response.url)),
                 error=self._sanitize_error_message(error_msg, basic_credentials, bearer_token),
                 activity_key=self.activity_key,

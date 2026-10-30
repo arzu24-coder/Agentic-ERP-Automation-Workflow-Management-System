@@ -1,7 +1,7 @@
 """Receive Email activity."""
 
-from __future__ import annotations
-
+import email.utils
+import re
 from typing import Any
 
 from app.activities.base import (
@@ -155,8 +155,31 @@ class EmailReceiveActivity(
             )
 
         # ---------------------------------------------------------
-        # 6. Standard activity response.
+        # 6. Standard activity response (with generic key-value parsing).
         # ---------------------------------------------------------
+        for msg in messages:
+            if isinstance(msg, dict):
+                # Clean sender email address from "From" header
+                from_hdr = msg.get("from") or ""
+                if from_hdr:
+                    _, clean_email = email.utils.parseaddr(from_hdr)
+                    if clean_email:
+                        msg["sender_email"] = clean_email
+
+                # Dynamically parse any "key: value" or "key = value" lines from body_text
+                body_txt = msg.get("body_text") or ""
+                if body_txt:
+                    for line in body_txt.splitlines():
+                        line = line.strip()
+                        if not line:
+                            continue
+                        m = re.match(r"^([A-Za-z0-9_\s-]+?)\s*[:=]\s*(.+)$", line)
+                        if m:
+                            k_raw = m.group(1).strip()
+                            v_raw = m.group(2).strip()
+                            k_norm = k_raw.lower().replace(" ", "_").replace("-", "_")
+                            if k_norm and v_raw and k_norm not in msg:
+                                msg[k_norm] = v_raw
 
         return build_result(
             True,

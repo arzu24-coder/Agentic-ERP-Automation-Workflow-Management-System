@@ -27,11 +27,11 @@ from typing import Any
 
 
 _TEMPLATE_PATTERN = re.compile(
-    r"\{\{\s*([a-zA-Z0-9_.\-\[\] ]+?)\s*\}\}"
+    r"\{\{\s*([a-zA-Z0-9_.\-\[\] '\"]+?)\s*\}\}"
 )
 
 _FULL_TEMPLATE_PATTERN = re.compile(
-    r"^\{\{\s*([a-zA-Z0-9_.\-\[\] ]+?)\s*\}\}$"
+    r"^\{\{\s*([a-zA-Z0-9_.\-\[\] '\"]+?)\s*\}\}$"
 )
 
 
@@ -45,20 +45,33 @@ def resolve_path(
     *,
     strict: bool = True,
 ) -> Any:
-    """Resolve a dotted path (supporting [index] array syntax) against workflow execution context.
-
-    If strict is True, raises VariableResolutionError when a node or property
-    in the path cannot be found, or when traversing further into a null/None value.
-    Existing keys with value None are valid and return None.
-    """
+    """Resolve a dotted path (supporting [index] array syntax and 'or' fallbacks) against workflow execution context."""
     if not path or not path.strip():
         if strict:
             raise VariableResolutionError("Variable path cannot be empty.")
         return None
 
+    clean_path = path.strip()
+
+    # Support 'or' fallback expressions like {{node.field or 'default'}} or {{node.a or node.b}}
+    if " or " in clean_path:
+        sub_paths = [sp.strip() for sp in clean_path.split(" or ") if sp.strip()]
+        for sp in sub_paths:
+            if (sp.startswith("'") and sp.endswith("'")) or (sp.startswith('"') and sp.endswith('"')):
+                return sp[1:-1]
+            try:
+                val = resolve_path(context, sp, strict=False)
+                if val not in (None, "", [], {}):
+                    return val
+            except Exception:
+                pass
+        if strict and sub_paths:
+            return resolve_path(context, sub_paths[0], strict=True)
+        return None
+
     value: Any = context
     # Normalize array brackets like messages[0].from -> messages.0.from
-    normalized_path = re.sub(r"\[(\d+)\]", r".\1", path.strip())
+    normalized_path = re.sub(r"\[(\d+)\]", r".\1", clean_path)
     parts = [p for p in normalized_path.split(".") if p]
     traversed: list[str] = []
 
@@ -163,8 +176,10 @@ def resolve_path(
                             if norm_part in first_msg:
                                 value = first_msg[norm_part]
                                 found = True
-                            elif norm_part == "sender" and "from" in first_msg:
-                                value = first_msg["from"]
+                            elif norm_part in ("sender", "sender_email"):
+                                raw_from = first_msg.get("sender_email") or first_msg.get("from") or ""
+                                _, clean_from = email.utils.parseaddr(raw_from) if "@" in str(raw_from) else ("", raw_from)
+                                value = clean_from or raw_from
                                 found = True
                             elif norm_part in ("body", "text"):
                                 value = first_msg.get("body") or first_msg.get("body_text")
@@ -176,6 +191,13 @@ def resolve_path(
                                 else:
                                     value = ""
                                 found = True
+                            else:
+                                full_txt = f"{first_msg.get('subject', '')}\n{first_msg.get('body_text', '') or first_msg.get('body', '')}"
+                                pat = rf"(?:{norm_part}|{norm_part.replace('_', ' ')}|{norm_part.replace('_', '')})\s*[:=-]\s*([^\r\n,;]+)"
+                                m = re.search(pat, full_txt, re.IGNORECASE)
+                                if m:
+                                    value = m.group(1).strip()
+                                    found = True
 
                     # Check directly in data
                     if not found and v_data and norm_part in v_data:
