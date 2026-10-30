@@ -1,3 +1,4 @@
+
 """Receive Email activity."""
 
 import email.utils
@@ -15,9 +16,7 @@ from app.services.email_receives import (
 )
 
 
-class EmailReceiveActivity(
-    BaseActivity
-):
+class EmailReceiveActivity(BaseActivity):
 
     activity_key = "email_receive"
 
@@ -33,16 +32,10 @@ class EmailReceiveActivity(
         #    engine from the upstream email_connection node.
         # ---------------------------------------------------------
 
-        connection_id = config.get(
-            "connection_id"
-        )
-
-        provider = config.get(
-            "provider"
-        )
+        connection_id = config.get("connection_id")
+        provider = config.get("provider")
 
         if connection_id is None:
-
             return build_result(
                 False,
                 error=(
@@ -53,7 +46,6 @@ class EmailReceiveActivity(
             )
 
         if not provider:
-
             return build_result(
                 False,
                 error=(
@@ -68,14 +60,12 @@ class EmailReceiveActivity(
         # ---------------------------------------------------------
 
         async with SessionLocal() as db:
-
             connection = await db.get(
                 EmailConnection,
                 connection_id,
             )
 
         if connection is None:
-
             return build_result(
                 False,
                 error=(
@@ -86,24 +76,22 @@ class EmailReceiveActivity(
             )
 
         # ---------------------------------------------------------
-        # 3. Convert flat frontend fields into internal search
-        #    configuration.
+        # 3. Convert frontend fields into internal search config.
         # ---------------------------------------------------------
 
         search = {
             "subject_contains": config.get(
                 "subject_contains"
             ),
-            "from_email": config.get(
-                "from"
-            ),
+            "from_email": config.get("from"),
             "body_contains": config.get(
                 "body_contains"
             ),
-            "has_attachment": config.get("has_attachment"),
+            "has_attachment": config.get(
+                "has_attachment"
+            ),
         }
 
-        # Remove fields that were not provided.
         search = {
             key: value
             for key, value in search.items()
@@ -111,12 +99,24 @@ class EmailReceiveActivity(
         }
 
         # ---------------------------------------------------------
-        # 4. Convert flat frontend fields into internal
-        #    attachment configuration.
+        # 4. Attachment configuration.
+        #
+        # Attachments are uploaded directly to the backend-
+        # configured S3 bucket:
+        #
+        # Bucket: the-doc-forensics (use your actual configured
+        # bucket name: the-doc-forensics or the-doc-forensics
+        # only after verifying the spelling in AWS).
+        # Prefix: workflow/
+        #
+        # No S3 connection ID or local download path is needed.
         # ---------------------------------------------------------
 
         attachment = {
-            "download": config.get("download_attachments", True),
+            "download": config.get(
+                "download_attachments",
+                True,
+            ),
             "file_type": config.get(
                 "attachment_file_type",
                 "any",
@@ -124,17 +124,16 @@ class EmailReceiveActivity(
             "filename_contains": config.get(
                 "attachment_name_contains"
             ),
-            "download_path": config.get(
-                "download_path"
-            ),
         }
 
         # ---------------------------------------------------------
         # 5. Execute mailbox operation.
+        #
+        # receive_emails handles attachment retrieval and S3
+        # upload using the backend S3 configuration.
         # ---------------------------------------------------------
 
         try:
-
             messages = await receive_emails(
                 connection=connection,
                 provider=provider,
@@ -145,7 +144,6 @@ class EmailReceiveActivity(
             )
 
         except Exception as exc:
-
             return build_result(
                 False,
                 error=(
@@ -155,31 +153,67 @@ class EmailReceiveActivity(
             )
 
         # ---------------------------------------------------------
-        # 6. Standard activity response (with generic key-value parsing).
+        # 6. Process sender email and email body key-value pairs.
         # ---------------------------------------------------------
-        for msg in messages:
-            if isinstance(msg, dict):
-                # Clean sender email address from "From" header
-                from_hdr = msg.get("from") or ""
-                if from_hdr:
-                    _, clean_email = email.utils.parseaddr(from_hdr)
-                    if clean_email:
-                        msg["sender_email"] = clean_email
 
-                # Dynamically parse any "key: value" or "key = value" lines from body_text
-                body_txt = msg.get("body_text") or ""
-                if body_txt:
-                    for line in body_txt.splitlines():
-                        line = line.strip()
-                        if not line:
-                            continue
-                        m = re.match(r"^([A-Za-z0-9_\s-]+?)\s*[:=]\s*(.+)$", line)
-                        if m:
-                            k_raw = m.group(1).strip()
-                            v_raw = m.group(2).strip()
-                            k_norm = k_raw.lower().replace(" ", "_").replace("-", "_")
-                            if k_norm and v_raw and k_norm not in msg:
-                                msg[k_norm] = v_raw
+        for msg in messages:
+
+            if not isinstance(msg, dict):
+                continue
+
+            # Extract clean sender email address.
+            from_hdr = msg.get("from") or ""
+
+            if from_hdr:
+                _, clean_email = email.utils.parseaddr(
+                    from_hdr
+                )
+
+                if clean_email:
+                    msg["sender_email"] = clean_email
+
+            # Dynamically parse key-value lines from body_text.
+            body_txt = msg.get("body_text") or ""
+
+            if body_txt:
+                for line in body_txt.splitlines():
+
+                    line = line.strip()
+
+                    if not line:
+                        continue
+
+                    match = re.match(
+                        r"^([A-Za-z0-9_\s-]+?)\s*[:=]\s*(.+)$",
+                        line,
+                    )
+
+                    if not match:
+                        continue
+
+                    key_raw = match.group(1).strip()
+                    value_raw = match.group(2).strip()
+
+                    key_normalized = (
+                        key_raw.lower()
+                        .replace(" ", "_")
+                        .replace("-", "_")
+                    )
+
+                    if (
+                        key_normalized
+                        and value_raw
+                        and key_normalized not in msg
+                    ):
+                        msg[key_normalized] = value_raw
+
+        # ---------------------------------------------------------
+        # 7. Return standard activity response.
+        #
+        # Each successfully uploaded attachment contains:
+        # storage_type, bucket, object_key, s3_uri,
+        # size_bytes and upload_status.
+        # ---------------------------------------------------------
 
         return build_result(
             True,

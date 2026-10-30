@@ -12,7 +12,7 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError, BotoCoreError
 
-from app.config import logger
+from app.config import logger, settings
 from app.services.uploaded_file_processor import (
     detect_extension_from_magic_bytes,
     ensure_file_extension,
@@ -42,6 +42,32 @@ def get_s3_client(
         endpoint_url=endpoint_url or None,
         config=client_config,
     )
+
+def get_default_s3_client():
+    """
+    Create an S3 client using backend AWS credentials.
+
+    No S3 connection ID or database lookup is required.
+    """
+    client_config = Config(
+        retries={"max_attempts": 3, "mode": "standard"},
+        connect_timeout=10,
+        read_timeout=30,
+    )
+
+    kwargs = {
+        "service_name": "s3",
+        "region_name": settings.aws_region,
+        "config": client_config,
+    }
+
+    # Use explicit credentials if configured.
+    # Otherwise boto3 uses its default credential chain.
+    if settings.aws_access_key_id and settings.aws_secret_access_key:
+        kwargs["aws_access_key_id"] = settings.aws_access_key_id
+        kwargs["aws_secret_access_key"] = settings.aws_secret_access_key
+
+    return boto3.client(**kwargs)
 
 
 def test_s3_connection(

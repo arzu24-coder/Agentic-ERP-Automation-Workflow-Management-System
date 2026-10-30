@@ -203,6 +203,56 @@ class IMAPEmailConnector(EmailConnector):
     # engine passes around), not on IMAP UIDs, and never rely on
     # ``self._messages`` because a fresh connector is built per activity.
     # ------------------------------------------------------------------
+
+    def _get_attachment_content_sync(
+        self,
+        message_id: str,
+        attachment_id: str,
+    ) -> bytes:
+        """
+        Read attachment bytes from the cached IMAP message.
+        """
+
+        message = self._messages.get(message_id)
+
+        if message is None:
+            raise EmailConnectorError(
+                f"Message {message_id!r} is not available"
+            )
+
+        try:
+            index = int(attachment_id.rsplit(":", 1)[1])
+        except (IndexError, ValueError) as exc:
+            raise EmailConnectorError(
+                f"Invalid attachment ID: {attachment_id}"
+            ) from exc
+
+        attachments = list(message.iter_attachments())
+
+        if index < 0 or index >= len(attachments):
+            raise EmailConnectorError(
+                f"Attachment {attachment_id!r} is not available"
+            )
+
+        content = attachments[index].get_payload(decode=True)
+
+        return content or b""
+
+    async def get_attachment_content(
+        self,
+        message_id: str,
+        attachment_id: str,
+    ) -> bytes:
+        """
+        Async wrapper for retrieving attachment bytes.
+        """
+
+        return await asyncio.to_thread(
+            self._get_attachment_content_sync,
+            message_id,
+            attachment_id,
+        )
+    
     @property
     def _is_gmail(self) -> bool:
         return "gmail" in (self.host or "").lower()
