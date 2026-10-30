@@ -7,18 +7,21 @@ class EmailConnectorError(RuntimeError):
 
 
 class EmailConnector(ABC):
+
     @abstractmethod
     async def list_messages(
         self,
         folder: str,
         search: dict[str, Any],
-    ) -> list[dict[str, Any]]: ...
+    ) -> list[dict[str, Any]]:
+        ...
 
     @abstractmethod
     async def get_attachments(
         self,
         message_id: str,
-    ) -> list[dict[str, Any]]: ...
+    ) -> list[dict[str, Any]]:
+        ...
 
     @abstractmethod
     async def download_attachment(
@@ -26,4 +29,18 @@ class EmailConnector(ABC):
         message_id: str,
         attachment_id: str,
         destination: str,
-    ) -> str: ...
+    ) -> str:
+        ...
+
+    async def get_attachment_content(
+        self,
+        message_id: str,
+        attachment_id: str,
+    ) -> bytes:
+        """
+        Retrieve attachment content without saving locally.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not implement "
+            "get_attachment_content"
+        )

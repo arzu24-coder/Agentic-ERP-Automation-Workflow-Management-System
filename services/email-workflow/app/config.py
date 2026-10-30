@@ -62,6 +62,14 @@ class Settings(BaseAppSettings):
 
     email_attachment_storage_path: str = "./data/email-attachments"  
 
+    # AWS S3 configuration for email attachment storage
+    aws_access_key_id: str | None = None
+    aws_secret_access_key: str | None = None
+    aws_region: str = "ap-south-1"
+
+    s3_bucket_name: str = "the-doc-forensics"
+    s3_email_attachment_prefix: str = "workflow"
+
     # Microsoft Graph settings for the isolated outlook_email_receive activity.
     outlook_tenant_id: str | None = None
     outlook_client_id: str | None = None
