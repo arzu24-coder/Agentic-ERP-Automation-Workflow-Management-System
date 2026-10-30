@@ -242,6 +242,8 @@ def resolve_path(
                                     alt_lookups.extend(["plant_code", "plant"])
                                 elif clean_lookup in ("po_number", "purchase_order", "po"):
                                     alt_lookups.extend(["purchase_order", "po_number"])
+                                elif clean_lookup in ("items", "line_items", "sap_items", "order_items"):
+                                    alt_lookups.extend(["sap_items", "order_items", "items", "line_items"])
 
                                 for alt in alt_lookups:
                                     for k, v in target_dict.items():

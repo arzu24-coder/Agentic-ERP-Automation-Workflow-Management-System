@@ -1020,7 +1020,7 @@ class HttpApiRequestActivity(BaseActivity):
             candidates.append(nval)
 
             for cand in candidates:
-                has_items = isinstance(cand.get("items"), list) and bool(cand["items"])
+                has_items = any(isinstance(cand.get(k), list) and bool(cand[k]) for k in ("sap_items", "items", "order_items"))
                 has_extract_keys = any(
                     k in cand
                     for k in (
@@ -1125,7 +1125,11 @@ class HttpApiRequestActivity(BaseActivity):
         default_plant: str = "",
     ) -> list[dict[str, str]]:
         """Build sanitized SAP OData ToItems from upstream extraction data."""
-        raw_items = upstream_extraction_data.get("items")
+        raw_items = (
+            upstream_extraction_data.get("sap_items")
+            or upstream_extraction_data.get("items")
+            or upstream_extraction_data.get("order_items")
+        )
         if isinstance(raw_items, list) and raw_items:
             return cls._sanitize_to_items(raw_items, default_po=default_po, default_plant=default_plant)
 
