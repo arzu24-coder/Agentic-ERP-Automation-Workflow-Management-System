@@ -870,9 +870,34 @@ class _ASTEvaluator:
                             return obj.get(*args)
                         if args:
                             key_lookup = str(args[0]).lower().replace(" ", "_").replace("-", "_")
+                            # 1. Direct case/space/dash-insensitive key match
                             for k, v in obj.items():
                                 if str(k).lower().replace(" ", "_").replace("-", "_") == key_lookup:
                                     return v
+                            # 2. Check inside any nested dictionary (e.g. obj["customer_mapping"]["customer_id"])
+                            for k, v in obj.items():
+                                if isinstance(v, dict):
+                                    for sub_k, sub_v in v.items():
+                                        if str(sub_k).lower().replace(" ", "_").replace("-", "_") == key_lookup:
+                                            return sub_v
+                            # 3. Generic _code <-> _id equivalence (e.g. customer_code <-> customer_id)
+                            alt_lookups: list[str] = []
+                            if key_lookup.endswith("_code"):
+                                alt_lookups.extend([key_lookup[:-5] + "_id", key_lookup[:-5]])
+                            elif key_lookup.endswith("_id"):
+                                alt_lookups.extend([key_lookup[:-3] + "_code", key_lookup[:-3]])
+                            else:
+                                alt_lookups.extend([key_lookup + "_code", key_lookup + "_id"])
+
+                            for alt in alt_lookups:
+                                for k, v in obj.items():
+                                    if str(k).lower().replace(" ", "_").replace("-", "_") == alt:
+                                        return v
+                                for k, v in obj.items():
+                                    if isinstance(v, dict):
+                                        for sub_k, sub_v in v.items():
+                                            if str(sub_k).lower().replace(" ", "_").replace("-", "_") == alt:
+                                                return sub_v
                         return obj.get(*args)
                     if isinstance(obj, NodeProxy) and args:
                         try:

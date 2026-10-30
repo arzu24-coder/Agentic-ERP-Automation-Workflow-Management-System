@@ -209,6 +209,21 @@ class HttpApiRequestActivity(BaseActivity):
         # ------------------------------------------------------------------
         headers = self._normalize_headers(payload.get("headers"))
 
+        # Auto-inherit x-csrf-token and cookie from preceding workflow context nodes if not explicitly provided
+        if method in ("POST", "PUT", "PATCH", "DELETE"):
+            has_csrf = any(k.lower() == "x-csrf-token" for k in headers) and bool(headers.get("x-csrf-token"))
+            if not has_csrf and context:
+                for nid, nval in reversed(list(context.items())):
+                    if isinstance(nval, dict):
+                        n_hdrs = nval.get("headers") or {}
+                        if isinstance(n_hdrs, dict) and "x-csrf-token" in n_hdrs:
+                            token_val = n_hdrs["x-csrf-token"]
+                            if token_val and str(token_val).strip().lower() != "fetch":
+                                headers["x-csrf-token"] = str(token_val)
+                                if "cookie" in n_hdrs and not any(k.lower() == "cookie" for k in headers):
+                                    headers["Cookie"] = str(n_hdrs["cookie"])
+                                break
+
         # ------------------------------------------------------------------
         # 4. Query params extraction
         # ------------------------------------------------------------------
@@ -247,7 +262,28 @@ class HttpApiRequestActivity(BaseActivity):
             or payload.get("attachment")
             or payload.get("document")
         )
+        # Check if upstream context provides an email message (with attachments or parsed fields)
+        upstream_email_msg: dict[str, Any] | None = None
+        if context:
+            for nid, nval in reversed(list(context.items())):
+                if isinstance(nval, dict):
+                    nd = nval.get("data")
+                    if isinstance(nd, dict) and isinstance(nd.get("messages"), list) and nd["messages"]:
+                        if isinstance(nd["messages"][0], dict):
+                            upstream_email_msg = nd["messages"][0]
+                            break
+
         file_field_name = str(payload.get("file_field_name") or "file").strip() or "file"
+
+        # Check if upstream context provides document/excel extraction data
+        upstream_extraction_data = self._find_upstream_extraction_data(context)
+
+        if not single_file and not raw_files and upstream_email_msg:
+            att_list = upstream_email_msg.get("attachments")
+            if isinstance(att_list, list) and att_list and isinstance(att_list[0], dict):
+                att_path = att_list[0].get("storage_path") or att_list[0].get("file_path")
+                if att_path:
+                    single_file = att_path
 
         has_files_input = (
             bool(raw_files)
@@ -262,6 +298,9 @@ class HttpApiRequestActivity(BaseActivity):
         has_body_input = raw_body not in (None, "", {}, [])
 
         raw_body_type = payload.get("body_type")
+        if (not raw_body_type or raw_body_type in ("NONE", "")) and has_files_input:
+            raw_body_type = "FORM_DATA"
+
         try:
             body_type = normalize_body_type(
                 raw_body_type,
@@ -309,7 +348,7 @@ class HttpApiRequestActivity(BaseActivity):
             # --------------------------------------------------------------
             # Process body based on body_type
             # --------------------------------------------------------------
-            if body_type == "JSON" or (body_type in ("NONE", "") and raw_body not in (None, "") and not has_files_input):
+            if body_type == "JSON" or (body_type in ("NONE", "") and not has_files_input and method in ("POST", "PUT", "PATCH")):
                 if raw_body not in (None, ""):
                     if isinstance(raw_body, (dict, list)):
                         json_payload = raw_body
@@ -328,6 +367,122 @@ class HttpApiRequestActivity(BaseActivity):
                             json_payload = None
                     else:
                         json_payload = raw_body
+
+                # Generic automatic payload inheritance from upstream extraction data
+                is_order_api = any(
+                    token in safe_url.lower()
+                    for token in ("soheader", "salesorder", "sales_order", "zso_create", "/order", "soitem")
+                )
+
+                if (json_payload is None or (isinstance(json_payload, dict) and not json_payload)) and upstream_extraction_data:
+                    po_num = (
+                        upstream_extraction_data.get("PurchaseOrder")
+                        or upstream_extraction_data.get("Purchase Order")
+                        or upstream_extraction_data.get("po_number")
+                        or "By Mail"
+                    )
+                    plant_val = (
+                        upstream_extraction_data.get("Plant")
+                        or upstream_extraction_data.get("Plant Code")
+                        or upstream_extraction_data.get("plant_code")
+                        or (upstream_email_msg or {}).get("plant_code")
+                        or (upstream_email_msg or {}).get("Plant Code")
+                        or (upstream_email_msg or {}).get("plant")
+                        or ""
+                    )
+                    cust_val = (
+                        upstream_extraction_data.get("SoldToParty")
+                        or upstream_extraction_data.get("Sold To Party")
+                        or upstream_extraction_data.get("Ship To Party")
+                        or (upstream_extraction_data.get("customer_mapping") or {}).get("customer_id")
+                        or upstream_extraction_data.get("customer_code")
+                        or upstream_extraction_data.get("customer_id")
+                        or (upstream_email_msg or {}).get("customer_code")
+                        or (upstream_email_msg or {}).get("customer_id")
+                        or (upstream_email_msg or {}).get("Sold To Party")
+                        or ""
+                    )
+                    ship_val = (
+                        upstream_extraction_data.get("ShipToParty")
+                        or upstream_extraction_data.get("Ship To Party")
+                        or (upstream_email_msg or {}).get("ship_to_party")
+                        or cust_val
+                    )
+
+                    if is_order_api:
+                        to_items = self._build_sanitized_to_items(
+                            upstream_extraction_data=upstream_extraction_data,
+                            default_po=str(po_num),
+                            default_plant=str(plant_val),
+                        )
+                        json_payload = {
+                            "SalesOrderType": (
+                                upstream_extraction_data.get("SalesOrderType")
+                                or upstream_extraction_data.get("sales_order_type")
+                                or upstream_extraction_data.get("order_type")
+                                or "ZDOM"
+                            ),
+                            "SalesOrganization": (
+                                upstream_extraction_data.get("SalesOrganization")
+                                or upstream_extraction_data.get("sales_org")
+                                or upstream_extraction_data.get("sales_organization")
+                                or "1000"
+                            ),
+                            "DistributionChannel": (
+                                upstream_extraction_data.get("DistributionChannel")
+                                or upstream_extraction_data.get("distribution_channel")
+                                or "10"
+                            ),
+                            "OrganizationDivision": (
+                                upstream_extraction_data.get("OrganizationDivision")
+                                or upstream_extraction_data.get("division")
+                                or upstream_extraction_data.get("organization_division")
+                                or "01"
+                            ),
+                            "SoldToParty": str(cust_val),
+                            "ShipToParty": str(ship_val),
+                            "PurchaseOrder": str(po_num),
+                            "SalesOrderNumber": "",
+                            "ToItems": to_items,
+                        }
+                    else:
+                        json_payload = dict(upstream_extraction_data)
+
+                elif isinstance(json_payload, dict):
+                    # Sanitize ToItems if present to prevent SAP rejecting unexpected properties
+                    po_num = (
+                        json_payload.get("PurchaseOrder")
+                        or (upstream_extraction_data or {}).get("Purchase Order")
+                        or "By Mail"
+                    )
+                    plant_val = (
+                        (upstream_extraction_data or {}).get("Plant Code")
+                        or (upstream_extraction_data or {}).get("plant_code")
+                        or ""
+                    )
+                    if "ToItems" in json_payload:
+                        json_payload["ToItems"] = self._sanitize_to_items(
+                            json_payload["ToItems"],
+                            default_po=str(po_num),
+                            default_plant=str(plant_val),
+                        )
+                    # Backfill SoldToParty / ShipToParty if empty
+                    if upstream_extraction_data or upstream_email_msg:
+                        cust_val = (
+                            (upstream_extraction_data or {}).get("Sold To Party")
+                            or ((upstream_extraction_data or {}).get("customer_mapping") or {}).get("customer_id")
+                            or (upstream_extraction_data or {}).get("customer_code")
+                            or (upstream_extraction_data or {}).get("customer_id")
+                            or (upstream_email_msg or {}).get("customer_code")
+                            or (upstream_email_msg or {}).get("customer_id")
+                            or (upstream_email_msg or {}).get("Sold To Party")
+                            or ""
+                        )
+                        if not json_payload.get("SoldToParty") and cust_val:
+                            json_payload["SoldToParty"] = str(cust_val)
+                        if not json_payload.get("ShipToParty") and cust_val:
+                            json_payload["ShipToParty"] = str(cust_val)
+
                 if json_payload is not None:
                     body_type = "JSON"
                     if not any(k.lower() == "content-type" for k in headers):
@@ -351,6 +506,18 @@ class HttpApiRequestActivity(BaseActivity):
                         url=safe_url,
                         activity_key=self.activity_key,
                     )
+
+                # Generic fallback: inherit parsed scalar key-values from upstream email if not explicitly provided
+                if upstream_email_msg:
+                    reserved_msg_keys = {
+                        "message_id", "uid", "folder", "to", "cc", "bcc", "subject",
+                        "date", "body_text", "attachments", "from"
+                    }
+                    for k, v in upstream_email_msg.items():
+                        k_str = str(k).strip()
+                        if k_str.lower() not in reserved_msg_keys and k_str not in form_dict:
+                            if isinstance(v, (str, int, float, bool)) and v not in (None, ""):
+                                form_dict[k_str] = str(v)
 
                 form_data = form_dict
 
@@ -835,6 +1002,154 @@ class HttpApiRequestActivity(BaseActivity):
         elif isinstance(body_val, dict):
             return any(cls._is_file_like(str(k), v) for k, v in body_val.items())
         return False
+
+    @classmethod
+    def _find_upstream_extraction_data(cls, context: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Find extracted document/excel data from upstream workflow nodes."""
+        if not context:
+            return None
+        reserved_keys = {"variables", "workflow", "error", "__execution_id", "__output"}
+        for nid, nval in reversed(list(context.items())):
+            if str(nid).lower() in reserved_keys or not isinstance(nval, dict):
+                continue
+            candidates: list[dict[str, Any]] = []
+            if isinstance(nval.get("data"), dict):
+                candidates.append(nval["data"])
+            if isinstance(nval.get("output_data"), dict):
+                candidates.append(nval["output_data"])
+            candidates.append(nval)
+
+            for cand in candidates:
+                has_items = isinstance(cand.get("items"), list) and bool(cand["items"])
+                has_extract_keys = any(
+                    k in cand
+                    for k in (
+                        "Material Code", "material_code", "Sold To Party", "customer_mapping",
+                        "Plant Code", "plant_code", "Extraction Status"
+                    )
+                )
+                if has_items or has_extract_keys:
+                    return cand
+        return None
+
+    @classmethod
+    def _sanitize_to_items(
+        cls,
+        raw_items: Any,
+        default_po: str = "By Mail",
+        default_plant: str = "",
+    ) -> list[dict[str, str]]:
+        """Sanitize line items strictly for SAP OData SOItemSet schema.
+
+        SAP strictly rejects unexpected properties like 'description', 'line_number', 'raw_text'.
+        Allowed properties: PurchaseOrder, PurchaseItem, Material, RequestedQuantity, RequestedQuantityUnit, Plant.
+        """
+        if isinstance(raw_items, str):
+            raw_str = raw_items.strip()
+            if raw_str.startswith("["):
+                try:
+                    raw_items = json.loads(raw_str)
+                except Exception:
+                    try:
+                        import ast
+                        raw_items = ast.literal_eval(raw_str)
+                    except Exception:
+                        raw_items = []
+            elif not raw_str:
+                return []
+
+        if not isinstance(raw_items, list):
+            return []
+
+        sanitized: list[dict[str, str]] = []
+        for idx, item in enumerate(raw_items):
+            if not isinstance(item, dict):
+                continue
+            material = (
+                item.get("Material")
+                or item.get("material_code")
+                or item.get("material")
+                or (item.get("material_mapping") or {}).get("material_code")
+                or ""
+            )
+            if not material:
+                continue
+            qty = (
+                item.get("RequestedQuantity")
+                or item.get("quantity")
+                or item.get("qty")
+                or "1"
+            )
+            unit = (
+                item.get("RequestedQuantityUnit")
+                or item.get("unit")
+                or item.get("uom")
+                or (item.get("material_mapping") or {}).get("uom")
+                or "PC"
+            )
+            plant = (
+                item.get("Plant")
+                or item.get("Plant Code")
+                or item.get("plant_code")
+                or default_plant
+                or ""
+            )
+            po = (
+                item.get("PurchaseOrder")
+                or item.get("purchase_order")
+                or item.get("Purchase Order")
+                or default_po
+                or "By Mail"
+            )
+            item_no = (
+                item.get("PurchaseItem")
+                or item.get("purchase_item")
+                or str((idx + 1) * 10)
+            )
+
+            sanitized.append({
+                "PurchaseOrder": str(po),
+                "PurchaseItem": str(item_no),
+                "Material": str(material).strip(),
+                "RequestedQuantity": str(qty).strip(),
+                "RequestedQuantityUnit": str(unit).strip(),
+                "Plant": str(plant).strip(),
+            })
+        return sanitized
+
+    @classmethod
+    def _build_sanitized_to_items(
+        cls,
+        upstream_extraction_data: dict[str, Any],
+        default_po: str = "By Mail",
+        default_plant: str = "",
+    ) -> list[dict[str, str]]:
+        """Build sanitized SAP OData ToItems from upstream extraction data."""
+        raw_items = upstream_extraction_data.get("items")
+        if isinstance(raw_items, list) and raw_items:
+            return cls._sanitize_to_items(raw_items, default_po=default_po, default_plant=default_plant)
+
+        materials_str = str(upstream_extraction_data.get("Material Code") or upstream_extraction_data.get("material_code") or "")
+        if materials_str:
+            mat_list = [m.strip() for m in materials_str.split(",") if m.strip()]
+            qty_str = str(upstream_extraction_data.get("Quantity") or upstream_extraction_data.get("quantity") or "")
+            qty_list = [q.strip() for q in qty_str.split(",") if q.strip()]
+            uom_str = str(upstream_extraction_data.get("UOM") or upstream_extraction_data.get("uom") or "")
+            uom_list = [u.strip() for u in uom_str.split(",") if u.strip()]
+
+            out: list[dict[str, str]] = []
+            for idx, mat in enumerate(mat_list):
+                out.append({
+                    "PurchaseOrder": default_po,
+                    "PurchaseItem": str((idx + 1) * 10),
+                    "Material": mat,
+                    "RequestedQuantity": qty_list[idx] if idx < len(qty_list) else "1",
+                    "RequestedQuantityUnit": uom_list[idx] if idx < len(uom_list) else "PC",
+                    "Plant": default_plant,
+                })
+            return out
+
+        return []
 
     @classmethod
     def _extract_form_data_and_files(

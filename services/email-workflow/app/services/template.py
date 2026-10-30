@@ -199,10 +199,68 @@ def resolve_path(
                                     value = m.group(1).strip()
                                     found = True
 
-                    # Check directly in data
-                    if not found and v_data and norm_part in v_data:
-                        value = v_data[norm_part]
-                        found = True
+                    # Check directly in target dict (v_data or value itself)
+                    target_dict = v_data if (v_data and isinstance(v_data, dict)) else (value if isinstance(value, dict) else None)
+                    if not found and target_dict:
+                        if norm_part in target_dict:
+                            value = target_dict[norm_part]
+                            found = True
+                        else:
+                            clean_lookup = norm_part.replace("-", "_")
+                            # 1. Case-insensitive and space/dash normalization
+                            for k, v in target_dict.items():
+                                if str(k).lower().replace(" ", "_").replace("-", "_") == clean_lookup:
+                                    value = v
+                                    found = True
+                                    break
+                            # 2. Check inside any nested dictionary (e.g. customer_mapping -> customer_id)
+                            if not found:
+                                for k, v in target_dict.items():
+                                    if isinstance(v, dict):
+                                        for sub_k, sub_v in v.items():
+                                            if str(sub_k).lower().replace(" ", "_").replace("-", "_") == clean_lookup:
+                                                value = sub_v
+                                                found = True
+                                                break
+                                        if found:
+                                            break
+                            # 3. _code <-> _id equivalence & common business aliases
+                            if not found:
+                                alt_lookups: list[str] = []
+                                if clean_lookup.endswith("_code"):
+                                    alt_lookups.extend([clean_lookup[:-5] + "_id", clean_lookup[:-5]])
+                                elif clean_lookup.endswith("_id"):
+                                    alt_lookups.extend([clean_lookup[:-3] + "_code", clean_lookup[:-3]])
+                                else:
+                                    alt_lookups.extend([clean_lookup + "_code", clean_lookup + "_id"])
+
+                                if clean_lookup in ("customer_code", "customer_id", "sold_to_party", "sold_to"):
+                                    alt_lookups.extend(["sold_to_party", "customer_name"])
+                                elif clean_lookup in ("ship_to_party", "ship_to"):
+                                    alt_lookups.extend(["ship_to_party", "sold_to_party"])
+                                elif clean_lookup in ("plant_code", "plant"):
+                                    alt_lookups.extend(["plant_code", "plant"])
+                                elif clean_lookup in ("po_number", "purchase_order", "po"):
+                                    alt_lookups.extend(["purchase_order", "po_number"])
+
+                                for alt in alt_lookups:
+                                    for k, v in target_dict.items():
+                                        if str(k).lower().replace(" ", "_").replace("-", "_") == alt:
+                                            value = v
+                                            found = True
+                                            break
+                                    if not found:
+                                        for k, v in target_dict.items():
+                                            if isinstance(v, dict):
+                                                for sub_k, sub_v in v.items():
+                                                    if str(sub_k).lower().replace(" ", "_").replace("-", "_") == alt:
+                                                        value = sub_v
+                                                        found = True
+                                                        break
+                                                if found:
+                                                    break
+                                    if found:
+                                        break
 
                     # Check if value itself has body_text when searching for body
                     if not found and norm_part in ("body", "text") and ("body_text" in value or "body" in value):
