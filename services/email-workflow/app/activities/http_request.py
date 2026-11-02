@@ -9,7 +9,6 @@ Preserves backward compatibility for legacy body types (JSON, form, multipart, t
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import contextlib
 import json
@@ -26,7 +25,6 @@ import httpx
 
 from app.activities.base import BaseActivity, build_result
 from app.activities.pdf_activities.utils import resolve_file_path
-from app.clients.s3_client import get_default_s3_client
 from app.config import Settings, logger
 from app.services.uploaded_file_processor import (
     DOWNLOADS_DIR,
@@ -286,9 +284,6 @@ class HttpApiRequestActivity(BaseActivity):
                 att_path = att_list[0].get("storage_path") or att_list[0].get("file_path")
                 if att_path:
                     single_file = att_path
-                elif self._parse_s3_ref(att_list[0]):
-                    # S3-backed attachment: pass the whole dict to keep filename/content_type
-                    single_file = att_list[0]
 
         has_files_input = (
             bool(raw_files)
@@ -775,59 +770,9 @@ class HttpApiRequestActivity(BaseActivity):
         """Check if a dictionary represents a single file object rather than a {field: file} mapping."""
         file_keys = {
             "path", "file_path", "storage_path", "file_url", "url",
-            "filename", "file_name", "content", "data", "base64",
-            "s3_uri", "object_key",
+            "filename", "file_name", "content", "data", "base64"
         }
         return any(k in d for k in file_keys)
-
-    @staticmethod
-    def _parse_s3_ref(spec: Any) -> tuple[str, str] | None:
-        """Extract (bucket, object_key) from an S3 reference.
-
-        Accepts an attachment dict ({bucket, object_key} or {s3_uri}), an s3:// URI,
-        or a virtual-hosted / path-style https S3 URL. Returns None otherwise.
-        """
-        if isinstance(spec, dict):
-            if spec.get("bucket") and spec.get("object_key"):
-                return str(spec["bucket"]).strip(), str(spec["object_key"])
-            spec = spec.get("s3_uri") or spec.get("url") or spec.get("file_url") or ""
-
-        if not isinstance(spec, str) or not is_s3_url(spec):
-            return None
-
-        clean = spec.strip()
-        if clean.lower().startswith("s3://"):
-            bucket, _, key = clean[5:].partition("/")
-            return (bucket, key) if bucket and key else None
-
-        parsed = urllib.parse.urlparse(clean)
-        host = (parsed.hostname or "").lower()
-        path = urllib.parse.unquote(parsed.path.lstrip("/"))
-        if host.startswith("s3.") or host.startswith("s3-"):
-            # Path-style: https://s3.<region>.amazonaws.com/<bucket>/<key>
-            bucket, _, key = path.partition("/")
-        else:
-            # Virtual-hosted: https://<bucket>.s3.<region>.amazonaws.com/<key>
-            bucket, key = host.split(".s3", 1)[0], path
-        return (bucket, key) if bucket and key else None
-
-    @staticmethod
-    async def _fetch_s3_object(bucket: str, object_key: str) -> tuple[bytes, str | None]:
-        """Read an S3 object into memory using the backend AWS credentials.
-
-        Restricted to the backend-configured bucket so workflows cannot read arbitrary objects.
-        Returns (content, content_type).
-        """
-        allowed_bucket = Settings().s3_bucket_name.strip()
-        if not allowed_bucket or bucket != allowed_bucket:
-            raise PermissionError(f"S3 bucket '{bucket}' is not allowed (expected '{allowed_bucket}')")
-
-        def _get() -> tuple[bytes, str | None]:
-            obj = get_default_s3_client().get_object(Bucket=bucket, Key=object_key)
-            return obj["Body"].read(), obj.get("ContentType")
-
-        # boto3 is blocking; keep it off the event loop
-        return await asyncio.to_thread(_get)
 
     @classmethod
     def get_downloads_dir(cls) -> Path:
@@ -1563,12 +1508,9 @@ class HttpApiRequestActivity(BaseActivity):
                     or file_spec.get("storage_path")
                     or file_spec.get("file_url")
                     or file_spec.get("url")
-                    or file_spec.get("s3_uri")
                     or file_spec.get("value")
                     or ""
                 ).strip()
-                if not file_path_str and file_spec.get("bucket") and file_spec.get("object_key"):
-                    file_path_str = f"s3://{str(file_spec['bucket']).strip()}/{file_spec['object_key']}"
                 custom_filename = (
                     file_spec.get("filename")
                     or file_spec.get("file_name")
@@ -1644,23 +1586,9 @@ class HttpApiRequestActivity(BaseActivity):
             if not file_path_str:
                 return None, f"Invalid file specification for field '{field_name}': 'path' is required"
 
-            # S3 URLs are private: fetch with backend credentials instead of an unauthenticated HTTP GET
+            # Prevent unauthenticated HTTP GET on AWS S3 URLs
             if is_s3_url(file_path_str):
-                s3_ref = self._parse_s3_ref(file_path_str)
-                s3_err: str | None = None
-                if s3_ref:
-                    s3_bucket, s3_key = s3_ref
-                    try:
-                        raw_bytes, s3_mime = await self._fetch_s3_object(s3_bucket, s3_key)
-                        filename = custom_filename or s3_key.rsplit("/", 1)[-1] or f"upload_{len(prepared_files)}"
-                        content_type = self._resolve_mime_type(filename, raw_bytes, custom_mime or s3_mime)
-                        prepared_files.append((field_name, (filename, raw_bytes, content_type)))
-                        continue
-                    except Exception as exc:
-                        s3_err = str(exc)
-                        logger.warning("[HTTP_API_REQUEST] S3 fetch failed", bucket=s3_bucket, key=s3_key, error=s3_err)
-
-                # Fallback: the file may already have been downloaded locally (e.g. by s3_download)
+                # Check if the file was already resolved or exists locally in downloads
                 candidate_name = custom_filename or file_path_str.split("?")[0].split("#")[0].rsplit("/", 1)[-1]
                 resolved_file = self._resolve_file_path(candidate_name) if candidate_name else None
                 if resolved_file and resolved_file.is_file():
@@ -1674,8 +1602,8 @@ class HttpApiRequestActivity(BaseActivity):
                         return None, f"Failed to read resolved local file '{resolved_file}' for S3 reference: {exc}"
 
                 return None, (
-                    f"Failed to fetch S3 file '{file_path_str}' for field '{field_name}': "
-                    f"{s3_err or 'unrecognized S3 URL format'}"
+                    f"Cannot download private S3 file '{file_path_str}' via unauthenticated HTTP in http_api_request. "
+                    "S3-backed files must first be resolved by an S3-specific activity (e.g. s3_download)."
                 )
 
             # Support remote HTTP/HTTPS file URLs
