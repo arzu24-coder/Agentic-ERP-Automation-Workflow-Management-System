@@ -64,8 +64,10 @@ class AttachmentSelectorActivity(BaseActivity):
             "file_name"
         )
 
-        storage_path = attachment.get(
-            "storage_path"
+        storage_path = (
+            attachment.get("s3_uri")
+            or attachment.get("storage_path")
+            or attachment.get("dest_path")
         )
 
         if not file_name:
@@ -82,8 +84,14 @@ class AttachmentSelectorActivity(BaseActivity):
             True,
             data={
                 "file_name": file_name,
+                "filename": file_name,
                 "file_path": storage_path,
                 "file_url": storage_path,
+                "storage_path": storage_path,
+                "storage_type": attachment.get("storage_type", "s3" if attachment.get("bucket") else "local"),
+                "bucket": attachment.get("bucket"),
+                "object_key": attachment.get("object_key"),
+                "s3_uri": attachment.get("s3_uri"),
                 "content_type": attachment.get(
                     "content_type"
                 ),

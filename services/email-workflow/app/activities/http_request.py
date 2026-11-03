@@ -9,6 +9,7 @@ Preserves backward compatibility for legacy body types (JSON, form, multipart, t
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import json
@@ -25,6 +26,7 @@ import httpx
 
 from app.activities.base import BaseActivity, build_result
 from app.activities.pdf_activities.utils import resolve_file_path
+from app.clients.s3_client import get_default_s3_client, s3_download
 from app.config import Settings, logger
 from app.services.uploaded_file_processor import (
     DOWNLOADS_DIR,
@@ -278,16 +280,46 @@ class HttpApiRequestActivity(BaseActivity):
         # Check if upstream context provides document/excel extraction data
         upstream_extraction_data = self._find_upstream_extraction_data(context)
 
-        if not single_file and not raw_files and upstream_email_msg:
-            att_list = upstream_email_msg.get("attachments")
-            if isinstance(att_list, list) and att_list and isinstance(att_list[0], dict):
-                att_path = att_list[0].get("storage_path") or att_list[0].get("file_path")
-                if att_path:
-                    single_file = att_path
+        # Detect Excel Extraction API
+        is_excel_extract = any(
+            token in safe_url.lower()
+            for token in ("excel-extract", "excel_extract", "documents/excel-extract")
+        )
+        if is_excel_extract:
+            # Multipart field name for Excel Extraction must remain 'file'
+            file_field_name = "file"
+
+        # Check if upstream context provides an s3_download result or email message
+        if not single_file and not raw_files:
+            # 1. Upstream s3_download or file activity
+            upstream_file = self._find_upstream_downloaded_file(context)
+            if upstream_file:
+                single_file = upstream_file
+            # 2. Upstream email receive message attachments
+            elif upstream_email_msg:
+                att_list = upstream_email_msg.get("attachments") or []
+                if is_excel_extract:
+                    excel_att = self._find_excel_attachment(att_list)
+                    if excel_att:
+                        single_file = excel_att
+                elif att_list and isinstance(att_list[0], dict):
+                    att_path = att_list[0].get("storage_path") or att_list[0].get("file_path") or att_list[0].get("dest_path")
+                    single_file = att_path or att_list[0]
+        elif is_excel_extract and isinstance(single_file, str) and not single_file.strip():
+            # Unresolved empty template string
+            upstream_file = self._find_upstream_downloaded_file(context)
+            if upstream_file:
+                single_file = upstream_file
+            elif upstream_email_msg:
+                att_list = upstream_email_msg.get("attachments") or []
+                excel_att = self._find_excel_attachment(att_list)
+                if excel_att:
+                    single_file = excel_att
 
         has_files_input = (
             bool(raw_files)
             or bool(single_file)
+            or is_excel_extract
             or any(
                 self._is_file_like(k, v)
                 for k, v in payload.items()
@@ -299,6 +331,8 @@ class HttpApiRequestActivity(BaseActivity):
 
         raw_body_type = payload.get("body_type")
         if (not raw_body_type or raw_body_type in ("NONE", "")) and has_files_input:
+            raw_body_type = "FORM_DATA"
+        elif is_excel_extract and has_files_input:
             raw_body_type = "FORM_DATA"
 
         try:
@@ -770,9 +804,87 @@ class HttpApiRequestActivity(BaseActivity):
         """Check if a dictionary represents a single file object rather than a {field: file} mapping."""
         file_keys = {
             "path", "file_path", "storage_path", "file_url", "url",
-            "filename", "file_name", "content", "data", "base64"
+            "filename", "file_name", "content", "data", "base64",
+            "s3_uri", "object_key", "bucket", "dest_path",
         }
         return any(k in d for k in file_keys)
+
+    @staticmethod
+    def _parse_s3_ref(spec: Any) -> tuple[str, str] | None:
+        """Extract (bucket, object_key) from an S3 reference.
+
+        Accepts an attachment dict ({bucket, object_key} or {s3_uri}), an s3:// URI,
+        or a virtual-hosted / path-style https S3 URL. Returns None otherwise.
+        """
+        if isinstance(spec, dict):
+            bucket = spec.get("bucket") or spec.get("bucket_name")
+            key = spec.get("object_key") or spec.get("key")
+            if bucket and key:
+                return str(bucket).strip(), str(key).strip()
+            spec = spec.get("s3_uri") or spec.get("url") or spec.get("file_url") or spec.get("path") or ""
+
+        if not isinstance(spec, str):
+            return None
+
+        clean = spec.strip()
+        if not clean:
+            return None
+
+        if clean.lower().startswith("s3://"):
+            bucket, _, key = clean[5:].partition("/")
+            return (bucket.strip(), key.strip()) if bucket and key else None
+
+        if is_s3_url(clean):
+            parsed = urllib.parse.urlparse(clean)
+            host = (parsed.hostname or "").lower()
+            path = urllib.parse.unquote(parsed.path.lstrip("/"))
+            if host.startswith("s3.") or host.startswith("s3-"):
+                bucket, _, key = path.partition("/")
+            else:
+                bucket, key = host.split(".s3", 1)[0], path
+            return (bucket.strip(), key.strip()) if bucket and key else None
+
+        return None
+
+    @classmethod
+    def _find_upstream_downloaded_file(cls, context: dict[str, Any] | None) -> str | None:
+        """Find downloaded file path from upstream s3_download or file-producing workflow nodes."""
+        if not context:
+            return None
+        reserved_keys = {"variables", "workflow", "error", "__execution_id", "__output"}
+        for nid, nval in reversed(list(context.items())):
+            if str(nid).lower() in reserved_keys or not isinstance(nval, dict):
+                continue
+            candidates = []
+            if isinstance(nval.get("data"), dict):
+                candidates.append(nval["data"])
+            candidates.append(nval)
+            for cand in candidates:
+                for k in ("dest_path", "file_path", "path", "output_path", "download_path"):
+                    val = cand.get(k)
+                    if val and isinstance(val, str) and not is_s3_url(val):
+                        if Path(val).is_file() or os.path.exists(val):
+                            return val
+        return None
+
+    @classmethod
+    def _find_excel_attachment(cls, attachments: list[Any]) -> dict[str, Any] | None:
+        """Find the Excel attachment (.xlsx / .xls / spreadsheet) from a list of attachment dictionaries."""
+        if not attachments or not isinstance(attachments, list):
+            return None
+        excel_candidates = []
+        for att in attachments:
+            if not isinstance(att, dict):
+                continue
+            fname = str(att.get("filename") or att.get("file_name") or "").lower()
+            mime = str(att.get("content_type") or att.get("mime_type") or "").lower()
+            if fname.endswith((".xlsx", ".xls")) or "spreadsheet" in mime or "excel" in mime:
+                excel_candidates.append(att)
+        if excel_candidates:
+            return excel_candidates[0]
+        if attachments and isinstance(attachments[0], dict):
+            return attachments[0]
+        return None
 
     @classmethod
     def get_downloads_dir(cls) -> Path:
@@ -1506,11 +1618,15 @@ class HttpApiRequestActivity(BaseActivity):
                     or file_spec.get("file_path")
                     or file_spec.get("filePath")
                     or file_spec.get("storage_path")
+                    or file_spec.get("dest_path")
                     or file_spec.get("file_url")
                     or file_spec.get("url")
+                    or file_spec.get("s3_uri")
                     or file_spec.get("value")
                     or ""
                 ).strip()
+                if not file_path_str and file_spec.get("bucket") and file_spec.get("object_key"):
+                    file_path_str = f"s3://{str(file_spec['bucket']).strip()}/{str(file_spec['object_key']).strip()}"
                 custom_filename = (
                     file_spec.get("filename")
                     or file_spec.get("file_name")
@@ -1586,25 +1702,51 @@ class HttpApiRequestActivity(BaseActivity):
             if not file_path_str:
                 return None, f"Invalid file specification for field '{field_name}': 'path' is required"
 
-            # Prevent unauthenticated HTTP GET on AWS S3 URLs
-            if is_s3_url(file_path_str):
-                # Check if the file was already resolved or exists locally in downloads
-                candidate_name = custom_filename or file_path_str.split("?")[0].split("#")[0].rsplit("/", 1)[-1]
-                resolved_file = self._resolve_file_path(candidate_name) if candidate_name else None
-                if resolved_file and resolved_file.is_file():
-                    filename = custom_filename or candidate_name or resolved_file.name
-                    try:
-                        raw_bytes = resolved_file.read_bytes()
-                        content_type = self._resolve_mime_type(filename, raw_bytes, custom_mime)
-                        prepared_files.append((field_name, (filename, raw_bytes, content_type)))
-                        continue
-                    except Exception as exc:
-                        return None, f"Failed to read resolved local file '{resolved_file}' for S3 reference: {exc}"
+            # Prevent unauthenticated HTTP GET on AWS S3 URLs & fetch via authenticated S3 client
+            s3_ref = self._parse_s3_ref(file_spec if isinstance(file_spec, dict) else file_path_str)
+            if s3_ref or is_s3_url(file_path_str):
+                s3_bucket, s3_key = s3_ref if s3_ref else (self._parse_s3_ref(file_path_str) or ("", ""))
+                if not s3_bucket or not s3_key:
+                    return None, f"Invalid S3 reference for field '{field_name}': '{file_path_str}'"
 
-                return None, (
-                    f"Cannot download private S3 file '{file_path_str}' via unauthenticated HTTP in http_api_request. "
-                    "S3-backed files must first be resolved by an S3-specific activity (e.g. s3_download)."
-                )
+                candidate_name = custom_filename or s3_key.rsplit("/", 1)[-1] or f"upload_{len(prepared_files)}.xlsx"
+
+                # Fetch directly from AWS S3 using existing S3 client and s3_download
+                try:
+                    s3_client = get_default_s3_client()
+                    downloads_dir = self.get_downloads_dir()
+                    unique_tmp_name = f"tmp_{uuid.uuid4().hex[:8]}_{candidate_name}"
+                    dest_file_path = str(downloads_dir / unique_tmp_name)
+
+                    def _dl():
+                        return s3_download(
+                            s3_client,
+                            bucket=s3_bucket,
+                            object_key=s3_key,
+                            dest_path=dest_file_path,
+                        )
+
+                    dl_result = await asyncio.to_thread(_dl)
+                    local_path = Path(dl_result.get("dest_path") or dest_file_path)
+                    if not local_path.is_file():
+                        return None, f"S3 download completed but destination file was not found: '{dest_file_path}'"
+
+                    raw_bytes = local_path.read_bytes()
+                    # Schedule automatic cleanup on exit and unlink immediately
+                    stack.callback(lambda p=local_path: p.unlink(missing_ok=True) if hasattr(p, "unlink") else None)
+                    try:
+                        local_path.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+
+                    filename = custom_filename or dl_result.get("filename") or candidate_name
+                    content_type = self._resolve_mime_type(filename, raw_bytes, custom_mime or dl_result.get("content_type"))
+                    prepared_files.append((field_name, (filename, raw_bytes, content_type)))
+                    continue
+                except Exception as exc:
+                    err_msg = f"Failed to download attachment from S3 (bucket: '{s3_bucket}', key: '{s3_key}'): {exc}"
+                    logger.error("[HTTP_API_REQUEST] S3 download error: %s", err_msg)
+                    return None, err_msg
 
             # Support remote HTTP/HTTPS file URLs
             if file_path_str.startswith(("http://", "https://")):

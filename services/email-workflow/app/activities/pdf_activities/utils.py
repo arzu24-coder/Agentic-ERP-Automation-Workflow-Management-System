@@ -92,6 +92,17 @@ def resolve_file_path(path_or_str: Any) -> Path | None:
                 except Exception:
                     pass
 
+        # Check dict for direct S3 fields (bucket, object_key, s3_uri)
+        if path_or_str.get("bucket") and (path_or_str.get("object_key") or path_or_str.get("key")):
+            s3_uri = f"s3://{path_or_str['bucket']}/{path_or_str.get('object_key') or path_or_str.get('key')}"
+            resolved = resolve_file_path(s3_uri)
+            if resolved and resolved.is_file():
+                return resolved
+        if path_or_str.get("s3_uri"):
+            resolved = resolve_file_path(path_or_str["s3_uri"])
+            if resolved and resolved.is_file():
+                return resolved
+
         for k in (
             "storage_path",
             "file_path",
@@ -168,14 +179,21 @@ def resolve_file_path(path_or_str: Any) -> Path | None:
                     s3_key = parsed.path.lstrip("/")
 
             if s3_bucket and s3_key:
-                aws_access = getattr(settings, "aws_access_key_id", None) or os.getenv("AWS_ACCESS_KEY_ID")
-                aws_secret = getattr(settings, "aws_secret_access_key", None) or os.getenv("AWS_SECRET_ACCESS_KEY")
-                aws_reg = getattr(settings, "aws_region", None) or os.getenv("AWS_REGION") or "ap-south-1"
-                if aws_access and aws_secret:
-                    s3 = get_s3_client(region=aws_reg, access_key_id=aws_access, secret_access_key=aws_secret)
-                    s3.download_file(Bucket=s3_bucket, Key=s3_key, Filename=str(local_target))
+                from app.clients.s3_client import get_default_s3_client, s3_download
+                try:
+                    s3_client = get_default_s3_client()
+                    s3_download(s3_client, bucket=s3_bucket, object_key=s3_key, dest_path=str(local_target))
                     if local_target.is_file():
                         return local_target
+                except Exception:
+                    aws_access = getattr(settings, "aws_access_key_id", None) or os.getenv("AWS_ACCESS_KEY_ID")
+                    aws_secret = getattr(settings, "aws_secret_access_key", None) or os.getenv("AWS_SECRET_ACCESS_KEY")
+                    aws_reg = getattr(settings, "aws_region", None) or os.getenv("AWS_REGION") or "ap-south-1"
+                    if aws_access and aws_secret:
+                        s3 = get_s3_client(region=aws_reg, access_key_id=aws_access, secret_access_key=aws_secret)
+                        s3.download_file(Bucket=s3_bucket, Key=s3_key, Filename=str(local_target))
+                        if local_target.is_file():
+                            return local_target
         except Exception:
             pass
 
@@ -368,20 +386,37 @@ def find_upstream_pdf_file(payload: dict[str, Any], context: dict[str, Any]) -> 
                 return data["file_path"]
             if data.get("file"):
                 return data["file"]
+            if data.get("s3_uri"):
+                return data["s3_uri"]
+            if data.get("bucket") and (data.get("object_key") or data.get("key")):
+                return f"s3://{data['bucket']}/{data.get('object_key') or data.get('key')}"
+
             attachments = data.get("attachments")
             if isinstance(attachments, list) and attachments:
                 first = attachments[0]
                 if isinstance(first, str):
                     return first
-                if isinstance(first, dict) and first.get("storage_path"):
-                    return first["storage_path"]
+                if isinstance(first, dict):
+                    if first.get("s3_uri"):
+                        return first["s3_uri"]
+                    if first.get("bucket") and (first.get("object_key") or first.get("key")):
+                        return f"s3://{first['bucket']}/{first.get('object_key') or first.get('key')}"
+                    if first.get("dest_path") or first.get("file_path") or first.get("storage_path"):
+                        return first.get("dest_path") or first.get("file_path") or first.get("storage_path")
+                    return first
             messages = data.get("messages")
             if isinstance(messages, list):
                 for msg in messages:
                     if isinstance(msg, dict):
                         for att in msg.get("attachments", []):
-                            if isinstance(att, dict) and att.get("storage_path"):
-                                return att["storage_path"]
+                            if isinstance(att, dict):
+                                if att.get("s3_uri"):
+                                    return att["s3_uri"]
+                                if att.get("bucket") and (att.get("object_key") or att.get("key")):
+                                    return f"s3://{att['bucket']}/{att.get('object_key') or att.get('key')}"
+                                if att.get("dest_path") or att.get("file_path") or att.get("storage_path"):
+                                    return att.get("dest_path") or att.get("file_path") or att.get("storage_path")
+                                return att
     return None
 
 

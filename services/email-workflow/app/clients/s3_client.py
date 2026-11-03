@@ -125,11 +125,6 @@ def s3_upload(
         size_bytes = os.path.getsize(file_path)
         src_name = Path(file_path).name
 
-        if not has_ext and not clean_key.endswith("/"):
-            clean_key = ensure_file_extension(clean_key, mime_type=content_type, content=None)
-            if not Path(clean_key).suffix and Path(file_path).suffix:
-                clean_key = f"{clean_key}{Path(file_path).suffix}"
-
         if not content_type:
             content_type = guess_content_type(file_path)
 
@@ -146,9 +141,6 @@ def s3_upload(
     elif content is not None:
         raw_bytes = content.encode("utf-8") if isinstance(content, str) else content
         size_bytes = len(raw_bytes)
-
-        if not has_ext and not clean_key.endswith("/"):
-            clean_key = ensure_file_extension(clean_key, mime_type=content_type, content=raw_bytes)
 
         if not content_type:
             content_type = resolve_mime_type(clean_key, raw_bytes)

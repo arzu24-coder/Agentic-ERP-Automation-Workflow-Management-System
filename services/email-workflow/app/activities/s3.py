@@ -14,6 +14,7 @@ import uuid
 from app.activities.base import BaseActivity, build_result
 from app.activities.pdf_activities.utils import resolve_file_path
 from app.clients.s3_client import (
+    get_default_s3_client,
     get_s3_client,
     s3_copy_object,
     s3_create_presigned_url,
@@ -23,7 +24,7 @@ from app.clients.s3_client import (
     s3_list_objects,
     s3_upload,
 )
-from app.config import logger
+from app.config import Settings, logger
 from app.db.session import SessionLocal
 from app.models.s3 import S3Connection
 from sqlalchemy import select
@@ -117,12 +118,6 @@ class S3Uploader:
             object_key = f"{unique_prefix}/{safe_name}"
         else:
             object_key = str(object_key).strip()
-            if not Path(object_key).suffix and not object_key.endswith("/"):
-                ext = Path(safe_name).suffix
-                if not ext and mime:
-                    ext = guess_extension_from_mime(mime)
-                if ext:
-                    object_key = f"{object_key}{ext}"
 
         try:
             result = s3_upload(
@@ -206,8 +201,13 @@ async def get_s3_uploader_for_connection(connection_id: int) -> S3Uploader:
 def _extract_key(input_data: dict[str, Any], config: dict[str, Any], field: str = "object_key") -> str | None:
     """Helper to extract object key or fallback 'key' from input/config."""
     val = input_data.get(field) or config.get(field) or input_data.get("key") or config.get("key")
+    if isinstance(val, dict):
+        val = val.get("object_key") or val.get("key") or val.get("s3_uri")
     if val is not None and isinstance(val, str):
         val = val.strip()
+        if val.startswith("s3://"):
+            parts = val[5:].split("/", 1)
+            val = parts[1] if len(parts) > 1 else ""
     return val
 
 
@@ -562,16 +562,89 @@ class S3DownloadActivity(BaseActivity):
         object_key = _extract_key(input_data, config, "object_key")
         dest_path = input_data.get("dest_path") or config.get("dest_path")
 
+        # Dynamic S3 reference extraction (e.g. from s3_uri, file, or attachment dict)
+        s3_uri = input_data.get("s3_uri") or config.get("s3_uri")
+        file_arg = (
+            input_data.get("file")
+            or config.get("file")
+            or input_data.get("attachment")
+            or config.get("attachment")
+        )
+        if isinstance(file_arg, dict):
+            if not object_key:
+                object_key = file_arg.get("object_key") or file_arg.get("key")
+            if not input_data.get("bucket") and not config.get("bucket"):
+                raw_b = file_arg.get("bucket") or file_arg.get("bucket_name")
+                if raw_b:
+                    input_data["bucket"] = raw_b
+            if not s3_uri and file_arg.get("s3_uri"):
+                s3_uri = file_arg.get("s3_uri")
+
+        if not object_key and isinstance(s3_uri, str) and s3_uri.strip().lower().startswith("s3://"):
+            clean_uri = s3_uri.strip()
+            uri_bucket, _, uri_key = clean_uri[5:].partition("/")
+            if uri_bucket and not (input_data.get("bucket") or config.get("bucket")):
+                input_data["bucket"] = uri_bucket
+            if uri_key:
+                object_key = uri_key
+
+        # If object_key is still not provided, search context for upstream email receive attachments
+        if not object_key and context:
+            for nid, nval in reversed(list(context.items())):
+                if isinstance(nval, dict):
+                    nd = nval.get("data")
+                    if isinstance(nd, dict) and isinstance(nd.get("messages"), list) and nd["messages"]:
+                        first_msg = nd["messages"][0]
+                        if isinstance(first_msg, dict):
+                            att_list = first_msg.get("attachments") or []
+                            excel_att = None
+                            for att in att_list:
+                                if isinstance(att, dict):
+                                    fname = str(att.get("filename") or att.get("file_name") or "").lower()
+                                    if fname.endswith((".xlsx", ".xls")) and att.get("object_key"):
+                                        excel_att = att
+                                        break
+                            selected_att = excel_att or (att_list[0] if att_list and isinstance(att_list[0], dict) else None)
+                            if selected_att and selected_att.get("object_key"):
+                                object_key = selected_att["object_key"]
+                                if not (input_data.get("bucket") or config.get("bucket")):
+                                    input_data["bucket"] = selected_att.get("bucket")
+                                break
+
         if not object_key:
             return build_result(False, error="'object_key' is required for s3_download", activity_key=self.activity_key)
 
-        connection, s3, err = await resolve_s3_connection_and_client(connection_id)
-        if err or connection is None or s3 is None:
-            return build_result(False, error=err, activity_key=self.activity_key)
+        connection = None
+        s3 = None
+        if connection_id is not None:
+            connection, s3, err = await resolve_s3_connection_and_client(connection_id)
+            if err or connection is None or s3 is None:
+                logger.warning("Could not resolve connection %s (%s), falling back to default S3 client", connection_id, err)
+                try:
+                    s3 = get_default_s3_client()
+                except Exception as exc:
+                    return build_result(False, error=f"Failed to initialize S3 client: {exc}", activity_key=self.activity_key)
+        else:
+            try:
+                s3 = get_default_s3_client()
+            except Exception as exc:
+                return build_result(False, error=f"Failed to initialize default S3 client: {exc}", activity_key=self.activity_key)
 
-        raw_bucket = input_data.get("bucket_name") or config.get("bucket_name")
+        raw_bucket = (
+            input_data.get("bucket_name")
+            or config.get("bucket_name")
+            or input_data.get("bucket")
+            or config.get("bucket")
+        )
         configured_bucket = str(raw_bucket).strip() if raw_bucket and str(raw_bucket).strip() else None
-        bucket = configured_bucket or connection.bucket_name
+        bucket = (
+            configured_bucket
+            or (connection.bucket_name if connection else None)
+            or Settings().s3_bucket_name.strip()
+        )
+
+        if not bucket:
+            return build_result(False, error="S3 bucket is required for s3_download", activity_key=self.activity_key)
 
         if dest_path:
             dest_str = str(dest_path).strip()
@@ -585,6 +658,7 @@ class S3DownloadActivity(BaseActivity):
         else:
             filename = os.path.basename(object_key) or "s3_downloaded_file"
             base_dir = Path("/app/downloads") if Path("/app/downloads").is_dir() else Path("downloads").resolve()
+            base_dir.mkdir(parents=True, exist_ok=True)
             dest_path = str(base_dir / filename)
 
         try:
@@ -594,9 +668,13 @@ class S3DownloadActivity(BaseActivity):
                 object_key=object_key,
                 dest_path=dest_path,
             )
+            result["file_path"] = result["dest_path"]
+            result["path"] = result["dest_path"]
+            result["file"] = result["dest_path"]
+            result["s3_uri"] = f"s3://{bucket}/{object_key}"
             return build_result(True, data=result, activity_key=self.activity_key)
         except Exception as exc:
-            if configured_bucket and configured_bucket != connection.bucket_name:
+            if connection and configured_bucket and configured_bucket != connection.bucket_name:
                 logger.warning(
                     "S3 download failed for configured bucket '%s' (%s). Retrying with connection bucket '%s'",
                     configured_bucket,
@@ -610,6 +688,10 @@ class S3DownloadActivity(BaseActivity):
                         object_key=object_key,
                         dest_path=dest_path,
                     )
+                    result["file_path"] = result["dest_path"]
+                    result["path"] = result["dest_path"]
+                    result["file"] = result["dest_path"]
+                    result["s3_uri"] = f"s3://{connection.bucket_name}/{object_key}"
                     return build_result(True, data=result, activity_key=self.activity_key)
                 except Exception as retry_exc:
                     return build_result(
@@ -739,6 +821,29 @@ class S3PresignedUrlActivity(BaseActivity):
 
         response_content_type = input_data.get("response_content_type") or config.get("response_content_type")
         response_content_disposition = input_data.get("response_content_disposition") or config.get("response_content_disposition")
+
+        raw_bucket = input_data.get("bucket_name") or config.get("bucket_name")
+        configured_bucket = str(raw_bucket).strip() if raw_bucket and str(raw_bucket).strip() else None
+
+        # Auto-discover object_key from upstream context if missing
+        if not object_key and context:
+            for k, val in reversed(list(context.items())):
+                if not isinstance(val, dict) or not val.get("success"):
+                    continue
+                d = val.get("data")
+                if isinstance(d, dict):
+                    cand = d.get("object_key") or d.get("key")
+                    if cand:
+                        object_key = str(cand).strip()
+                        if not configured_bucket and d.get("bucket"):
+                            configured_bucket = str(d["bucket"]).strip()
+                        break
+                    if d.get("s3_uri") and str(d["s3_uri"]).startswith("s3://"):
+                        parts = str(d["s3_uri"])[5:].split("/", 1)
+                        if not configured_bucket and parts[0]:
+                            configured_bucket = parts[0]
+                        object_key = parts[1] if len(parts) > 1 else ""
+                        break
 
         if not object_key:
             return build_result(False, error="'object_key' is required for s3_create_presigned_url", activity_key=self.activity_key)

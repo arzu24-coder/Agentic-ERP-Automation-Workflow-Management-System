@@ -26,17 +26,28 @@ class InvoiceModelClient:
 
         
         # ---------------------------------------------------------
-        # 1. Download invoice file
+        # 1. Download invoice file (supports S3, local, or HTTP URL)
         # ---------------------------------------------------------
-        async with httpx.AsyncClient(
-            timeout=self._timeout,
-            follow_redirects=True,
-        ) as client:
+        if str(file_url).strip().startswith("s3://"):
+            from app.clients.s3_client import get_default_s3_client
+            parts = str(file_url).strip()[5:].split("/", 1)
+            s3_bucket = parts[0]
+            s3_key = parts[1] if len(parts) > 1 else ""
+            s3 = get_default_s3_client()
+            resp = s3.get_object(Bucket=s3_bucket, Key=s3_key)
+            file_bytes = resp["Body"].read()
+        elif Path(str(file_url).strip()).is_file():
+            file_bytes = Path(str(file_url).strip()).read_bytes()
+        else:
+            async with httpx.AsyncClient(
+                timeout=self._timeout,
+                follow_redirects=True,
+            ) as client:
 
-            file_response = await client.get(file_url)
-            file_response.raise_for_status()
+                file_response = await client.get(file_url)
+                file_response.raise_for_status()
 
-            file_bytes = file_response.content
+                file_bytes = file_response.content
 
             # ---------------------------------------------------------
             # 2. Determine filename

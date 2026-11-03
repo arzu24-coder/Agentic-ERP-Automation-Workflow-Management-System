@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import email.utils
+import json
 import operator
 import re
 from typing import Any
@@ -849,6 +850,29 @@ class _ASTEvaluator:
                 for k, v in zip(node.keys, node.values)
                 if k is not None
             }
+
+        if isinstance(node, ast.Subscript):
+            val = self.eval(node.value)
+            idx = self.eval(node.slice)
+            if isinstance(val, (list, tuple)):
+                try:
+                    return val[int(idx)]
+                except (IndexError, ValueError, TypeError):
+                    return None
+            if isinstance(val, str):
+                try:
+                    return val[int(idx)]
+                except (IndexError, ValueError, TypeError):
+                    return ''
+            if isinstance(val, dict):
+                if idx in val:
+                    return val[idx]
+                norm_idx = str(idx).lower().replace(' ', '_').replace('-', '_')
+                for k, v in val.items():
+                    if str(k).lower().replace(' ', '_').replace('-', '_') == norm_idx:
+                        return v
+                return None
+            return None
 
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Attribute):

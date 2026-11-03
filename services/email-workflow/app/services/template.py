@@ -22,6 +22,7 @@ Supports:
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -144,7 +145,13 @@ def resolve_path(
                                     if norm_part in ("attachment_path", "storage_path", "attachment", "file_path"):
                                         attachments = first_msg.get("attachments") or []
                                         if attachments and isinstance(attachments[0], dict):
-                                            matched_val = attachments[0].get("storage_path") or attachments[0].get("file_path")
+                                            matched_val = (
+                                                attachments[0].get("storage_path")
+                                                or attachments[0].get("dest_path")
+                                                or attachments[0].get("file_path")
+                                                or attachments[0].get("s3_uri")
+                                                or attachments[0].get("object_key")
+                                            )
                                         else:
                                             matched_val = ""
                                         break
@@ -187,7 +194,13 @@ def resolve_path(
                             elif norm_part in ("attachment_path", "storage_path", "attachment", "file_path"):
                                 attachments = first_msg.get("attachments") or []
                                 if attachments and isinstance(attachments[0], dict):
-                                    value = attachments[0].get("storage_path") or attachments[0].get("file_path")
+                                    value = (
+                                        attachments[0].get("storage_path")
+                                        or attachments[0].get("dest_path")
+                                        or attachments[0].get("file_path")
+                                        or attachments[0].get("s3_uri")
+                                        or attachments[0].get("object_key")
+                                    )
                                 else:
                                     value = ""
                                 found = True
@@ -244,6 +257,8 @@ def resolve_path(
                                     alt_lookups.extend(["purchase_order", "po_number"])
                                 elif clean_lookup in ("items", "line_items", "sap_items", "order_items"):
                                     alt_lookups.extend(["sap_items", "order_items", "items", "line_items"])
+                                elif clean_lookup in ("storage_path", "attachment_path", "file_path"):
+                                    alt_lookups.extend(["dest_path", "file_path", "path", "s3_uri", "object_key"])
 
                                 for alt in alt_lookups:
                                     for k, v in target_dict.items():
@@ -337,6 +352,13 @@ def resolve_template(
 ) -> str:
     """Resolve templates embedded inside a larger string."""
 
+    # Normalize quoted json array/dict templates like `": "{{node.items}}"` -> `": {{node.items}}"`
+    clean_template = re.sub(
+        r':\s*"(\{\{\s*[a-zA-Z0-9_.\-\[\] \'\"]+?\s*\}\})"',
+        r': \1',
+        template,
+    )
+
     def _replace(
         match: re.Match[str],
     ) -> str:
@@ -346,15 +368,15 @@ def resolve_template(
             strict=strict,
         )
 
-        return (
-            ""
-            if resolved is None
-            else str(resolved)
-        )
+        if resolved is None:
+            return ""
+        if isinstance(resolved, (dict, list)):
+            return json.dumps(resolved)
+        return str(resolved)
 
     return _TEMPLATE_PATTERN.sub(
         _replace,
-        template,
+        clean_template,
     )
 
 
