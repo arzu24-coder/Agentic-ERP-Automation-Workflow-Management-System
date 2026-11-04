@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict
 from datetime import timedelta
+import re
 from typing import Any
 
 from temporalio import workflow
@@ -912,33 +913,67 @@ class DynamicWorkflow:
                 norm_val = str(switch_val).strip().lower() if switch_val is not None else ""
                 context[node_id] = {"success": True, "data": {"value": switch_val}}
 
-                # Map cases defined on node (e.g. node.data.cases or node_params.cases)
+                # Map cases defined on node (can be list of dicts, list of strings, or raw string)
                 node_cases = (
                     node_params.get("cases")
                     or (node.get("data") or {}).get("cases")
                     or (node.get("config") or {}).get("cases")
+                    or node.get("cases")
                 )
+                case_items: list[Any] = []
+                if isinstance(node_cases, str):
+                    for part in re.split(r"[\n,]+", node_cases):
+                        part = part.strip()
+                        if part:
+                            case_items.append(part)
+                elif isinstance(node_cases, list):
+                    case_items = node_cases
+                elif isinstance(node_cases, dict):
+                    case_items = [node_cases]
+
                 case_map: dict[str, str] = {}
-                if isinstance(node_cases, list):
-                    for c in node_cases:
-                        if isinstance(c, dict):
-                            cid = str(c.get("id") or c.get("handle") or c.get("key") or c.get("name") or "").strip().lower()
-                            cval = str(c.get("value") if c.get("value") is not None else c.get("label") or "").strip().lower()
-                            if cid and cval:
-                                case_map[cid] = cval
+                cases_by_index: list[str] = []
+                for idx, c in enumerate(case_items):
+                    cid = f"case-{idx}"
+                    cval = ""
+                    if isinstance(c, dict):
+                        cid = str(c.get("id") or c.get("handle") or c.get("key") or c.get("name") or f"case-{idx}").strip().lower()
+                        cval = str(c.get("value") if c.get("value") is not None else c.get("label") or c.get("case") or "").strip()
+                    elif isinstance(c, (str, int, float, bool)):
+                        cval = str(c).strip()
+
+                    if cval:
+                        cval_norm = cval.lower()
+                        cases_by_index.append(cval_norm)
+                        for alias in [cid, f"case-{idx}", f"case_{idx}", str(idx), f"case-{cval_norm}", cval_norm]:
+                            case_map[alias.lower()] = cval_norm
 
                 matched_targets: list[str] = []
                 default_targets: list[str] = []
-                for e in outgoing_map.get(node_id, []):
+                outgoing_edges = outgoing_map.get(node_id, [])
+
+                for idx, e in enumerate(outgoing_edges):
                     data = e.get("data") if isinstance(e.get("data"), dict) else {}
                     src_h = str(e.get("sourceHandle") or e.get("source_handle") or e.get("handle") or "").strip().lower()
-                    mapped_case_val = case_map.get(src_h)
+
+                    # Extract index if src_h is like 'case-0' or 'case_0' or '0'
+                    matched_idx_val = None
+                    m_idx = re.search(r"\b(?:case[-_])?(\d+)\b", src_h)
+                    if m_idx:
+                        idx_num = int(m_idx.group(1))
+                        if 0 <= idx_num < len(cases_by_index):
+                            matched_idx_val = cases_by_index[idx_num]
+                    elif 0 <= idx < len(cases_by_index) and not src_h:
+                        matched_idx_val = cases_by_index[idx]
+
+                    mapped_case_val = case_map.get(src_h) or matched_idx_val
                     handles = [
                         e.get("sourceHandle"),
                         e.get("source_handle"),
                         e.get("handle"),
                         e.get("label"),
                         mapped_case_val,
+                        matched_idx_val,
                         data.get("case"),
                         data.get("value"),
                         data.get("label"),
@@ -950,6 +985,7 @@ class DynamicWorkflow:
                     tgt = e.get("target")
                     if not tgt:
                         continue
+
                     # Check exact match first, then case-insensitive substring match (e.g. 'invoice' in 'invoice_8_1_.pdf')
                     is_match = (
                         (norm_val and norm_val in handle_strs)
@@ -960,22 +996,56 @@ class DynamicWorkflow:
                             if h and len(h) >= 3 and h not in ("default", "fallback", "else", "other", "true", "false")
                         )
                     )
+                    # Support inverted switch: if user put expression in Cases and 'true' in Switch Value
+                    if not is_match and (norm_val in ("true", "yes", "1") or switch_val is True):
+                        for h in handles:
+                            if h and any(k in str(h) for k in (" in ", "==", "!=", ">", "<", "node_")):
+                                try:
+                                    evaluated_h = safe_eval(str(h), context)
+                                    if evaluated_h is True or str(evaluated_h).strip().lower() in ("true", "yes", "1"):
+                                        is_match = True
+                                        break
+                                except Exception:
+                                    pass
+
                     if is_match:
                         matched_targets.append(tgt)
                     elif (
                         any(h in ("default", "fallback", "else", "other") for h in handle_strs)
                         or "default" in src_h
-                        or (case_map.get(src_h) in ("default", "fallback", "else"))
+                        or (mapped_case_val in ("default", "fallback", "else"))
                     ):
                         default_targets.append(tgt)
+
+                # Fallback: if no edge matched by handle, but norm_val matches ANY defined case
+                if not matched_targets and cases_by_index:
+                    any_case_matched = any(
+                        (c in norm_val or norm_val in c)
+                        for c in cases_by_index
+                        if len(c) >= 3 and c not in ("default", "fallback", "else", "other")
+                    )
+                    if not any_case_matched and (norm_val in ("true", "yes", "1") or switch_val is True):
+                        for c in cases_by_index:
+                            try:
+                                ev = safe_eval(c, context)
+                                if ev is True or str(ev).strip().lower() in ("true", "yes", "1"):
+                                    any_case_matched = True
+                                    break
+                            except Exception:
+                                pass
+
+                    if any_case_matched and outgoing_edges:
+                        # If single outgoing edge or first branch, run it!
+                        matched_targets.append(outgoing_edges[0].get("target"))
 
                 targets_to_run = [matched_targets[0]] if matched_targets else (default_targets[:1] if default_targets else [])
                 workflow.logger.info(
                     f"[SWITCH] node='{node_id}' raw_val={raw_val!r} evaluated_to={switch_val!r} "
+                    f"cases_by_index={cases_by_index} case_map={case_map} "
                     f"matched={matched_targets} default={default_targets} running={targets_to_run}"
                 )
                 for tgt in targets_to_run:
-                    if tgt not in scope_executed:
+                    if tgt and tgt not in scope_executed:
                         await execute_node_and_downstream(tgt, stop_nodes, scope_executed, activity_timeout)
 
             elif key_norm == "sequence":
