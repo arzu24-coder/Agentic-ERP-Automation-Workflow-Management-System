@@ -28,16 +28,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.s3 import S3Connection
 from docforensic_common.exceptions.http import BadRequestException
 
-# Default downloads directory for workflow runtime
+# Default downloads directory for workflow runtime (uses ephemeral /tmp to prevent saving to host disk)
 try:
-    if Path("/app").is_dir():
-        DOWNLOADS_DIR = Path("/app/downloads")
+    if Path("/tmp").is_dir():
+        DOWNLOADS_DIR = Path("/tmp/workflow_downloads")
         DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
     else:
-        DOWNLOADS_DIR = Path("downloads").resolve()
+        DOWNLOADS_DIR = (Path(tempfile.gettempdir()) / "workflow_downloads").resolve()
         DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
 except Exception:
-    DOWNLOADS_DIR = (Path.cwd() / "downloads").resolve()
+    DOWNLOADS_DIR = (Path(tempfile.gettempdir()) / "workflow_downloads").resolve()
     DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
 
 # Allowed parent directories for writing files
@@ -45,6 +45,7 @@ ALLOWED_WRITE_ROOTS = [
     DOWNLOADS_DIR.resolve(),
     Path(tempfile.gettempdir()).resolve(),
     Path("/tmp").resolve() if Path("/tmp").is_dir() else Path.cwd().resolve(),
+    Path("/app/downloads").resolve() if Path("/app/downloads").is_dir() else Path.cwd().resolve(),
     Path.cwd().resolve(),
 ]
 

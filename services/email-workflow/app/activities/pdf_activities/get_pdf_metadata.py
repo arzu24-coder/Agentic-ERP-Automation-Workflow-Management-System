@@ -73,6 +73,9 @@ class GetPdfMetadataActivity(BaseActivity):
                 True,
                 data={
                     "status": "success",
+                    "file": str(resolved_path),
+                    "file_path": str(resolved_path),
+                    "filename": resolved_path.name,
                     "metadata": metadata,
                 },
                 activity_key=self.activity_key,

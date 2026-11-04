@@ -407,9 +407,45 @@ class S3UploadActivity(BaseActivity):
                             or data_val.get("download_path")
                             or data_val.get("path")
                         )
+                        if not candidate:
+                            atts = data_val.get("attachments")
+                            if isinstance(atts, list) and atts:
+                                first = atts[0]
+                                if isinstance(first, str):
+                                    candidate = first
+                                elif isinstance(first, dict):
+                                    candidate = (
+                                        first.get("dest_path")
+                                        or first.get("file_path")
+                                        or first.get("storage_path")
+                                        or first.get("s3_uri")
+                                        or (f"s3://{first['bucket']}/{first.get('object_key') or first.get('key')}" if first.get("bucket") and (first.get("object_key") or first.get("key")) else None)
+                                    )
+                                    if not filename:
+                                        filename = first.get("filename") or first.get("file_name")
+                        if not candidate and isinstance(data_val.get("messages"), list):
+                            for msg in data_val["messages"]:
+                                if isinstance(msg, dict):
+                                    m_atts = msg.get("attachments")
+                                    if isinstance(m_atts, list) and m_atts:
+                                        first = m_atts[0]
+                                        if isinstance(first, str):
+                                            candidate = first
+                                            break
+                                        elif isinstance(first, dict):
+                                            candidate = (
+                                                first.get("dest_path")
+                                                or first.get("file_path")
+                                                or first.get("storage_path")
+                                                or first.get("s3_uri")
+                                                or (f"s3://{first['bucket']}/{first.get('object_key') or first.get('key')}" if first.get("bucket") and (first.get("object_key") or first.get("key")) else None)
+                                            )
+                                            if not filename:
+                                                filename = first.get("filename") or first.get("file_name")
+                                            break
                     if candidate and isinstance(candidate, str) and candidate.strip():
                         file_path = candidate.strip()
-                        if not filename:
+                        if not filename and isinstance(data_val, dict):
                             filename = data_val.get("filename") or Path(file_path).name
                         logger.info(
                             "[S3_UPLOAD] auto-discovered upstream file '%s' from node '%s'",
@@ -439,7 +475,7 @@ class S3UploadActivity(BaseActivity):
                 filename = filename or file_path.get("filename") or file_path.get("fileName") or file_path.get("file_name") or file_path.get("name")
                 file_path = None
             else:
-                for k in ("file_path", "path", "file", "local_path", "filename", "name"):
+                for k in ("file_path", "path", "file", "local_path", "storage_path", "dest_path", "s3_uri", "filename", "name"):
                     if file_path.get(k):
                         file_path = file_path[k]
                         break
@@ -657,7 +693,7 @@ class S3DownloadActivity(BaseActivity):
                 dest_path = str(base_dir / dest_str)
         else:
             filename = os.path.basename(object_key) or "s3_downloaded_file"
-            base_dir = Path("/app/downloads") if Path("/app/downloads").is_dir() else Path("downloads").resolve()
+            base_dir = Path("/tmp/workflow_downloads") if Path("/tmp").is_dir() else (Path(tempfile.gettempdir()) / "workflow_downloads").resolve()
             base_dir.mkdir(parents=True, exist_ok=True)
             dest_path = str(base_dir / filename)
 

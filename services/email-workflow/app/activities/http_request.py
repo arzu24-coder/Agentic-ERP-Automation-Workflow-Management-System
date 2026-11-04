@@ -888,14 +888,15 @@ class HttpApiRequestActivity(BaseActivity):
 
     @classmethod
     def get_downloads_dir(cls) -> Path:
-        """Get the downloads directory, defaulting to /app/downloads inside container or local downloads dir."""
-        container_downloads = Path("/app/downloads")
-        if container_downloads.is_dir() or Path("/app").is_dir():
-            container_downloads.mkdir(parents=True, exist_ok=True)
-            return container_downloads
-        if DOWNLOADS_DIR is not None and DOWNLOADS_DIR.is_dir():
+        """Get the temporary downloads directory, defaulting to ephemeral /tmp to prevent saving to host disk."""
+        if Path("/tmp").is_dir():
+            tmp_dl = Path("/tmp/workflow_downloads")
+            tmp_dl.mkdir(parents=True, exist_ok=True)
+            return tmp_dl
+        if DOWNLOADS_DIR is not None:
+            DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
             return DOWNLOADS_DIR
-        local_dir = Path("downloads").resolve()
+        local_dir = (Path(tempfile.gettempdir()) / "workflow_downloads").resolve()
         local_dir.mkdir(parents=True, exist_ok=True)
         return local_dir
 
