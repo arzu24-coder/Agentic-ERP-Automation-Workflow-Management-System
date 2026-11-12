@@ -104,6 +104,16 @@ EMAIL_SEND_ACTIVITY = {
                 "x-label": "To",
                 "x-widget": "email",
             },
+            "cc": {
+            "type": "string",
+            "x-label": "CC",
+            "x-widget": "email",
+            },
+            "bcc": {
+                "type": "string",
+                "x-label": "BCC",
+                "x-widget": "email",
+            },
             "subject": {
                 "type": "string",
                 "x-label": "Subject",
@@ -123,6 +133,18 @@ EMAIL_SEND_ACTIVITY = {
             "message_id": {
                 "type": "string",
                 "x-label": "Message ID",
+            },
+            "to": {
+            "type": "string",
+            "x-label": "To",
+            },
+            "cc": {
+                "type": "string",
+                "x-label": "CC",
+            },
+            "bcc": {
+                "type": "string",
+                "x-label": "BCC",
             },
         },
         "required": [],

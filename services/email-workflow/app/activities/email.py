@@ -31,6 +31,14 @@ class EmailActivity(BaseActivity):
             or config.get("to")
         )
 
+        cc = input_data.get("cc")
+        if cc is None:
+            cc = config.get("cc")
+
+        bcc = input_data.get("bcc")
+        if bcc is None:
+            bcc = config.get("bcc")
+
         subject = (
             input_data.get("subject")
             or config.get("subject")
@@ -93,6 +101,8 @@ class EmailActivity(BaseActivity):
 
             message_id = await send_email(
                 to=to,
+                cc=cc,
+                bcc=bcc,
                 subject=subject,
                 body=body,
                 connection=connection,
@@ -113,6 +123,8 @@ class EmailActivity(BaseActivity):
             data={
                 "message_id": message_id,
                 "to": to,
+                "cc": cc,
+                "bcc": bcc,
             },
             activity_key=self.activity_key,
         )
