@@ -88,6 +88,7 @@ async def send_email(
     body: str,
     connection: EmailConnection | None = None,
     cc: str | list[str] | None = None,
+    bcc: str | list[str] | None = None,
     headers: dict[str, str] | None = None,
     html: str | None = None,
     attachments: list[tuple[str, str, bytes]] | None = None,
@@ -105,6 +106,17 @@ async def send_email(
 
     to_header = _as_recipient_header(to) or ""
     cc_header = _as_recipient_header(cc)
+    bcc_header = _as_recipient_header(bcc)
+
+    # All recipients must receive the email.
+    # BCC must not be included in MIME headers.
+    envelope_recipients = [
+        address.strip()
+        for group in (to_header, cc_header, bcc_header)
+        if group
+        for address in group.split(",")
+        if address.strip()
+    ]
 
     message_id = f"<{uuid.uuid4()}@workflow-service>"
 
@@ -146,7 +158,7 @@ async def send_email(
                 server.starttls()
             if username and password:
                 server.login(username, password)
-            server.send_message(message)
+            server.send_message(message, to_addrs=envelope_recipients,)
 
     await asyncio.to_thread(_send_blocking)
     logger.info("email sent", to=to_header, message_id=message_id)
