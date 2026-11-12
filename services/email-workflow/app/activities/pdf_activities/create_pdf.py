@@ -11,7 +11,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 from reportlab.lib import colors
 
 from app.activities.base import BaseActivity, build_result
-from app.activities.pdf_activities.utils import get_output_path
+from app.activities.pdf_activities.utils import get_output_path, upload_pdf_output_to_s3
 
 
 class CreatePdfActivity(BaseActivity):
@@ -39,8 +39,6 @@ class CreatePdfActivity(BaseActivity):
 
         page_size_str = str(payload.get("page_size", "A4")).upper().strip()
         page_size = LETTER if page_size_str == "LETTER" else A4
-
-        author = str(payload.get("author", "TDF Workflow Engine"))
 
         try:
             output_filename = payload.get("output_filename")
@@ -94,7 +92,7 @@ class CreatePdfActivity(BaseActivity):
                 story.append(Paragraph(safe_title, title_style))
 
             created_date = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            story.append(Paragraph(f"Author: {author} | Generated: {created_date}", meta_style))
+            story.append(Paragraph(f"Generated: {created_date}", meta_style))
             story.append(Spacer(1, 10))
 
             if content:
@@ -119,11 +117,12 @@ class CreatePdfActivity(BaseActivity):
 
             pdf.build(story)
 
+            s3_info = upload_pdf_output_to_s3(dest_path, activity_key=self.activity_key)
             return build_result(
                 True,
                 data={
                     "status": "success",
-                    "file": str(dest_path),
+                    **s3_info,
                     "page_size": page_size_str,
                 },
                 activity_key=self.activity_key,

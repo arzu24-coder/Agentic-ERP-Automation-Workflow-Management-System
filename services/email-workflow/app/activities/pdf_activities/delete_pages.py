@@ -14,6 +14,7 @@ from app.activities.pdf_activities.utils import (
     normalize_page_indices,
     resolve_file_path,
     sanitize_error_for_log,
+    upload_pdf_output_to_s3,
 )
 from app.config import logger
 
@@ -115,12 +116,12 @@ class DeletePagesActivity(BaseActivity):
             # Return original 1-indexed page numbers that were deleted
             deleted_1_indexed = [idx + 1 for idx in sorted(del_set)]
 
+            s3_info = upload_pdf_output_to_s3(dest_path, activity_key=self.activity_key)
             return build_result(
                 True,
                 data={
                     "status": "success",
-                    "file": str(dest_path),
-                    "filename": dest_path.name,
+                    **s3_info,
                     "remaining_pages": len(writer.pages),
                     "deleted_pages": deleted_1_indexed,
                 },

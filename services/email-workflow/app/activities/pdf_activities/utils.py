@@ -465,3 +465,89 @@ def find_upstream_pdf_file(payload: dict[str, Any], context: dict[str, Any]) -> 
     return None
 
 
+def extract_s3_ref(file_input: Any) -> dict[str, str] | None:
+    """Extract S3 bucket, object_key, and s3_uri from a string or dict input if present."""
+    if isinstance(file_input, str):
+        cleaned = file_input.strip()
+        if cleaned.startswith("s3://"):
+            parts = cleaned[5:].split("/", 1)
+            bucket = parts[0].strip()
+            object_key = parts[1].strip() if len(parts) > 1 else ""
+            if bucket and object_key:
+                return {"bucket": bucket, "object_key": object_key, "s3_uri": cleaned}
+    elif isinstance(file_input, dict):
+        if isinstance(file_input.get("s3_uri"), str) and file_input["s3_uri"].strip().startswith("s3://"):
+            return extract_s3_ref(file_input["s3_uri"])
+        bucket = file_input.get("bucket")
+        object_key = file_input.get("object_key") or file_input.get("key")
+        if bucket and object_key:
+            return {
+                "bucket": str(bucket).strip(),
+                "object_key": str(object_key).strip(),
+                "s3_uri": f"s3://{str(bucket).strip()}/{str(object_key).strip()}",
+            }
+    return None
+
+
+def upload_pdf_output_to_s3(
+    local_path: str | Path,
+    *,
+    activity_key: str = "pdf",
+) -> dict[str, Any]:
+    """Upload a generated PDF/output file to the configured S3 bucket and return S3 metadata."""
+    import mimetypes
+    from app.clients.s3_client import get_default_s3_client, s3_upload
+    from app.config import logger, settings
+
+    path_obj = Path(local_path)
+    safe_name = sanitize_filename(path_obj.name) or path_obj.name
+    mime_type = mimetypes.guess_type(safe_name)[0] or "application/pdf"
+
+    try:
+        bucket = settings.s3_bucket_name.strip()
+        if not bucket:
+            raise RuntimeError("S3_BUCKET_NAME is not configured")
+
+        content = path_obj.read_bytes()
+        prefix = (settings.s3_email_attachment_prefix or "workflow").strip("/") or "workflow"
+        object_key = f"{prefix}/pdf/{activity_key}/{uuid.uuid4().hex[:8]}_{safe_name}"
+
+        s3_client = get_default_s3_client()
+        s3_upload(
+            s3_client,
+            bucket=bucket,
+            object_key=object_key,
+            content=content,
+            content_type=mime_type,
+            extra_args={
+                "Metadata": {
+                    "source": activity_key,
+                    "original-filename": safe_name,
+                }
+            },
+        )
+        s3_uri = f"s3://{bucket}/{object_key}"
+        path_obj.unlink(missing_ok=True)
+        return {
+            "bucket": bucket,
+            "object_key": object_key,
+            "s3_uri": s3_uri,
+            "file": s3_uri,
+            "filename": safe_name,
+            "size_bytes": len(content),
+        }
+    except Exception as exc:
+        logger.warning(
+            "Failed to upload PDF activity output to S3; falling back to local path",
+            activity_key=activity_key,
+            local_path=str(path_obj),
+            error=str(exc),
+        )
+        return {
+            "file": str(path_obj),
+            "filename": safe_name,
+            "s3_error": str(exc),
+        }
+
+
+

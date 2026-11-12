@@ -7,7 +7,7 @@ from typing import Any
 from pypdf import PdfReader
 
 from app.activities.base import BaseActivity, build_result
-from app.activities.pdf_activities.utils import find_upstream_pdf_file, resolve_file_path
+from app.activities.pdf_activities.utils import extract_s3_ref, find_upstream_pdf_file, resolve_file_path
 
 
 class GetPdfMetadataActivity(BaseActivity):
@@ -69,15 +69,22 @@ class GetPdfMetadataActivity(BaseActivity):
             file_stat = resolved_path.stat()
             metadata["file_size_bytes"] = file_stat.st_size
 
+            s3_ref = extract_s3_ref(file_input)
+            display_file = s3_ref["s3_uri"] if s3_ref else str(resolved_path)
+            data_out: dict[str, Any] = {
+                "status": "success",
+                "file": display_file,
+                "file_path": display_file,
+                "filename": resolved_path.name,
+                "metadata": metadata,
+            }
+            if s3_ref:
+                data_out.update(s3_ref)
+                data_out["storage_type"] = "s3"
+
             return build_result(
                 True,
-                data={
-                    "status": "success",
-                    "file": str(resolved_path),
-                    "file_path": str(resolved_path),
-                    "filename": resolved_path.name,
-                    "metadata": metadata,
-                },
+                data=data_out,
                 activity_key=self.activity_key,
             )
         except Exception as exc:

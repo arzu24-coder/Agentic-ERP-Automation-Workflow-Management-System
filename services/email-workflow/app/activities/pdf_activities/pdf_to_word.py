@@ -8,7 +8,12 @@ import docx
 from pypdf import PdfReader
 
 from app.activities.base import BaseActivity, build_result
-from app.activities.pdf_activities.utils import find_upstream_pdf_file, get_output_path, resolve_file_path
+from app.activities.pdf_activities.utils import (
+    find_upstream_pdf_file,
+    get_output_path,
+    resolve_file_path,
+    upload_pdf_output_to_s3,
+)
 
 
 class PdfToWordActivity(BaseActivity):
@@ -77,11 +82,12 @@ class PdfToWordActivity(BaseActivity):
 
             doc.save(str(dest_path))
 
+            s3_info = upload_pdf_output_to_s3(dest_path, activity_key=self.activity_key)
             return build_result(
                 True,
                 data={
                     "status": "success",
-                    "file": str(dest_path),
+                    **s3_info,
                     "pages_converted": total_pages,
                     "pages_with_text": pages_with_text,
                 },

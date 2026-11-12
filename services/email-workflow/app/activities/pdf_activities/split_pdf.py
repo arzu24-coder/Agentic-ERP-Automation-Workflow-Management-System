@@ -15,6 +15,7 @@ from app.activities.pdf_activities.utils import (
     normalize_page_indices,
     resolve_file_path,
     sanitize_error_for_log,
+    upload_pdf_output_to_s3,
 )
 from app.config import logger
 
@@ -94,7 +95,8 @@ class SplitPdfActivity(BaseActivity):
                 with open(out_path, "wb") as f_out:
                     writer.write(f_out)
 
-                output_files.append(str(out_path.resolve()))
+                s3_info = upload_pdf_output_to_s3(out_path, activity_key=self.activity_key)
+                output_files.append(s3_info["file"])
 
             return build_result(
                 True,

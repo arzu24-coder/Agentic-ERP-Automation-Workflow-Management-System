@@ -14,6 +14,7 @@ from app.activities.pdf_activities.utils import (
     normalize_page_indices,
     resolve_file_path,
     sanitize_error_for_log,
+    upload_pdf_output_to_s3,
 )
 from app.config import logger
 
@@ -173,11 +174,12 @@ class AddPagesActivity(BaseActivity):
             with open(dest_path, "wb") as f_out:
                 writer.write(f_out)
 
+            s3_info = upload_pdf_output_to_s3(dest_path, activity_key=self.activity_key)
             return build_result(
                 True,
                 data={
                     "status": "success",
-                    "file": str(dest_path),
+                    **s3_info,
                     "total_pages": len(writer.pages),
                     "added_pages_count": len(source_indices),
                 },

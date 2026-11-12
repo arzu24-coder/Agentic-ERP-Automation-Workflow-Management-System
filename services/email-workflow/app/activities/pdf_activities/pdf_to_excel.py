@@ -10,7 +10,12 @@ import pymupdf
 from openpyxl.styles import Font, PatternFill
 
 from app.activities.base import BaseActivity, build_result
-from app.activities.pdf_activities.utils import find_upstream_pdf_file, get_output_path, resolve_file_path
+from app.activities.pdf_activities.utils import (
+    find_upstream_pdf_file,
+    get_output_path,
+    resolve_file_path,
+    upload_pdf_output_to_s3,
+)
 
 
 class PdfToExcelActivity(BaseActivity):
@@ -126,11 +131,12 @@ class PdfToExcelActivity(BaseActivity):
             dest_path = get_output_path(output_filename, default_prefix="data", extension=".xlsx")
             wb.save(str(dest_path))
 
+            s3_info = upload_pdf_output_to_s3(dest_path, activity_key=self.activity_key)
             return build_result(
                 True,
                 data={
                     "status": "success",
-                    "file": str(dest_path),
+                    **s3_info,
                     "sheets_created": total_pages,
                     "tables_extracted": total_tables_found,
                 },

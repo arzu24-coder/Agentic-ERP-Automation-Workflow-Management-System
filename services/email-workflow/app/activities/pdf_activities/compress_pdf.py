@@ -19,6 +19,7 @@ from app.activities.pdf_activities.utils import (
     get_output_path,
     resolve_file_path,
     sanitize_error_for_log,
+    upload_pdf_output_to_s3,
 )
 from app.config import logger
 
@@ -345,12 +346,12 @@ class CompressPdfActivity(BaseActivity):
                 compression_percentage = 0.0
                 note = "PDF has zero size"
 
+            s3_info = upload_pdf_output_to_s3(dest_path, activity_key=self.activity_key)
             return build_result(
                 True,
                 data={
                     "status": "success",
-                    "file": str(dest_path),
-                    "filename": dest_path.name,
+                    **s3_info,
                     "compression_level": raw_compression,
                     "dpi": dpi_target,
                     "quality": quality,

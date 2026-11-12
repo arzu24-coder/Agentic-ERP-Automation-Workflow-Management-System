@@ -11,7 +11,12 @@ from reportlab.lib import colors
 from reportlab.pdfgen import canvas
 
 from app.activities.base import BaseActivity, build_result
-from app.activities.pdf_activities.utils import find_upstream_pdf_file, get_output_path, resolve_file_path
+from app.activities.pdf_activities.utils import (
+    find_upstream_pdf_file,
+    get_output_path,
+    resolve_file_path,
+    upload_pdf_output_to_s3,
+)
 
 
 class StampPdfActivity(BaseActivity):
@@ -141,11 +146,12 @@ class StampPdfActivity(BaseActivity):
             with open(dest_path, "wb") as f_out:
                 writer.write(f_out)
 
+            s3_info = upload_pdf_output_to_s3(dest_path, activity_key=self.activity_key)
             return build_result(
                 True,
                 data={
                     "status": "success",
-                    "file": str(dest_path),
+                    **s3_info,
                     "stamped_page": target_page_1indexed,
                     "stamp_text": stamp_text,
                 },

@@ -7,7 +7,13 @@ from typing import Any
 from pypdf import PdfReader, PdfWriter
 
 from app.activities.base import BaseActivity, build_result
-from app.activities.pdf_activities.utils import find_upstream_pdf_file, get_output_path, resolve_file_path
+from app.activities.pdf_activities.utils import (
+    extract_s3_ref,
+    find_upstream_pdf_file,
+    get_output_path,
+    resolve_file_path,
+    upload_pdf_output_to_s3,
+)
 
 
 class UnlockPdfActivity(BaseActivity):
@@ -51,13 +57,17 @@ class UnlockPdfActivity(BaseActivity):
             reader = PdfReader(str(resolved_path))
 
             if not reader.is_encrypted:
+                s3_ref = extract_s3_ref(file_input)
+                data_out: dict[str, Any] = {
+                    "status": "success",
+                    "file": s3_ref["s3_uri"] if s3_ref else str(resolved_path),
+                    "message": "PDF was not encrypted; returned original file",
+                }
+                if s3_ref:
+                    data_out.update(s3_ref)
                 return build_result(
                     True,
-                    data={
-                        "status": "success",
-                        "file": str(resolved_path),
-                        "message": "PDF was not encrypted; returned original file",
-                    },
+                    data=data_out,
                     activity_key=self.activity_key,
                 )
 
@@ -80,11 +90,12 @@ class UnlockPdfActivity(BaseActivity):
             with open(dest_path, "wb") as f_out:
                 writer.write(f_out)
 
+            s3_info = upload_pdf_output_to_s3(dest_path, activity_key=self.activity_key)
             return build_result(
                 True,
                 data={
                     "status": "success",
-                    "file": str(dest_path),
+                    **s3_info,
                     "is_encrypted": False,
                 },
                 activity_key=self.activity_key,
