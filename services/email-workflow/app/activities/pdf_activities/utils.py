@@ -361,16 +361,61 @@ def sanitize_error_for_log(exc: Any, max_len: int = 500) -> str:
     return msg
 
 
+def _looks_like_pdf_ref(value: str) -> bool:
+    """Return True if a string looks like a PDF path, S3 URI, or existing local file."""
+    cleaned = value.strip()
+    if not cleaned:
+        return False
+    if cleaned.startswith("s3://"):
+        return True
+    path_part = cleaned.split("?", 1)[0].split("#", 1)[0].lower()
+    if path_part.endswith(".pdf"):
+        return True
+    return Path(cleaned).is_file()
+
+
+def _extract_pdf_from_item(item: Any) -> Any:
+    """Extract a PDF/file reference from a for_each item, or return None if it is not a file item."""
+    if isinstance(item, str):
+        return item if _looks_like_pdf_ref(item) else None
+
+    if isinstance(item, dict):
+        for key in (
+            "output_pdf_path",
+            "attachment_path",
+            "file_path",
+            "storage_path",
+            "dest_path",
+            "file",
+            "s3_uri",
+        ):
+            val = item.get(key)
+            if val:
+                return val
+
+        if item.get("bucket") and (item.get("object_key") or item.get("key")):
+            return f"s3://{item['bucket']}/{item.get('object_key') or item.get('key')}"
+
+        for key in ("path", "url"):
+            val = item.get(key)
+            if isinstance(val, str) and _looks_like_pdf_ref(val):
+                return val
+
+    return None
+
+
 def find_upstream_pdf_file(payload: dict[str, Any], context: dict[str, Any]) -> Any:
     """Retrieve file from payload, or automatically inherit from upstream edge/context."""
     file_input = payload.get("file") or payload.get("file_path")
     if file_input:
         return file_input
 
-    # 1. Check currentItem from for_each loop
+    # 1. Check currentItem from for_each loop only if it actually represents a file/PDF
     current_item = context.get("currentItem") or context.get("item")
     if current_item:
-        return current_item
+        extracted = _extract_pdf_from_item(current_item)
+        if extracted:
+            return extracted
 
     # 2. Search context in reverse (most recent upstream node first)
     for node_id, node_res in reversed(list(context.items())):

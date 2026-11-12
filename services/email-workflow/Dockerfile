@@ -18,9 +18,18 @@ RUN pip install --no-cache-dir email-validator cryptography
 
 RUN pip install --no-cache-dir .
 
+# ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
+# RUN python -m playwright install --with-deps chromium 
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
-RUN python -m playwright install --with-deps chromium 
+# Install missing system dependencies
+RUN apt-get update && apt-get install -y \
+    libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Playwright and Chromium
+RUN python -m playwright install --with-deps chromium
 
 # Install virtual display server for headed Chromium
 RUN apt-get update && \
