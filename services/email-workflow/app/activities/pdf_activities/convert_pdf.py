@@ -10,7 +10,12 @@ from app.activities.base import BaseActivity, build_result
 from app.activities.pdf_activities.pdf_to_excel import PdfToExcelActivity
 from app.activities.pdf_activities.pdf_to_image import PdfToImageActivity
 from app.activities.pdf_activities.pdf_to_word import PdfToWordActivity
-from app.activities.pdf_activities.utils import find_upstream_pdf_file, get_output_path, resolve_file_path
+from app.activities.pdf_activities.utils import (
+    find_upstream_pdf_file,
+    get_output_path,
+    resolve_file_path,
+    upload_pdf_output_to_s3,
+)
 
 
 class ConvertPdfActivity(BaseActivity):
@@ -77,11 +82,12 @@ class ConvertPdfActivity(BaseActivity):
                 with open(dest_path, "w", encoding="utf-8") as f_out:
                     f_out.write("\n\n".join(text_content))
 
+                s3_info = upload_pdf_output_to_s3(dest_path, activity_key=self.activity_key)
                 return build_result(
                     True,
                     data={
                         "status": "success",
-                        "file": str(dest_path),
+                        **s3_info,
                         "target_format": "txt",
                         "pages_extracted": len(reader.pages),
                     },

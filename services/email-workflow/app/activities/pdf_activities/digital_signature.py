@@ -11,7 +11,13 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
 from app.activities.base import BaseActivity, build_result
-from app.activities.pdf_activities.utils import find_upstream_pdf_file, get_output_path, resolve_file_path
+from app.activities.pdf_activities.utils import (
+    extract_s3_ref,
+    find_upstream_pdf_file,
+    get_output_path,
+    resolve_file_path,
+    upload_pdf_output_to_s3,
+)
 
 
 class DigitalSignatureActivity(BaseActivity):
@@ -126,12 +132,15 @@ class DigitalSignatureActivity(BaseActivity):
             with open(dest_sig_path, "w", encoding="utf-8") as sf:
                 sf.write(b64_sig)
 
+            sig_s3 = upload_pdf_output_to_s3(dest_sig_path, activity_key=self.activity_key)
+            s3_ref = extract_s3_ref(file_input)
             return build_result(
                 True,
                 data={
                     "status": "success",
-                    "file": str(resolved_path),
-                    "signature_file": str(dest_sig_path),
+                    "file": s3_ref["s3_uri"] if s3_ref else str(resolved_path),
+                    "signature_file": sig_s3["file"],
+                    "s3_uri": sig_s3.get("s3_uri"),
                     "signature": b64_sig,
                     "algorithm": algo,
                     "document_hash": document_hash,

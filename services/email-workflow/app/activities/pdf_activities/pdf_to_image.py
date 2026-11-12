@@ -12,6 +12,7 @@ from app.activities.pdf_activities.utils import (
     find_upstream_pdf_file,
     normalize_page_indices,
     resolve_file_path,
+    upload_pdf_output_to_s3,
 )
 
 
@@ -98,7 +99,8 @@ class PdfToImageActivity(BaseActivity):
                 page_num = idx + 1
                 out_path = DOWNLOADS_DIR / f"{stem}_page_{page_num}.{img_format}"
                 pix.save(str(out_path))
-                output_files.append(str(out_path.resolve()))
+                s3_info = upload_pdf_output_to_s3(out_path, activity_key=self.activity_key)
+                output_files.append(s3_info["file"])
 
             doc.close()
 
