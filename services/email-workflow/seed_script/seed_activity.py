@@ -5865,6 +5865,152 @@ SET_VARIABLE_ACTIVITY = {
 }
 
 
+INCREMENT_VARIABLE_ACTIVITY = {
+    "activity_key": "increment_variable",
+    "activity_name": "Increment Variable",
+    "category": "variable",
+    "description": "Increments the numeric value of an existing workflow variable",
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "x-label": "Variable Name",
+                "x-widget": "text",
+                "x-placeholder": "Enter variable name",
+                "description": "Name of the existing numeric variable.",
+            },
+            "amount": {
+                "type": "number",
+                "default": 1,
+                "minimum": 0,
+                "exclusiveMinimum": True,
+                "x-label": "Increment Amount",
+                "x-widget": "number",
+                "description": "Amount to add. Defaults to 1.",
+            },
+        },
+        "required": ["name"],
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "x-label": "Variable Name",
+            },
+            "old_value": {
+                "type": "number",
+                "x-label": "Previous Value",
+            },
+            "increment_by": {
+                "type": "number",
+                "x-label": "Increment Amount",
+            },
+            "value": {
+                "type": "number",
+                "x-label": "Updated Value",
+            },
+            "status": {
+                "type": "string",
+                "enum": ["UPDATED"],
+                "x-label": "Status",
+            },
+        },
+        "required": [
+            "name",
+            "old_value",
+            "increment_by",
+            "value",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+
+DECREMENT_VARIABLE_ACTIVITY = {
+    "activity_key": "decrement_variable",
+    "activity_name": "Decrement Variable",
+    "category": "variable",
+    "description": "Decrements the numeric value of an existing workflow variable",
+    "version": "1.0",
+    "executor_type": "temporal",
+
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "x-label": "Variable Name",
+                "x-widget": "text",
+                "x-placeholder": "Enter variable name",
+                "description": "Name of the existing numeric variable.",
+            },
+            "amount": {
+                "type": "number",
+                "default": 1,
+                "minimum": 0,
+                "exclusiveMinimum": True,
+                "x-label": "Decrement Amount",
+                "x-widget": "number",
+                "description": "Amount to subtract. Defaults to 1.",
+            },
+        },
+        "required": ["name"],
+        "additionalProperties": False,
+    },
+
+    "output_schema": {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "x-label": "Variable Name",
+            },
+            "old_value": {
+                "type": "number",
+                "x-label": "Previous Value",
+            },
+            "decrement_by": {
+                "type": "number",
+                "x-label": "Decrement Amount",
+            },
+            "value": {
+                "type": "number",
+                "x-label": "Updated Value",
+            },
+            "status": {
+                "type": "string",
+                "enum": ["UPDATED"],
+                "x-label": "Status",
+            },
+        },
+        "required": [
+            "name",
+            "old_value",
+            "decrement_by",
+            "value",
+            "status",
+        ],
+    },
+
+    "config_schema": None,
+    "is_active": True,
+    "created_by": None,
+}
+
+
+
+
 
 # ---------------------------------------------------------------------------
 # Database Activities
@@ -6296,6 +6442,8 @@ ACTIVITIES = [
     DECLARED_VARIABLE_ACTIVITY,
     GET_VARIABLE_ACTIVITY,
     SET_VARIABLE_ACTIVITY,
+    INCREMENT_VARIABLE_ACTIVITY,
+    DECREMENT_VARIABLE_ACTIVITY,
 
     # Database Activities
     DB_CONNECTION_ACTIVITY,
