@@ -360,6 +360,28 @@ class DynamicWorkflow:
 
             variables[name] = data.get("value")
 
+        if activity_key == "increment_variable":
+            name = data.get("name")
+
+            if not isinstance(name, str) or not name.strip():
+                return
+
+            if "value" not in data:
+                return
+
+            variables[name] = data["value"]
+
+        if activity_key == "decrement_variable":
+            name = data.get("name")
+
+            if not isinstance(name, str) or not name.strip():
+                return
+
+            if "value" not in data:
+                return
+
+            variables[name] = data["value"]
+
 
     def _extract_node_payload(
         self,
