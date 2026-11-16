@@ -141,9 +141,24 @@ class DynamicWorkflow:
         payload: dict[str, Any],
     ) -> dict[str, Any]:
 
-        execution_id = payload["execution_id"]
+        execution_id = payload.get("execution_id")
         workflow_id = payload.get("workflow_id")
         workflow_definition = payload["workflow_definition"]
+
+        if not execution_id:
+            execution_id = await workflow.execute_activity(
+                "init_scheduled_execution",
+                {
+                    "workflow_id": workflow_id,
+                    "workflow_version": payload.get("workflow_version", 1),
+                    "workflow_definition": workflow_definition,
+                    "input_data": payload.get("input_data") or {},
+                    "schedule_id": payload.get("schedule_id"),
+                    "temporal_workflow_id": workflow.info().workflow_id,
+                    "temporal_run_id": workflow.info().run_id,
+                },
+                schedule_to_close_timeout=timedelta(seconds=30),
+            )
 
         nodes = {
             node["id"]: node
@@ -1155,10 +1170,20 @@ class DynamicWorkflow:
                     context,
                     strict=False,
                 )
-                if isinstance(items_val, str) and "." in items_val and not items_val.startswith("{"):
-                    auto_val = resolve_value(f"{{{{{items_val}}}}}", context, strict=False)
-                    if isinstance(auto_val, (list, tuple)):
-                        items_val = auto_val
+                if isinstance(items_val, str):
+                    stripped_items = items_val.strip()
+                    if stripped_items.startswith("["):
+                        try:
+                            import json as _json
+                            parsed_items = _json.loads(stripped_items)
+                            if isinstance(parsed_items, list):
+                                items_val = parsed_items
+                        except Exception:
+                            pass
+                    elif "." in stripped_items and not stripped_items.startswith("{"):
+                        auto_val = resolve_value(f"{{{{{stripped_items}}}}}", context, strict=False)
+                        if isinstance(auto_val, (list, tuple)):
+                            items_val = auto_val
 
                 if not isinstance(items_val, (list, tuple)):
                     items_val = [items_val] if items_val is not None else []

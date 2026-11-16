@@ -14,7 +14,7 @@ from typing import Any
 from docforensic_common.db.base import Base
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 
 JSONType = JSON().with_variant(JSONB(), "postgresql")
@@ -29,6 +29,9 @@ class WorkflowExecution(Base):
     execution_key: Mapped[str] = mapped_column(String(100), nullable=False, unique=True, index=True)
     workflow_id: Mapped[int] = mapped_column(ForeignKey("phase3_workflows.id"), nullable=False, index=True)
     workflow_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    schedule_id: Mapped[int | None] = mapped_column(
+        ForeignKey("workflow_schedules.id", ondelete="SET NULL"), nullable=True, index=True
+    )
 
     temporal_workflow_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     temporal_run_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -45,6 +48,8 @@ class WorkflowExecution(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+    schedule = relationship("WorkflowSchedule", back_populates="executions", lazy="selectin")
 
 
 class ActivityExecution(Base):

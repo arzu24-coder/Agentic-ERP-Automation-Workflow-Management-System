@@ -2937,7 +2937,6 @@ CREATE_PDF_ACTIVITY = {
             "title": {"type": "string", "x-label": "Document Title", "x-widget": "text"},
             "content": {"type": "string", "x-label": "Body Content", "x-widget": "textarea"},
             "page_size": {"type": "string", "enum": ["A4", "LETTER"], "x-label": "Page Size", "x-widget": "select"},
-            "author": {"type": "string", "x-label": "Author", "x-widget": "text"},
             "output_filename": {"type": "string", "x-label": "Output Filename", "x-widget": "text"},
         },
         "required": [],

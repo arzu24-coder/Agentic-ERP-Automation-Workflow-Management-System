@@ -17,6 +17,7 @@ from temporalio.worker import Worker
 from app.config import logger, settings
 from app.temporal.activities import (
     execute_activity,
+    init_scheduled_execution,
     mark_execution_finished,
     mark_execution_started,
     record_control_flow_node,
@@ -33,6 +34,7 @@ async def main() -> None:
         workflows=[DynamicWorkflow],
         activities=[
             execute_activity,
+            init_scheduled_execution,
             mark_execution_started,
             mark_execution_finished,
             record_control_flow_node,

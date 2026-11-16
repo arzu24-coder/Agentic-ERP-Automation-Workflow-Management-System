@@ -21,6 +21,7 @@ from app.routes.email import router as email_router
 from app.routes.email_receive import router as email_receive_router
 from app.routes.execution import router as execution_router
 from app.routes.s3 import router as s3_router
+from app.routes.schedule import router as schedule_router
 from app.routes.workflow import router as workflow_router
 
 
@@ -71,6 +72,7 @@ app.include_router(email_receive_router, prefix="/email/receive")
 app.include_router(s3_router, prefix="/s3")
 app.include_router(workflow_router, prefix="/workflows")
 app.include_router(execution_router, prefix="/executions")
+app.include_router(schedule_router, prefix="/api/schedules")
 
 # ── Prometheus metrics ────────────────────────────────────────────────────
 Instrumentator(

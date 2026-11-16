@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import datetime as dt
 from typing import Any
+import uuid
 
+from sqlalchemy import select
 from temporalio import activity
 
 from app.config import logger
@@ -13,7 +15,9 @@ from app.models.execution import (
     ActivityExecution,
     WorkflowExecution,
 )
+from app.models.workflow_schedule import WorkflowSchedule
 from app.services.events import publish_execution_event
+from app.services.notification_service import send_schedule_notification
 from app.services.registry import (
     get_activity,
     is_registered,
@@ -164,6 +168,59 @@ def _inject_browser_session(
         resolved_input,
         resolved_config,
     )
+
+
+@activity.defn(name="init_scheduled_execution")
+async def init_scheduled_execution(
+    payload: dict[str, Any],
+) -> int:
+    """Create a WorkflowExecution row for an automated Temporal scheduled run.
+
+    Enables per-node execution logging, status tracking, and live SSE event
+    streaming for scheduled workflows, exactly matching manual runs.
+    """
+    workflow_id = payload.get("workflow_id")
+    workflow_version = payload.get("workflow_version")
+    workflow_definition = payload.get("workflow_definition") or {}
+    schedule_id = payload.get("schedule_id")
+    temporal_wf_id = payload.get("temporal_workflow_id")
+    temporal_run_id = payload.get("temporal_run_id")
+
+    execution_key = f"exec_sched_{uuid.uuid4().hex[:12]}"
+
+    async with SessionLocal() as db:
+        execution = WorkflowExecution(
+            execution_key=execution_key,
+            workflow_id=workflow_id,
+            workflow_version=workflow_version,
+            schedule_id=schedule_id,
+            temporal_workflow_id=temporal_wf_id,
+            temporal_run_id=temporal_run_id,
+            status="PENDING",
+            input_data=payload.get("input_data") or workflow_definition,
+        )
+        db.add(execution)
+
+        # Update WorkflowSchedule.last_execution_at if schedule_id is provided
+        if schedule_id:
+            sched_result = await db.execute(
+                select(WorkflowSchedule).where(WorkflowSchedule.id == schedule_id)
+            )
+            sched = sched_result.scalar_one_or_none()
+            if sched is not None:
+                sched.last_execution_at = dt.datetime.now(dt.timezone.utc)
+
+        await db.commit()
+        await db.refresh(execution)
+
+        logger.info(
+            "[SCHEDULER] Initialized scheduled workflow execution record",
+            execution_id=execution.id,
+            execution_key=execution_key,
+            workflow_id=workflow_id,
+            schedule_id=schedule_id,
+        )
+        return execution.id
 
 
 @activity.defn(
@@ -328,6 +385,24 @@ async def mark_execution_finished(
                     "completed_at": execution.completed_at,
                 },
             )
+
+            # Optional notification dispatch if triggered from a schedule
+            if execution.schedule_id:
+                try:
+                    sched_res = await db.execute(
+                        select(WorkflowSchedule).where(WorkflowSchedule.id == execution.schedule_id)
+                    )
+                    sched = sched_res.scalar_one_or_none()
+                    if sched is not None:
+                        await send_schedule_notification(
+                            schedule=sched,
+                            execution_status=execution.status,
+                            execution_key=execution.execution_key,
+                            error_message=execution.error,
+                            output_data=execution.output_data,
+                        )
+                except Exception as notif_err:
+                    logger.error("[NOTIFICATION] Error dispatching schedule notification: %s", notif_err)
 
     if payload["status"] == "COMPLETED":
 
