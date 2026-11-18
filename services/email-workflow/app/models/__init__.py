@@ -11,6 +11,7 @@ from app.models.project import Project
 from app.models.s3 import S3Connection
 from app.models.workflow import Workflow
 from app.models.workflow_schedule import WorkflowSchedule
+from app.models.users import User
 
 __all__ = [
     "Base",
@@ -24,4 +25,5 @@ __all__ = [
     "ActivityExecution",
     "OutlookEmailAttachment",
     "WorkflowSchedule",
+    "User"
 ]
