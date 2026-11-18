@@ -1,9 +1,8 @@
-"""create users table
+"""005_create_users_table
 
 Revision ID: cdc3d6ec18e4
 Revises: e5f6a7b8c9d0
 Create Date: 2026-11-17 11:52:22.777316
-
 """
 from typing import Sequence, Union
 
@@ -13,10 +12,9 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = 'cdc3d6ec18e4'
-down_revision: Union[str, Sequence[str], None] = 'e5f6a7b8c9d0'
+down_revision: Union[str, None] = 'e5f6a7b8c9d0'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
-
 
 
 def upgrade() -> None:

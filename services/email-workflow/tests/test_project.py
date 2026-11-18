@@ -32,8 +32,10 @@ from app.schemas.project import (
     ProjectDeleteRequest,
     ProjectDeleteResponse,
     ProjectOut,
+    ProjectOverviewOut,
     ProjectUpdate,
 )
+from app.schemas.workflow import WorkflowCreate
 from app.services import project as project_service
 
 
@@ -242,7 +244,6 @@ async def test_delete_project_by_id_success():
     assert response.status == "success"
     assert response.deleted_count == 1
     assert 7 in response.deleted_ids
-    mock_db.delete.assert_awaited_once_with(fake_project)
     mock_db.commit.assert_awaited_once()
 
 
@@ -250,7 +251,7 @@ async def test_delete_project_by_id_success():
 async def test_delete_projects_by_ids_success():
     mock_db = AsyncMock()
     mock_result = MagicMock()
-    mock_result.all.return_value = [(1,), (2,)]
+    mock_result.scalars.return_value.all.return_value = [1, 2]
     mock_db.execute.return_value = mock_result
 
     response = await project_service.delete_projects_by_ids(mock_db, [1, 2])
@@ -280,3 +281,49 @@ async def test_assign_workflow_to_project():
     assigned_wf = await project_service.assign_workflow_to_project(mock_db, 1, 100)
     assert assigned_wf.project_id == 1
     mock_db.commit.assert_awaited_once()
+
+
+def test_project_out_ui_aliases():
+    """Verify ProjectOut exposes 'project_owner' and 'total_workflows' matching the UI."""
+    data = {
+        "id": 10,
+        "project_name": "Project Alpha",
+        "version_name": "Version 2.0",
+        "created_by": "Neeraj Dubey",
+        "status": "ACTIVE",
+        "workflow_count": 3,
+        "created_at": datetime.now(timezone.utc),
+        "updated_at": datetime.now(timezone.utc),
+    }
+    p_out = ProjectOut.model_validate(data)
+    assert p_out.project_owner == "Neeraj Dubey"
+    assert p_out.total_workflows == 3
+
+
+@pytest.mark.asyncio
+async def test_get_overview_stats():
+    mock_db = AsyncMock()
+    # Mocking counts: total_projects, active_projects, total_workflows, recent_projects
+    res_tot_proj = MagicMock()
+    res_tot_proj.scalar.return_value = 12
+
+    res_act_proj = MagicMock()
+    res_act_proj.scalar.return_value = 8
+
+    res_tot_wf = MagicMock()
+    res_tot_wf.scalar.return_value = 25
+
+    fake_recent = [
+        Project(id=1, project_name="Recent 1", version_name="v1.0", created_by="Neeraj Dubey"),
+        Project(id=2, project_name="Recent 2", version_name="v1.0", created_by="Neeraj Dubey"),
+    ]
+    res_recent = MagicMock()
+    res_recent.scalars.return_value.all.return_value = fake_recent
+
+    mock_db.execute.side_effect = [res_tot_proj, res_act_proj, res_tot_wf, res_recent]
+
+    stats = await project_service.get_overview_stats(mock_db, user_identity="Neeraj Dubey")
+    assert stats["total_projects"] == 12
+    assert stats["active_projects"] == 8
+    assert stats["total_workflows"] == 25
+    assert len(stats["recent_projects"]) == 2

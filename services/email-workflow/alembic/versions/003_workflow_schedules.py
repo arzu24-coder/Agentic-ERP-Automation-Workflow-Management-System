@@ -51,4 +51,3 @@ def downgrade() -> None:
     op.drop_index(op.f('ix_workflow_schedules_workflow_id'), table_name='workflow_schedules')
     op.drop_index(op.f('ix_workflow_schedules_id'), table_name='workflow_schedules')
     op.drop_table('workflow_schedules')
-

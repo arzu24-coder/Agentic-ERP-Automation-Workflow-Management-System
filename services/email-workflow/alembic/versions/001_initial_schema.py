@@ -1,7 +1,7 @@
 """001_initial_schema
 
 Revision ID: bba8976d106d
-Revises: 
+Revises: None
 Create Date: 2026-09-10 12:54:02.068235
 """
 from typing import Sequence, Union
