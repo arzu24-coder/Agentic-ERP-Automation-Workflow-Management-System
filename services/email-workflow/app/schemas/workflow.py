@@ -19,6 +19,7 @@ class WorkflowCreate(BaseModel):
     workflow_json: dict[str, Any]
     status: str = "DRAFT"
     created_by: str | None = None
+    project_id: int | None = None
 
     @field_validator("workflow_json", mode="before")
     @classmethod
@@ -39,6 +40,7 @@ class WorkflowUpdate(BaseModel):
     workflow_json: dict[str, Any] | None = None
     status: str | None = None
     updated_by: str | None = None
+    project_id: int | None = None
 
     @field_validator("workflow_json", mode="before")
     @classmethod
@@ -57,6 +59,7 @@ class WorkflowOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    project_id: int | None = None
     workflow_name: str
     description: str | None = None
     workflow_json: dict[str, Any]

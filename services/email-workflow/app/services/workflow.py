@@ -18,6 +18,7 @@ from docforensic_common.exceptions.http import (
 
 from app.config import logger, settings
 from app.models.execution import ActivityExecution, WorkflowExecution
+from app.models.project import Project
 from app.models.workflow import Workflow
 from app.schemas.execution import RunWorkflowResponse
 from app.schemas.workflow import (
@@ -132,6 +133,17 @@ async def create_workflow(
             workflow_json=workflow.workflow_json,
         )
 
+        # Validate project exists if project_id is provided
+        if workflow.project_id is not None:
+            proj_res = await db.execute(
+                select(Project.id).where(Project.id == workflow.project_id)
+            )
+            if not proj_res.scalar_one_or_none():
+                raise NotFoundException(
+                    message="Project not found",
+                    detail=f"Project with ID '{workflow.project_id}' was not found.",
+                )
+
         # Create workflow object.
         new_workflow = Workflow(
             workflow_name=workflow.workflow_name,
@@ -140,6 +152,7 @@ async def create_workflow(
             status=workflow.status,
             version=1,
             created_by=workflow.created_by,
+            project_id=workflow.project_id,
         )
 
         db.add(new_workflow)
@@ -238,6 +251,17 @@ async def update_workflow(
                 workflow_json=update_data["workflow_json"],
             )
             update_data["workflow_json"] = cleaned_json
+
+        # If project_id is being updated, ensure target project exists
+        if "project_id" in update_data and update_data["project_id"] is not None:
+            proj_res = await db.execute(
+                select(Project.id).where(Project.id == update_data["project_id"])
+            )
+            if not proj_res.scalar_one_or_none():
+                raise NotFoundException(
+                    message="Project not found",
+                    detail=f"Project with ID '{update_data['project_id']}' was not found.",
+                )
 
         for field, value in update_data.items():
             setattr(existing_workflow, field, value)

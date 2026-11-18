@@ -54,13 +54,14 @@ def to_schedule_out(sched: WorkflowSchedule) -> ScheduleOut:
         )
 
     now_utc = datetime.now(timezone.utc)
+    fallback_date = sched.created_at.date() if sched.created_at else now_utc.date()
     return ScheduleOut(
         id=sched.id or 0,
         schedule_name=sched.schedule_name,
         workflow_id=sched.workflow_id,
         workflow_version=sched.workflow_version or 1,
-        schedule_type=sched.schedule_type,
-        start_date=sched.start_date,
+        schedule_type=sched.schedule_type or "ONCE",
+        start_date=sched.start_date or fallback_date,
         end_date=sched.end_date,
         no_end_date=sched.no_end_date if sched.no_end_date is not None else False,
         selected_days=sched.selected_days,
