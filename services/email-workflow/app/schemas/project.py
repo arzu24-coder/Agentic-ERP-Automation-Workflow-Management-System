@@ -116,7 +116,6 @@ class ProjectOut(BaseModel):
     created_by: str | None = None
     project_owner: str | None = None
     updated_by: str | None = None
-    workflow_count: int = 0
     total_workflows: int = 0
     created_at: datetime
     updated_at: datetime
@@ -126,7 +125,7 @@ class ProjectOut(BaseModel):
     def populate_computed_aliases(cls, data: Any) -> Any:
         if hasattr(data, "__dict__"):
             c_by = getattr(data, "created_by", None)
-            w_count = getattr(data, "workflow_count", 0)
+            w_count = getattr(data, "total_workflows", getattr(data, "workflow_count", 0))
             return {
                 "id": data.id,
                 "user_id": getattr(data, "user_id", None),
@@ -138,8 +137,7 @@ class ProjectOut(BaseModel):
                 "created_by": c_by,
                 "project_owner": getattr(data, "project_owner", c_by),
                 "updated_by": getattr(data, "updated_by", None),
-                "workflow_count": w_count,
-                "total_workflows": getattr(data, "total_workflows", w_count),
+                "total_workflows": w_count,
                 "created_at": data.created_at,
                 "updated_at": data.updated_at,
             }
