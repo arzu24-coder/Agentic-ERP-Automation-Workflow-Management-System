@@ -149,6 +149,13 @@ class ProjectOut(BaseModel):
         return data
 
 
+class ProjectListResponse(BaseModel):
+    """Paginated project list with the total count of matching projects."""
+
+    count: int = Field(..., description="Total number of projects matching the filters (ignores skip/limit)")
+    items: list[ProjectOut] = Field(default_factory=list)
+
+
 class ProjectOverviewOut(BaseModel):
     """Overview statistics and recent projects for the Dashboard."""
 
