@@ -159,19 +159,35 @@ class ProjectOverviewOut(BaseModel):
 
 
 class ProjectDeleteRequest(BaseModel):
-    """Input schema for deleting one or multiple projects."""
+    """Input schema for deleting one or multiple projects via JSON request body."""
 
-    ids: list[int] = Field(default_factory=list, description="List of project IDs to delete")
+    model_config = ConfigDict(
+        extra="allow",
+        json_schema_extra={
+            "example": {
+                "ids": [1]
+            }
+        },
+    )
+
+    ids: list[int] = Field(default_factory=list, description="List of project IDs to delete (e.g. [1] or [1, 2])")
+    id: int | None = Field(default=None, description="Single project ID to delete (optional shortcut, e.g. 1)")
 
     @model_validator(mode="before")
     @classmethod
     def handle_single_or_multi_id(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            # Accept single 'id' e.g. {"id": 1}
-            if "id" in data and "ids" not in data:
-                data["ids"] = [data["id"]]
-            elif "ids" in data and isinstance(data["ids"], int):
-                data["ids"] = [data["ids"]]
+            single_id = data.get("id")
+            multi_ids = data.get("ids") or []
+            if isinstance(multi_ids, int):
+                multi_ids = [multi_ids]
+            elif not isinstance(multi_ids, list):
+                multi_ids = list(multi_ids)
+
+            if single_id is not None and isinstance(single_id, int) and single_id not in multi_ids:
+                multi_ids.append(single_id)
+
+            data["ids"] = multi_ids
         elif isinstance(data, (list, tuple)):
             data = {"ids": list(data)}
         elif isinstance(data, int):
@@ -181,11 +197,10 @@ class ProjectDeleteRequest(BaseModel):
     @field_validator("ids")
     @classmethod
     def validate_ids(cls, ids: list[int]) -> list[int]:
-        if not ids:
-            raise ValueError("At least one project ID must be provided")
-        if any(i <= 0 for i in ids):
-            raise ValueError("IDs must be positive integers")
-        return list(dict.fromkeys(ids))
+        cleaned = [i for i in ids if isinstance(i, int) and i > 0]
+        if not cleaned:
+            raise ValueError("Please provide at least one valid project ID (e.g. {'ids': [1]} or {'id': 1})")
+        return list(dict.fromkeys(cleaned))
 
 
 class ProjectDeleteResponse(BaseModel):

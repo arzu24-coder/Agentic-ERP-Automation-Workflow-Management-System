@@ -7,7 +7,6 @@ Minimal, clean API surface for projects:
 - PUT /projects/{id} (Update project)
 - DELETE /projects (Unified single and batch delete)
 - GET /projects/{id}/workflows (Workflows in this project)
-- POST /projects/{id}/workflows (Add workflow in this project)
 """
 
 from __future__ import annotations
@@ -20,6 +19,15 @@ from docforensic_common.exceptions.http import BadRequestException
 from app.db.session import get_db
 from app.models.project import Project
 from app.models.workflow import Workflow
+from app.schemas.agentic_workflow import (
+    AgenticWorkflowAddRequest,
+    AgenticWorkflowOut,
+    AvailablePublishedWorkflowItem,
+    MainWorkflowPublishRequest,
+    MainWorkflowSaveRequest,
+    PublishedWorkflowListItem,
+    PublishedWorkflowOut,
+)
 from app.schemas.project import (
     ProjectCreate,
     ProjectDeleteRequest,
@@ -27,7 +35,8 @@ from app.schemas.project import (
     ProjectOut,
     ProjectUpdate,
 )
-from app.schemas.workflow import WorkflowCreate, WorkflowOut
+from app.schemas.workflow import WorkflowOut
+from app.services import agentic_workflow as agentic_service
 from app.services import project as project_service
 
 router = APIRouter(tags=["Projects"])
@@ -223,45 +232,43 @@ async def patch_project(
     include_in_schema=False,
 )
 async def delete_projects(
-    payload: ProjectDeleteRequest | None = None,
-    id: int | None = Query(default=None, description="Single project ID to delete"),
-    ids: list[int] | None = Query(default=None, description="List of project IDs to delete"),
+    payload: ProjectDeleteRequest,
     db: AsyncSession = Depends(get_db),
 ) -> ProjectDeleteResponse:
-    """Delete a single project or multiple projects in one unified endpoint.
+    """Delete a single project or multiple projects via JSON request body.
 
-    Accepts:
-    - Body: `{"id": 1}` or `{"ids": [1]}` or `{"ids": [1, 2, 3]}`
-    - Query: `?id=1` or `?ids=1&ids=2`
+    Example Request Body:
+    ```json
+    {
+      "ids": [1]
+    }
+    ```
+    or
+    ```json
+    {
+      "ids": [1, 2, 3]
+    }
+    ```
+    or
+    ```json
+    {
+      "id": 1
+    }
+    ```
     """
-    target_ids: list[int] = []
-    if payload and payload.ids:
-        target_ids.extend(payload.ids)
-    if ids:
-        target_ids.extend(ids)
-    if id:
-        target_ids.append(id)
-
-    unique_ids = list(dict.fromkeys([i for i in target_ids if i > 0]))
-    if not unique_ids:
-        raise BadRequestException(
-            message="No project IDs provided",
-            detail="Please provide at least one project ID to delete (e.g. {'ids': [1]}).",
-        )
-
-    return await project_service.delete_projects_by_ids(db, unique_ids)
+    return await project_service.delete_projects_by_ids(db, payload.ids)
 
 
 @router.delete(
     "/{project_id}",
     response_model=ProjectDeleteResponse,
-    include_in_schema=False,
+    summary="Delete a single project by ID",
 )
 async def delete_project(
     project_id: int,
     db: AsyncSession = Depends(get_db),
 ) -> ProjectDeleteResponse:
-    """Delete a single project by ID (URL path shortcut)."""
+    """Delete a single project workspace by its ID in the URL path (e.g. DELETE /projects/1)."""
     return await project_service.delete_project_by_id(db, project_id)
 
 
@@ -278,34 +285,122 @@ async def get_project_workflows(
     return await project_service.list_project_workflows(db, project_id)
 
 
+
+
+# ── Phase 1: Project Manager Flow (Add Workflow Modal) ────────────────────────
+
+
 @router.post(
-    "/{project_id}/workflows",
-    response_model=WorkflowOut,
+    "/{project_id}/agentic-workflows",
+    response_model=AgenticWorkflowOut,
     status_code=status.HTTP_201_CREATED,
-    summary="Create a new workflow inside this project (+ Add Workflow)",
+    summary="Add Workflow and Assign to Team Member (Phase 1)",
 )
-async def create_workflow_in_project(
+async def add_agentic_workflow(
     project_id: int,
-    payload: WorkflowCreate,
+    payload: AgenticWorkflowAddRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-) -> Workflow:
-    """Create a brand new workflow directly organized under this project workspace."""
+) -> AgenticWorkflow:
+    """Create a new workflow under a project and assign it to an existing user (Phase 1).
+
+    Accepts exactly two required fields:
+    1. workflow_name
+    2. assigned_to (from existing Users table)
+    """
     auth_user_id, auth_user_name = extract_user_identity(request)
-    if not payload.created_by:
-        payload.created_by = auth_user_name or (f"User #{auth_user_id}" if auth_user_id else "Anonymous User")
-    return await project_service.create_project_workflow(db, project_id, payload)
+    creator = auth_user_name or (f"User #{auth_user_id}" if auth_user_id else None)
+    return await agentic_service.create_agentic_workflow(
+        db=db,
+        project_id=project_id,
+        payload=payload,
+        creator_name=creator,
+    )
 
 
-@router.post(
-    "/{project_id}/workflows/{workflow_id}",
-    response_model=WorkflowOut,
-    summary="Assign existing workflow to project",
+# ── Phase 5: Project Manager Published Workflows View ─────────────────────────
+
+
+@router.get(
+    "/{project_id}/published-workflows",
+    response_model=list[PublishedWorkflowListItem],
+    summary="List published workflows in project (Phase 5)",
 )
-async def assign_workflow_to_project(
+async def get_project_published_workflows(
+    project_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> list[PublishedWorkflowListItem]:
+    """Retrieve only workflows that have at least one published version.
+
+    Draft-only workflows are strictly excluded from this view!
+    """
+    return await agentic_service.list_published_workflows_for_pm(db, project_id)
+
+
+@router.get(
+    "/{project_id}/published-workflows/{workflow_id}",
+    response_model=PublishedWorkflowOut,
+    summary="View exact published workflow configuration (Phase 5)",
+)
+async def get_project_published_workflow(
     project_id: int,
     workflow_id: int,
     db: AsyncSession = Depends(get_db),
-) -> Workflow:
-    """Assign an existing workflow to this project workspace."""
-    return await project_service.assign_workflow_to_project(db, project_id, workflow_id)
+):
+    """Retrieve the exact immutable published snapshot of a workflow.
+
+    Never exposes unpublished working draft changes to the Project Manager.
+    """
+    return await agentic_service.get_published_workflow_snapshot_for_pm(db, project_id, workflow_id)
+
+
+# ── Phase 6 & 7: Main Workflow Creation & Publishing ──────────────────────────
+
+
+@router.get(
+    "/{project_id}/available-published-workflows",
+    response_model=list[AvailablePublishedWorkflowItem],
+    summary="List published workflows selectable for Main Workflow (Phase 6)",
+)
+async def get_available_published_workflows(
+    project_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> list[AvailablePublishedWorkflowItem]:
+    """Return all published workflows and their versions selectable for the Main Workflow canvas."""
+    return await agentic_service.list_available_published_for_main_wf(db, project_id)
+
+
+@router.post(
+    "/{project_id}/main-workflow",
+    response_model=PublishedWorkflowOut,
+    status_code=status.HTTP_200_OK,
+    summary="Save Main Workflow canvas draft (Phase 6)",
+)
+async def save_project_main_workflow(
+    project_id: int,
+    payload: MainWorkflowSaveRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Save or update the Project Manager's Main Workflow draft."""
+    auth_user_id, auth_user_name = extract_user_identity(request)
+    creator = auth_user_name or (f"User #{auth_user_id}" if auth_user_id else None)
+    return await agentic_service.save_main_workflow(db, project_id, payload, creator_name=creator)
+
+
+@router.post(
+    "/{project_id}/main-workflow/publish",
+    response_model=PublishedWorkflowOut,
+    summary="Publish final Main Workflow (Phase 7)",
+)
+async def publish_project_main_workflow(
+    project_id: int,
+    payload: MainWorkflowPublishRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Validate and publish the Project Manager's Main Workflow, marking the project published."""
+    auth_user_id, auth_user_name = extract_user_identity(request)
+    publisher = auth_user_name or (f"User #{auth_user_id}" if auth_user_id else None)
+    return await agentic_service.publish_main_workflow(db, project_id, payload, publisher_name=publisher)
+

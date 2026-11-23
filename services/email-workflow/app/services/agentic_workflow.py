@@ -1,0 +1,862 @@
+"""Business logic for Agentic Workflows and Published Workflows.
+
+Implements all 8 phases:
+- Phase 1: Project Manager Setup (Add workflow with workflow_name & assigned_to)
+- Phase 2: Team Member Draft Editing & Assignment Isolation
+- Phase 3: Draft Visibility vs Immutable Published Snapshots
+- Phase 4: Git-like Semantic Versioning (v1.0.0, v1.0.1, v1.1.0, v2.0.0, restore)
+- Phase 5: PM Published Workflows View (drafts strictly excluded)
+- Phase 6: Main Workflow Creation (connecting published sub-workflows)
+- Phase 7: Final Project Main Workflow Publishing
+- Phase 8: Permissions & Security
+"""
+
+from __future__ import annotations
+
+import copy
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import HTTPException, status
+from sqlalchemy import delete as sql_delete, desc, func, select
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from docforensic_common.exceptions.http import (
+    BadRequestException,
+    ConflictException,
+    InternalServerErrorException,
+    NotFoundException,
+)
+
+from app.config import logger
+from app.models.agentic_workflow import AgenticWorkflow
+from app.models.project import Project
+from app.models.published_workflow import PublishedWorkflow
+from app.models.users import User
+from app.schemas.agentic_workflow import (
+    AgenticWorkflowAddRequest,
+    AgenticWorkflowUpdate,
+    AssignedUserSummary,
+    AvailablePublishedWorkflowItem,
+    DraftSaveRequest,
+    MainWorkflowPublishRequest,
+    MainWorkflowSaveRequest,
+    PublishedWorkflowListItem,
+    WorkflowPublishRequest,
+)
+from app.services.graph import WorkflowValidationError, validate_workflow_definition
+from app.services.project import get_project_by_id
+from app.services.registry import registered_types
+
+DEFAULT_INITIAL_CANVAS: dict[str, Any] = {
+    "nodes": [
+        {
+            "id": "start_1",
+            "type": "start",
+            "position": {"x": 250, "y": 100},
+            "data": {"label": "Start"},
+        }
+    ],
+    "edges": [],
+}
+
+
+def calculate_next_semantic_version(
+    current_version: str | None,
+    bump_type: str = "patch",
+    custom_version: str | None = None,
+) -> str:
+    """Calculate next semantic version number (e.g. v1.0.0 -> v1.0.1)."""
+    if custom_version:
+        v = custom_version.strip()
+        return v if v.startswith("v") else f"v{v}"
+
+    if not current_version:
+        return "v1.0.0"
+
+    clean = str(current_version).strip().lstrip("v")
+    parts = clean.split(".")
+    try:
+        major = int(parts[0]) if len(parts) > 0 else 1
+        minor = int(parts[1]) if len(parts) > 1 else 0
+        patch = int(parts[2]) if len(parts) > 2 else 0
+    except ValueError:
+        return "v1.0.0"
+
+    if bump_type == "major":
+        return f"v{major + 1}.0.0"
+    elif bump_type == "minor":
+        return f"v{major}.{minor + 1}.0"
+    else:  # patch
+        return f"v{major}.{minor}.{patch + 1}"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase 1: Project Manager Flow (Add Workflow)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+async def create_agentic_workflow(
+    db: AsyncSession,
+    project_id: int,
+    payload: AgenticWorkflowAddRequest,
+    creator_name: str | None = None,
+) -> AgenticWorkflow:
+    """Create a new workflow under a project and assign it to an existing user (Phase 1)."""
+    # 1. Validate project exists and resolve project owner name ("jiska project hai jisne project create kiya hai")
+    project = await get_project_by_id(db, project_id)
+
+    # Prefer project owner / creator name
+    effective_creator = (
+        project.created_by
+        or (project.user.full_name if getattr(project, "user", None) and project.user.full_name else None)
+        or (project.user.email if getattr(project, "user", None) and project.user.email else None)
+        or creator_name
+    )
+
+    # 2. Validate assigned user exists in existing Users table and is active
+    user_res = await db.execute(select(User).where(User.id == payload.assigned_to))
+    assigned_user = user_res.scalar_one_or_none()
+    if not assigned_user:
+        raise NotFoundException(
+            message="User not found",
+            detail=f"User with ID '{payload.assigned_to}' does not exist in Users table.",
+        )
+    if not assigned_user.is_active:
+        raise BadRequestException(
+            message="Inactive user",
+            detail=f"User with ID '{payload.assigned_to}' is inactive.",
+        )
+
+    # 3. Check workflow name uniqueness within this project
+    dup_res = await db.execute(
+        select(AgenticWorkflow).where(
+            AgenticWorkflow.project_id == project_id,
+            AgenticWorkflow.workflow_name == payload.workflow_name,
+        )
+    )
+    if dup_res.scalar_one_or_none():
+        raise ConflictException(
+            message="Workflow already exists",
+            detail=f"A workflow named '{payload.workflow_name}' already exists in this project.",
+        )
+
+    # 4. Create record in agentic_workflows (without workflow_json)
+    new_workflow = AgenticWorkflow(
+        project_id=project_id,
+        workflow_name=payload.workflow_name,
+        assigned_to=payload.assigned_to,
+        description=payload.description,
+        status="DRAFT",
+        version="v1.0.0",
+        created_by=effective_creator,
+    )
+    db.add(new_workflow)
+
+    try:
+        await db.commit()
+        await db.refresh(new_workflow)
+
+        # 5. Create initial working draft canvas in published_workflows table
+        initial_draft = PublishedWorkflow(
+            project_id=project_id,
+            workflow_id=new_workflow.id,
+            workflow_json=copy.deepcopy(DEFAULT_INITIAL_CANVAS),
+            referenced_workflows=[],
+            status="DRAFT",
+            version="v1.0.0",
+            created_by=effective_creator,
+        )
+        db.add(initial_draft)
+        await db.commit()
+
+        logger.info(
+            "Agentic workflow created and assigned",
+            workflow_id=new_workflow.id,
+            project_id=project_id,
+            assigned_to=payload.assigned_to,
+        )
+        return new_workflow
+
+    except IntegrityError:
+        await db.rollback()
+        raise ConflictException(
+            message="Workflow already exists",
+            detail=f"A workflow with name '{payload.workflow_name}' already exists in this project.",
+        )
+    except SQLAlchemyError:
+        await db.rollback()
+        logger.exception("Database error creating agentic workflow")
+        raise InternalServerErrorException(
+            message="Unable to create workflow",
+            detail="An error occurred while creating the workflow.",
+        )
+
+
+async def get_agentic_workflow_by_id(db: AsyncSession, workflow_id: int) -> AgenticWorkflow:
+    """Retrieve an agentic workflow by ID."""
+    res = await db.execute(select(AgenticWorkflow).where(AgenticWorkflow.id == workflow_id))
+    wf = res.scalar_one_or_none()
+    if not wf:
+        raise NotFoundException(
+            message="Workflow not found",
+            detail=f"Workflow with ID '{workflow_id}' was not found.",
+        )
+    return wf
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase 2: Team Member Draft Editing & Permissions
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def verify_workflow_edit_permission(
+    workflow: AgenticWorkflow,
+    auth_user_id: int | None,
+    auth_user_name: str | None = None,
+    is_admin: bool = False,
+) -> None:
+    """Verify that requesting user is assigned to this workflow or creator PM."""
+    if is_admin:
+        return
+    if auth_user_id is not None and workflow.assigned_to is not None:
+        if workflow.assigned_to != auth_user_id:
+            if workflow.created_by and auth_user_name and workflow.created_by == auth_user_name:
+                return
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"You are not assigned to edit workflow '{workflow.workflow_name}'.",
+            )
+
+
+async def list_assigned_agentic_workflows(
+    db: AsyncSession,
+    user_id: int,
+) -> list[AgenticWorkflow]:
+    """Retrieve all workflows assigned to the team member for their dashboard."""
+    try:
+        stmt = (
+            select(AgenticWorkflow)
+            .where(AgenticWorkflow.assigned_to == user_id)
+            .order_by(AgenticWorkflow.updated_at.desc())
+        )
+        result = await db.execute(stmt)
+        return list(result.scalars().all())
+    except SQLAlchemyError:
+        logger.exception("Error listing assigned workflows for user: %s", user_id)
+        raise InternalServerErrorException(
+            message="Unable to retrieve assigned workflows",
+            detail=f"An error occurred while retrieving assigned workflows for user {user_id}.",
+        )
+
+
+async def get_workflow_draft(db: AsyncSession, workflow_id: int) -> PublishedWorkflow:
+    """Get the active working draft canvas from published_workflows table."""
+    await get_agentic_workflow_by_id(db, workflow_id)
+
+    # First look for active working draft (status == 'DRAFT')
+    stmt = (
+        select(PublishedWorkflow)
+        .where(PublishedWorkflow.workflow_id == workflow_id, PublishedWorkflow.status == "DRAFT")
+        .order_by(PublishedWorkflow.updated_at.desc())
+    )
+    res = await db.execute(stmt)
+    draft = res.scalar_one_or_none()
+
+    if draft:
+        return draft
+
+    # If no DRAFT row exists, fallback to latest published version as basis
+    latest_pub_stmt = (
+        select(PublishedWorkflow)
+        .where(PublishedWorkflow.workflow_id == workflow_id, PublishedWorkflow.status == "PUBLISHED")
+        .order_by(PublishedWorkflow.id.desc())
+    )
+    pub_res = await db.execute(latest_pub_stmt)
+    pub = pub_res.scalar_one_or_none()
+    if pub:
+        return pub
+
+    # Fallback to default start canvas
+    wf = await get_agentic_workflow_by_id(db, workflow_id)
+    new_draft = PublishedWorkflow(
+        project_id=wf.project_id,
+        workflow_id=workflow_id,
+        workflow_json=copy.deepcopy(DEFAULT_INITIAL_CANVAS),
+        referenced_workflows=[],
+        status="DRAFT",
+        version=wf.version or "v1.0.0",
+    )
+    db.add(new_draft)
+    await db.commit()
+    await db.refresh(new_draft)
+    return new_draft
+
+
+async def save_workflow_draft(
+    db: AsyncSession,
+    workflow_id: int,
+    payload: DraftSaveRequest,
+    user_name: str | None = None,
+) -> PublishedWorkflow:
+    """Save the team member's working draft in published_workflows table.
+
+    Does NOT modify the Project Manager's published workflow view!
+    """
+    wf = await get_agentic_workflow_by_id(db, workflow_id)
+
+    # Find existing draft row in published_workflows
+    stmt = select(PublishedWorkflow).where(
+        PublishedWorkflow.workflow_id == workflow_id,
+        PublishedWorkflow.status == "DRAFT",
+    )
+    res = await db.execute(stmt)
+    draft_row = res.scalar_one_or_none()
+
+    if draft_row is None:
+        draft_row = PublishedWorkflow(
+            project_id=wf.project_id,
+            workflow_id=workflow_id,
+            workflow_json=payload.workflow_json,
+            referenced_workflows=[],
+            status="DRAFT",
+            version=wf.version or "v1.0.0",
+            created_by=user_name,
+        )
+        db.add(draft_row)
+    else:
+        draft_row.workflow_json = payload.workflow_json
+        draft_row.status = "DRAFT"
+
+    # Keep agentic_workflows status as DRAFT when editing
+    wf.status = "DRAFT"
+    if user_name:
+        wf.updated_by = user_name
+
+    try:
+        await db.commit()
+        await db.refresh(draft_row)
+        logger.info("Draft saved successfully", workflow_id=workflow_id, draft_id=draft_row.id)
+        return draft_row
+    except SQLAlchemyError:
+        await db.rollback()
+        logger.exception("Database error saving workflow draft: %s", workflow_id)
+        raise InternalServerErrorException(
+            message="Unable to save draft",
+            detail=f"An error occurred while saving draft for workflow {workflow_id}.",
+        )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase 3 & 4: Workflow Publishing & Version History
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+async def publish_agentic_workflow(
+    db: AsyncSession,
+    workflow_id: int,
+    payload: WorkflowPublishRequest,
+    publisher_name: str | None = None,
+) -> PublishedWorkflow:
+    """Validate and publish a team member's working draft into published_workflows table."""
+    wf = await get_agentic_workflow_by_id(db, workflow_id)
+    draft = await get_workflow_draft(db, workflow_id)
+
+    # 1. Validate workflow definition graph
+    try:
+        validate_workflow_definition(draft.workflow_json, registered_types())
+    except WorkflowValidationError as exc:
+        raise BadRequestException(
+            message="Invalid workflow definition",
+            detail=str(exc),
+        ) from exc
+
+    # 2. Check if this is the first publish
+    pub_count_res = await db.execute(
+        select(func.count(PublishedWorkflow.id)).where(
+            PublishedWorkflow.workflow_id == workflow_id,
+            PublishedWorkflow.status == "PUBLISHED",
+        )
+    )
+    pub_count = pub_count_res.scalar() or 0
+
+    if pub_count == 0:
+        next_ver = payload.custom_version or "v1.0.0"
+        if not next_ver.startswith("v"):
+            next_ver = f"v{next_ver}"
+    else:
+        next_ver = calculate_next_semantic_version(
+            current_version=wf.version,
+            bump_type=payload.bump_type,
+            custom_version=payload.custom_version,
+        )
+
+    # 3. Create an immutable published snapshot row in published_workflows
+    pub_by = publisher_name or wf.updated_by or wf.created_by or "Team Member"
+    published_row = PublishedWorkflow(
+        project_id=wf.project_id,
+        workflow_id=workflow_id,
+        workflow_json=copy.deepcopy(draft.workflow_json),
+        referenced_workflows=[],
+        status="PUBLISHED",
+        version=next_ver,
+        created_by=wf.created_by,
+        published_by=pub_by,
+        published_at=datetime.now(timezone.utc),
+    )
+    db.add(published_row)
+
+    # 4. Update agentic_workflows state
+    wf.status = "PUBLISHED"
+    wf.version = next_ver
+    wf.updated_by = pub_by
+
+    try:
+        await db.commit()
+        await db.refresh(published_row)
+        logger.info(
+            "Workflow published to published_workflows",
+            workflow_id=workflow_id,
+            version=next_ver,
+            published_id=published_row.id,
+        )
+        return published_row
+    except SQLAlchemyError:
+        await db.rollback()
+        logger.exception("Database error publishing workflow: %s", workflow_id)
+        raise InternalServerErrorException(
+            message="Unable to publish workflow",
+            detail=f"An error occurred while publishing workflow {workflow_id}.",
+        )
+
+
+async def list_published_workflow_versions(
+    db: AsyncSession,
+    workflow_id: int,
+) -> list[PublishedWorkflow]:
+    """Retrieve all immutable published versions for a workflow from published_workflows."""
+    await get_agentic_workflow_by_id(db, workflow_id)
+    stmt = (
+        select(PublishedWorkflow)
+        .where(
+            PublishedWorkflow.workflow_id == workflow_id,
+            PublishedWorkflow.status == "PUBLISHED",
+        )
+        .order_by(PublishedWorkflow.id.desc())
+    )
+    res = await db.execute(stmt)
+    return list(res.scalars().all())
+
+
+async def restore_published_version(
+    db: AsyncSession,
+    workflow_id: int,
+    version_tag: str,
+    user_name: str | None = None,
+) -> PublishedWorkflow:
+    """Restore a historical published version into the working draft without mutating historical versions."""
+    wf = await get_agentic_workflow_by_id(db, workflow_id)
+
+    # Find the historical published snapshot
+    stmt = select(PublishedWorkflow).where(
+        PublishedWorkflow.workflow_id == workflow_id,
+        PublishedWorkflow.status == "PUBLISHED",
+        PublishedWorkflow.version == version_tag,
+    )
+    res = await db.execute(stmt)
+    historical_row = res.scalar_one_or_none()
+
+    if not historical_row:
+        raise NotFoundException(
+            message="Version not found",
+            detail=f"Version '{version_tag}' was not found in published history for workflow {workflow_id}.",
+        )
+
+    # Load into working draft (status == 'DRAFT')
+    draft_stmt = select(PublishedWorkflow).where(
+        PublishedWorkflow.workflow_id == workflow_id,
+        PublishedWorkflow.status == "DRAFT",
+    )
+    draft_res = await db.execute(draft_stmt)
+    draft_row = draft_res.scalar_one_or_none()
+
+    if draft_row is None:
+        draft_row = PublishedWorkflow(
+            project_id=wf.project_id,
+            workflow_id=workflow_id,
+            workflow_json=copy.deepcopy(historical_row.workflow_json),
+            referenced_workflows=[],
+            status="DRAFT",
+            version=version_tag,
+            created_by=user_name,
+        )
+        db.add(draft_row)
+    else:
+        draft_row.workflow_json = copy.deepcopy(historical_row.workflow_json)
+        draft_row.status = "DRAFT"
+
+    wf.status = "DRAFT"
+    if user_name:
+        wf.updated_by = user_name
+
+    try:
+        await db.commit()
+        await db.refresh(draft_row)
+        logger.info("Restored historical version to draft", workflow_id=workflow_id, version=version_tag)
+        return draft_row
+    except SQLAlchemyError:
+        await db.rollback()
+        logger.exception("Database error restoring workflow version: %s", workflow_id)
+        raise InternalServerErrorException(
+            message="Unable to restore workflow version",
+            detail=f"An error occurred while restoring version {version_tag}.",
+        )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase 5: Project Manager Published Workflows View
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+async def list_published_workflows_for_pm(
+    db: AsyncSession,
+    project_id: int,
+) -> list[PublishedWorkflowListItem]:
+    """Retrieve only workflows that have at least one published version (Phase 5).
+
+    Draft-only workflows are strictly excluded from this view!
+    """
+    await get_project_by_id(db, project_id)
+
+    # Query only PUBLISHED rows from published_workflows table
+    stmt = (
+        select(PublishedWorkflow)
+        .where(
+            PublishedWorkflow.project_id == project_id,
+            PublishedWorkflow.status == "PUBLISHED",
+        )
+        .order_by(PublishedWorkflow.id.desc())
+    )
+    res = await db.execute(stmt)
+    published_rows = list(res.scalars().all())
+
+    if not published_rows:
+        return []
+
+    # Group by workflow_id, taking the latest published version for each workflow
+    seen_wf_ids: set[int] = set()
+    latest_per_wf: list[PublishedWorkflow] = []
+    wf_version_counts: dict[int, int] = {}
+
+    for row in published_rows:
+        wf_version_counts[row.workflow_id] = wf_version_counts.get(row.workflow_id, 0) + 1
+        if row.workflow_id not in seen_wf_ids:
+            seen_wf_ids.add(row.workflow_id)
+            latest_per_wf.append(row)
+
+    # Fetch agentic_workflow details to get workflow_name and assigned_user
+    wf_ids = list(seen_wf_ids)
+    wf_stmt = select(AgenticWorkflow).where(AgenticWorkflow.id.in_(wf_ids))
+    wf_res = await db.execute(wf_stmt)
+    agentic_wf_map = {w.id: w for w in wf_res.scalars().all()}
+
+    items: list[PublishedWorkflowListItem] = []
+    for pub in latest_per_wf:
+        parent_wf = agentic_wf_map.get(pub.workflow_id)
+        if not parent_wf:
+            continue
+
+        assigned_summary: AssignedUserSummary | None = None
+        if parent_wf.assigned_user:
+            assigned_summary = AssignedUserSummary(
+                id=parent_wf.assigned_user.id,
+                full_name=parent_wf.assigned_user.full_name,
+                email=parent_wf.assigned_user.email,
+            )
+
+        items.append(
+            PublishedWorkflowListItem(
+                workflow_id=parent_wf.id,
+                published_id=pub.id,
+                workflow_name=parent_wf.workflow_name,
+                assigned_member=assigned_summary,
+                latest_published_version=pub.version,
+                published_by=pub.published_by,
+                published_at=pub.published_at,
+                workflow_status="PUBLISHED",
+                total_versions=wf_version_counts.get(pub.workflow_id, 1),
+            )
+        )
+
+    return items
+
+
+async def get_published_workflow_snapshot_for_pm(
+    db: AsyncSession,
+    project_id: int,
+    workflow_id: int,
+) -> PublishedWorkflow:
+    """Retrieve the exact published snapshot configuration for the Project Manager.
+
+    Never exposes unpublished working draft changes to the Project Manager.
+    """
+    await get_project_by_id(db, project_id)
+
+    # Only return row with status == 'PUBLISHED'
+    stmt = (
+        select(PublishedWorkflow)
+        .where(
+            PublishedWorkflow.project_id == project_id,
+            PublishedWorkflow.workflow_id == workflow_id,
+            PublishedWorkflow.status == "PUBLISHED",
+        )
+        .order_by(PublishedWorkflow.id.desc())
+    )
+    res = await db.execute(stmt)
+    pub = res.scalar_one_or_none()
+
+    if not pub:
+        raise NotFoundException(
+            message="Published workflow not found",
+            detail=f"Workflow with ID '{workflow_id}' has not been published yet in project {project_id}.",
+        )
+
+    return pub
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Phase 6 & 7: Main Workflow Creation & Publishing
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+async def list_available_published_for_main_wf(
+    db: AsyncSession,
+    project_id: int,
+) -> list[AvailablePublishedWorkflowItem]:
+    """Return all published workflows and their versions selectable for the Main Workflow canvas."""
+    await get_project_by_id(db, project_id)
+
+    stmt = (
+        select(PublishedWorkflow)
+        .where(
+            PublishedWorkflow.project_id == project_id,
+            PublishedWorkflow.status == "PUBLISHED",
+        )
+        .order_by(PublishedWorkflow.id.desc())
+    )
+    res = await db.execute(stmt)
+    published_rows = list(res.scalars().all())
+
+    if not published_rows:
+        return []
+
+    # Group versions by workflow_id
+    versions_by_wf: dict[int, list[dict]] = {}
+    latest_ver_by_wf: dict[int, str] = {}
+
+    for row in published_rows:
+        if row.workflow_id not in versions_by_wf:
+            versions_by_wf[row.workflow_id] = []
+            latest_ver_by_wf[row.workflow_id] = row.version
+
+        versions_by_wf[row.workflow_id].append(
+            {
+                "version": row.version,
+                "published_id": row.id,
+                "published_at": row.published_at.isoformat() if row.published_at else None,
+                "published_by": row.published_by,
+            }
+        )
+
+    wf_ids = list(versions_by_wf.keys())
+    wf_stmt = select(AgenticWorkflow).where(AgenticWorkflow.id.in_(wf_ids))
+    wf_res = await db.execute(wf_stmt)
+    agentic_wf_map = {w.id: w for w in wf_res.scalars().all()}
+
+    items: list[AvailablePublishedWorkflowItem] = []
+    for wid, v_list in versions_by_wf.items():
+        awf = agentic_wf_map.get(wid)
+        if not awf:
+            continue
+        items.append(
+            AvailablePublishedWorkflowItem(
+                workflow_id=wid,
+                workflow_name=awf.workflow_name,
+                available_versions=v_list,
+                latest_version=latest_ver_by_wf[wid],
+            )
+        )
+
+    return items
+
+
+async def save_main_workflow(
+    db: AsyncSession,
+    project_id: int,
+    payload: MainWorkflowSaveRequest,
+    creator_name: str | None = None,
+) -> PublishedWorkflow:
+    """Save or update the Project Manager's Main Workflow draft in published_workflows."""
+    project = await get_project_by_id(db, project_id)
+    project_owner_name = (
+        project.created_by
+        or (project.user.full_name if getattr(project, "user", None) and project.user.full_name else None)
+        or (project.user.email if getattr(project, "user", None) and project.user.email else None)
+    )
+    effective_creator = creator_name or project_owner_name
+
+    # Validate that all referenced workflows are published in this project
+    if payload.referenced_workflows:
+        ref_ids = [item.get("workflow_id") for item in payload.referenced_workflows if item.get("workflow_id")]
+        if ref_ids:
+            pub_res = await db.execute(
+                select(PublishedWorkflow.workflow_id).where(
+                    PublishedWorkflow.project_id == project_id,
+                    PublishedWorkflow.workflow_id.in_(ref_ids),
+                    PublishedWorkflow.status == "PUBLISHED",
+                )
+            )
+            found_published = set(pub_res.scalars().all())
+            for item in payload.referenced_workflows:
+                wid = item.get("workflow_id")
+                if wid not in found_published:
+                    raise BadRequestException(
+                        message="Referenced workflow is not published",
+                        detail=f"Workflow with ID '{wid}' has no published version in this project.",
+                    )
+
+    target_wf_id = payload.workflow_id or (project_id * 1000 + 1)
+
+    # Find existing Main Workflow row for this project (status == 'DRAFT')
+    stmt = select(PublishedWorkflow).where(
+        PublishedWorkflow.project_id == project_id,
+        PublishedWorkflow.workflow_id == target_wf_id,
+        PublishedWorkflow.status == "DRAFT",
+    )
+    res = await db.execute(stmt)
+    main_row = res.scalar_one_or_none()
+
+    if main_row is None:
+        main_row = PublishedWorkflow(
+            project_id=project_id,
+            workflow_id=target_wf_id,
+            workflow_json=payload.workflow_json,
+            referenced_workflows=payload.referenced_workflows,
+            status="DRAFT",
+            version="v1.0.0",
+            created_by=effective_creator,
+        )
+        db.add(main_row)
+    else:
+        main_row.workflow_json = payload.workflow_json
+        main_row.referenced_workflows = payload.referenced_workflows
+        main_row.status = "DRAFT"
+
+    try:
+        await db.commit()
+        await db.refresh(main_row)
+        logger.info("Main workflow draft saved", project_id=project_id, main_id=main_row.id)
+        return main_row
+    except SQLAlchemyError:
+        await db.rollback()
+        logger.exception("Error saving main workflow draft for project %s", project_id)
+        raise InternalServerErrorException(
+            message="Unable to save main workflow",
+            detail=f"An error occurred while saving main workflow for project {project_id}.",
+        )
+
+
+async def publish_main_workflow(
+    db: AsyncSession,
+    project_id: int,
+    payload: MainWorkflowPublishRequest,
+    publisher_name: str | None = None,
+) -> PublishedWorkflow:
+    """Validate and publish the Project Manager's Main Workflow (Phase 7)."""
+    project = await get_project_by_id(db, project_id)
+
+    # Find the latest draft main workflow row
+    main_draft_stmt = (
+        select(PublishedWorkflow)
+        .where(
+            PublishedWorkflow.project_id == project_id,
+            PublishedWorkflow.status == "DRAFT",
+        )
+        .order_by(PublishedWorkflow.id.desc())
+    )
+    res = await db.execute(main_draft_stmt)
+    main_draft = res.scalar_one_or_none()
+
+    if not main_draft:
+        raise NotFoundException(
+            message="Main workflow draft not found",
+            detail=f"No main workflow draft found to publish in project {project_id}.",
+        )
+
+    # 1. Validate Main Workflow canvas definition
+    try:
+        validate_workflow_definition(main_draft.workflow_json, registered_types())
+    except WorkflowValidationError as exc:
+        raise BadRequestException(
+            message="Invalid Main Workflow definition",
+            detail=str(exc),
+        ) from exc
+
+    # 2. Validate all referenced individual workflow version IDs
+    for item in main_draft.referenced_workflows:
+        wid = item.get("workflow_id")
+        if not wid:
+            continue
+        pub_check = await db.execute(
+            select(PublishedWorkflow.id).where(
+                PublishedWorkflow.project_id == project_id,
+                PublishedWorkflow.workflow_id == wid,
+                PublishedWorkflow.status == "PUBLISHED",
+            )
+        )
+        if not pub_check.scalar_one_or_none():
+            raise BadRequestException(
+                message="Unpublished workflow referenced in Main Workflow",
+                detail=f"Referenced workflow with ID '{wid}' has no published version.",
+            )
+
+    # 3. Create immutable published snapshot of Main Workflow
+    next_ver = calculate_next_semantic_version(
+        current_version=main_draft.version,
+        bump_type=payload.bump_type,
+    )
+    effective_publisher = (
+        publisher_name
+        or project.created_by
+        or (project.user.full_name if getattr(project, "user", None) and project.user.full_name else None)
+        or (project.user.email if getattr(project, "user", None) and project.user.email else None)
+    )
+    published_main = PublishedWorkflow(
+        project_id=project_id,
+        workflow_id=main_draft.workflow_id,
+        workflow_json=copy.deepcopy(main_draft.workflow_json),
+        referenced_workflows=copy.deepcopy(main_draft.referenced_workflows),
+        status="PUBLISHED",
+        version=next_ver,
+        created_by=main_draft.created_by,
+        published_by=effective_publisher,
+        published_at=datetime.now(timezone.utc),
+    )
+    db.add(published_main)
+
+    # 4. Mark project status as PUBLISHED
+    project.status = "PUBLISHED"
+
+    try:
+        await db.commit()
+        await db.refresh(published_main)
+        logger.info("Main workflow published successfully", project_id=project_id, version=next_ver)
+        return published_main
+    except SQLAlchemyError:
+        await db.rollback()
+        logger.exception("Error publishing main workflow for project %s", project_id)
+        raise InternalServerErrorException(
+            message="Unable to publish main workflow",
+            detail=f"An error occurred while publishing main workflow for project {project_id}.",
+        )

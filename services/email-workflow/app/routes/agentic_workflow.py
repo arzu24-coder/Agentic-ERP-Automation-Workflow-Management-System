@@ -1,0 +1,163 @@
+"""API routes for Agentic Workflows & Team Member Workflow Publishing."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, Query, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.session import get_db
+from app.models.agentic_workflow import AgenticWorkflow
+from app.models.published_workflow import PublishedWorkflow
+from app.routes.project import extract_user_identity
+from app.schemas.agentic_workflow import (
+    AgenticWorkflowOut,
+    DraftSaveRequest,
+    PublishedWorkflowOut,
+    WorkflowPublishRequest,
+)
+from app.services import agentic_workflow as agentic_service
+
+router = APIRouter(tags=["Agentic Workflows"])
+
+
+@router.get(
+    "/assigned",
+    response_model=list[AgenticWorkflowOut],
+    summary="List workflows assigned to authenticated team member (Phase 2)",
+)
+async def get_assigned_workflows(
+    request: Request,
+    user_id: int | None = Query(default=None, description="Optional user ID filter (defaults to auth user)"),
+    db: AsyncSession = Depends(get_db),
+) -> list[AgenticWorkflow]:
+    """Retrieve workflows assigned to the team member for their dashboard."""
+    auth_user_id, _ = extract_user_identity(request)
+    target_id = user_id if user_id is not None else auth_user_id
+    if target_id is None:
+        return []
+    return await agentic_service.list_assigned_agentic_workflows(db, target_id)
+
+
+@router.get(
+    "/{workflow_id}",
+    response_model=AgenticWorkflowOut,
+    summary="Get workflow metadata by ID (Phase 2)",
+)
+async def get_agentic_workflow(
+    workflow_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> AgenticWorkflow:
+    """Retrieve metadata of a single agentic workflow."""
+    return await agentic_service.get_agentic_workflow_by_id(db, workflow_id)
+
+
+@router.get(
+    "/{workflow_id}/draft",
+    response_model=PublishedWorkflowOut,
+    summary="Open workflow working draft for visual builder (Phase 2)",
+)
+async def get_workflow_draft(
+    workflow_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> PublishedWorkflow:
+    """Retrieve the working draft canvas graph for visual editing."""
+    return await agentic_service.get_workflow_draft(db, workflow_id)
+
+
+@router.put(
+    "/{workflow_id}/draft",
+    response_model=PublishedWorkflowOut,
+    summary="Save working draft canvas (Phase 2)",
+)
+async def save_workflow_draft(
+    workflow_id: int,
+    payload: DraftSaveRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> PublishedWorkflow:
+    """Save the team member's working draft.
+
+    These draft changes remain isolated and are NOT visible to the Project Manager
+    until explicitly published.
+    """
+    auth_user_id, auth_user_name = extract_user_identity(request)
+    wf = await agentic_service.get_agentic_workflow_by_id(db, workflow_id)
+    agentic_service.verify_workflow_edit_permission(
+        wf,
+        auth_user_id=auth_user_id,
+        auth_user_name=auth_user_name,
+    )
+    user_name = auth_user_name or (f"User #{auth_user_id}" if auth_user_id else None)
+    return await agentic_service.save_workflow_draft(
+        db=db,
+        workflow_id=workflow_id,
+        payload=payload,
+        user_name=user_name,
+    )
+
+
+@router.post(
+    "/{workflow_id}/publish",
+    response_model=PublishedWorkflowOut,
+    summary="Publish workflow draft to immutable published version (Phase 3 & 4)",
+)
+async def publish_workflow(
+    workflow_id: int,
+    payload: WorkflowPublishRequest | None = None,
+    request: Request = None,
+    db: AsyncSession = Depends(get_db),
+) -> PublishedWorkflow:
+    """Validate and publish a team member's working draft into published_workflows table.
+
+    Creates an immutable published snapshot and makes it visible to the Project Manager.
+    """
+    req_payload = payload or WorkflowPublishRequest()
+    auth_user_id, auth_user_name = extract_user_identity(request) if request else (None, None)
+    publisher = auth_user_name or (f"User #{auth_user_id}" if auth_user_id else None)
+    return await agentic_service.publish_agentic_workflow(
+        db=db,
+        workflow_id=workflow_id,
+        payload=req_payload,
+        publisher_name=publisher,
+    )
+
+
+@router.get(
+    "/{workflow_id}/versions",
+    response_model=list[PublishedWorkflowOut],
+    summary="List all published versions for workflow (Phase 4)",
+)
+async def get_workflow_versions(
+    workflow_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> list[PublishedWorkflow]:
+    """Retrieve immutable version history from published_workflows table."""
+    return await agentic_service.list_published_workflow_versions(db, workflow_id)
+
+
+@router.post(
+    "/{workflow_id}/versions/{version_tag}/restore",
+    response_model=PublishedWorkflowOut,
+    summary="Restore historical version into working draft (Phase 4)",
+)
+async def restore_workflow_version(
+    workflow_id: int,
+    version_tag: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> PublishedWorkflow:
+    """Restore a historical published version into the working draft without mutating historical versions."""
+    auth_user_id, auth_user_name = extract_user_identity(request)
+    wf = await agentic_service.get_agentic_workflow_by_id(db, workflow_id)
+    agentic_service.verify_workflow_edit_permission(
+        wf,
+        auth_user_id=auth_user_id,
+        auth_user_name=auth_user_name,
+    )
+    user_name = auth_user_name or (f"User #{auth_user_id}" if auth_user_id else None)
+    return await agentic_service.restore_published_version(
+        db=db,
+        workflow_id=workflow_id,
+        version_tag=version_tag,
+        user_name=user_name,
+    )

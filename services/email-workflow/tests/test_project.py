@@ -9,7 +9,7 @@ Covers:
 - Service layer list_projects (filters, search, pagination)
 - Service layer update_project (field updates & rename conflict detection)
 - Service layer delete_project_by_id and delete_projects_by_ids (batch delete)
-- Service layer list_project_workflows and assign_workflow_to_project
+- Service layer list_project_workflows
 """
 
 from __future__ import annotations
@@ -258,28 +258,6 @@ async def test_delete_projects_by_ids_success():
     assert response.status == "success"
     assert response.deleted_count == 2
     assert response.deleted_ids == [1, 2]
-    mock_db.commit.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_assign_workflow_to_project():
-    mock_db = AsyncMock()
-    fake_project = Project(id=1, project_name="Main Project", version_name="v1.0")
-    fake_workflow = Workflow(
-        id=100,
-        workflow_name="Invoice Flow",
-        workflow_json={},
-        status="DRAFT",
-    )
-
-    res_proj = MagicMock()
-    res_proj.scalar_one_or_none.return_value = fake_project
-    res_wf = MagicMock()
-    res_wf.scalar_one_or_none.return_value = fake_workflow
-    mock_db.execute.side_effect = [res_proj, res_wf]
-
-    assigned_wf = await project_service.assign_workflow_to_project(mock_db, 1, 100)
-    assert assigned_wf.project_id == 1
     mock_db.commit.assert_awaited_once()
 
 

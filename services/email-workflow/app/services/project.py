@@ -24,7 +24,6 @@ from app.schemas.project import (
     ProjectOverviewOut,
     ProjectUpdate,
 )
-from app.schemas.workflow import WorkflowCreate
 
 
 async def list_projects(
@@ -382,47 +381,3 @@ async def list_project_workflows(
         )
 
 
-async def create_project_workflow(
-    db: AsyncSession,
-    project_id: int,
-    payload: WorkflowCreate,
-) -> Workflow:
-    """Create a new workflow directly within a project."""
-    await get_project_by_id(db, project_id)
-    payload.project_id = project_id
-    from app.services import workflow as workflow_service
-    return await workflow_service.create_workflow(db, payload)
-
-
-async def assign_workflow_to_project(
-    db: AsyncSession,
-    project_id: int,
-    workflow_id: int,
-) -> Workflow:
-    """Associate an existing workflow with a project."""
-    await get_project_by_id(db, project_id)
-    wf_res = await db.execute(select(Workflow).where(Workflow.id == workflow_id))
-    workflow = wf_res.scalar_one_or_none()
-    if not workflow:
-        raise NotFoundException(
-            message="Workflow not found",
-            detail=f"Workflow with ID '{workflow_id}' was not found.",
-        )
-
-    try:
-        workflow.project_id = project_id
-        await db.commit()
-        await db.refresh(workflow)
-        logger.info(
-            "Workflow assigned to project",
-            workflow_id=workflow_id,
-            project_id=project_id,
-        )
-        return workflow
-    except SQLAlchemyError:
-        await db.rollback()
-        logger.exception("Error assigning workflow %s to project %s", workflow_id, project_id)
-        raise InternalServerErrorException(
-            message="Unable to assign workflow to project",
-            detail="An error occurred while associating workflow with project.",
-        )

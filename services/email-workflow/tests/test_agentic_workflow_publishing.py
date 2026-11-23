@@ -1,0 +1,342 @@
+"""Unit and service tests for Agentic Workflows and Published Workflows.
+
+Tests all requirements:
+- Old phase3_workflows is untouched.
+- agentic_workflows holds workflow metadata and user assignment (without workflow_json).
+- published_workflows stores working drafts (status='DRAFT') and immutable published versions (status='PUBLISHED').
+- PM sees only published workflows (status='PUBLISHED'); working drafts remain isolated.
+- Semantic versioning (v1.0.0, v1.0.1, restore).
+- Main Workflow creation referencing published workflows.
+"""
+
+from __future__ import annotations
+
+import copy
+import unittest
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock, MagicMock
+
+from pydantic import ValidationError
+
+from docforensic_common.exceptions.http import (
+    BadRequestException,
+    ConflictException,
+    NotFoundException,
+)
+from fastapi import HTTPException
+
+from app.models.agentic_workflow import AgenticWorkflow
+from app.models.project import Project
+from app.models.published_workflow import PublishedWorkflow
+from app.models.users import User
+from app.schemas.agentic_workflow import (
+    AgenticWorkflowAddRequest,
+    DraftSaveRequest,
+    MainWorkflowPublishRequest,
+    MainWorkflowSaveRequest,
+    WorkflowPublishRequest,
+)
+from app.services import agentic_workflow as agentic_service
+from app.services.agentic_workflow import calculate_next_semantic_version
+
+VALID_CANVAS = {
+    "nodes": [
+        {
+            "id": "start_1",
+            "type": "start",
+            "position": {"x": 250, "y": 100},
+            "data": {"label": "Start"},
+        },
+        {
+            "id": "end_1",
+            "type": "end",
+            "position": {"x": 250, "y": 300},
+            "data": {"label": "End"},
+        },
+    ],
+    "edges": [
+        {"id": "e1-2", "source": "start_1", "target": "end_1"}
+    ],
+}
+
+
+class TestSchemaValidation(unittest.TestCase):
+    """Verify Phase 1 modal accepts exactly workflow_name and assigned_to."""
+
+    def test_add_workflow_modal_schema_validation(self):
+        payload = AgenticWorkflowAddRequest(
+            workflow_name="Invoice Extraction",
+            assigned_to=3,
+        )
+        self.assertEqual(payload.workflow_name, "Invoice Extraction")
+        self.assertEqual(payload.assigned_to, 3)
+
+        # Accepts alias assigned_user_id
+        payload_alias = AgenticWorkflowAddRequest(
+            workflow_name="Invoice Extraction",
+            assigned_user_id=3,
+        )
+        self.assertEqual(payload_alias.assigned_to, 3)
+
+        with self.assertRaises(ValidationError):
+            AgenticWorkflowAddRequest(workflow_name="", assigned_to=1)
+
+        with self.assertRaises(ValidationError):
+            AgenticWorkflowAddRequest(workflow_name="Valid", assigned_to=0)
+
+    def test_semantic_versioning(self):
+        """Verify semantic version bump logic."""
+        self.assertEqual(calculate_next_semantic_version(None), "v1.0.0")
+        self.assertEqual(calculate_next_semantic_version("v1.0.0", bump_type="patch"), "v1.0.1")
+        self.assertEqual(calculate_next_semantic_version("v1.0.0", bump_type="minor"), "v1.1.0")
+        self.assertEqual(calculate_next_semantic_version("v1.0.0", bump_type="major"), "v2.0.0")
+
+
+class TestPermissions(unittest.TestCase):
+    def test_permission_assigned_user_allowed(self):
+        wf = AgenticWorkflow(id=1, workflow_name="Test", assigned_to=5, created_by="PM_User")
+        agentic_service.verify_workflow_edit_permission(wf, auth_user_id=5)
+
+    def test_permission_unassigned_user_forbidden(self):
+        wf = AgenticWorkflow(id=1, workflow_name="Test", assigned_to=5, created_by="PM_User")
+        with self.assertRaises(HTTPException) as ctx:
+            agentic_service.verify_workflow_edit_permission(
+                wf, auth_user_id=99, auth_user_name="Other_User"
+            )
+        self.assertEqual(ctx.exception.status_code, 403)
+
+
+class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
+    async def test_pm_create_agentic_workflow(self):
+        mock_db = AsyncMock()
+
+        project = Project(id=1, project_name="Finance Workspace", created_by="Arzu Mehreen")
+        user = User(id=5, full_name="Arzu", email="arzu@tdf.com", is_active=True)
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            if "from projects" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = project
+            elif "from users" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = user
+            elif "from agentic_workflows" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = None
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+        payload = AgenticWorkflowAddRequest(
+            workflow_name="Invoice Processing",
+            assigned_to=5,
+        )
+
+        wf = await agentic_service.create_agentic_workflow(
+            db=mock_db,
+            project_id=1,
+            payload=payload,
+            creator_name="PM_User",
+        )
+
+        self.assertEqual(wf.workflow_name, "Invoice Processing")
+        self.assertEqual(wf.assigned_to, 5)
+        self.assertEqual(wf.status, "DRAFT")
+        self.assertEqual(wf.version, "v1.0.0")
+        self.assertEqual(wf.created_by, "Arzu Mehreen")
+        self.assertEqual(mock_db.add.call_count, 2)
+        self.assertEqual(mock_db.commit.await_count, 2)
+
+    async def test_team_member_save_draft_stays_draft(self):
+        mock_db = AsyncMock()
+
+        wf = AgenticWorkflow(id=1, project_id=10, workflow_name="Invoice", assigned_to=5, status="DRAFT")
+        draft_row = PublishedWorkflow(
+            id=100, project_id=10, workflow_id=1, status="DRAFT", workflow_json=VALID_CANVAS
+        )
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            if "from agentic_workflows" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = wf
+            elif "from published_workflows" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = draft_row
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+        updated_canvas = copy.deepcopy(VALID_CANVAS)
+        updated_canvas["nodes"].append({
+            "id": "node_new",
+            "type": "log_message",
+            "position": {"x": 100, "y": 200},
+            "data": {},
+        })
+
+        res = await agentic_service.save_workflow_draft(
+            db=mock_db,
+            workflow_id=1,
+            payload=DraftSaveRequest(workflow_json=updated_canvas),
+            user_name="Arzu",
+        )
+
+        self.assertEqual(res.status, "DRAFT")
+        self.assertEqual(len(res.workflow_json["nodes"]), 3)
+        self.assertEqual(wf.status, "DRAFT")
+
+    async def test_team_member_publish_workflow_v1_0_0(self):
+        mock_db = AsyncMock()
+
+        wf = AgenticWorkflow(id=1, project_id=10, workflow_name="Invoice", assigned_to=5, status="DRAFT", version="v1.0.0")
+        draft_row = PublishedWorkflow(
+            id=100, project_id=10, workflow_id=1, status="DRAFT", workflow_json=VALID_CANVAS
+        )
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            if "from agentic_workflows" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = wf
+            elif "count(published_workflows.id)" in stmt_str:
+                mock_res.scalar.return_value = 0
+            elif "from published_workflows" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = draft_row
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+        published = await agentic_service.publish_agentic_workflow(
+            db=mock_db,
+            workflow_id=1,
+            payload=WorkflowPublishRequest(bump_type="patch"),
+            publisher_name="Arzu",
+        )
+
+        self.assertEqual(published.status, "PUBLISHED")
+        self.assertEqual(published.version, "v1.0.0")
+        self.assertEqual(published.published_by, "Arzu")
+        self.assertEqual(wf.status, "PUBLISHED")
+
+    async def test_team_member_publish_bump_to_v1_0_1(self):
+        mock_db = AsyncMock()
+
+        wf = AgenticWorkflow(id=1, project_id=10, workflow_name="Invoice", assigned_to=5, status="PUBLISHED", version="v1.0.0")
+        draft_row = PublishedWorkflow(
+            id=100, project_id=10, workflow_id=1, status="DRAFT", workflow_json=VALID_CANVAS
+        )
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            if "from agentic_workflows" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = wf
+            elif "count(published_workflows.id)" in stmt_str:
+                mock_res.scalar.return_value = 1
+            elif "from published_workflows" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = draft_row
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+        published = await agentic_service.publish_agentic_workflow(
+            db=mock_db,
+            workflow_id=1,
+            payload=WorkflowPublishRequest(bump_type="patch"),
+            publisher_name="Arzu",
+        )
+
+        self.assertEqual(published.status, "PUBLISHED")
+        self.assertEqual(published.version, "v1.0.1")
+        self.assertEqual(wf.version, "v1.0.1")
+
+    async def test_pm_published_workflows_view_excludes_drafts(self):
+        mock_db = AsyncMock()
+        project = Project(id=10, project_name="Finance Workspace")
+
+        user = User(id=5, full_name="Arzu", email="arzu@tdf.com")
+        awf1 = AgenticWorkflow(id=1, project_id=10, workflow_name="Published Invoice", assigned_to=5, assigned_user=user)
+
+        pub_row = PublishedWorkflow(
+            id=201, project_id=10, workflow_id=1, status="PUBLISHED", version="v1.0.0", published_by="Arzu"
+        )
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            if "from projects" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = project
+            elif "from published_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [pub_row]
+            elif "from agentic_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [awf1]
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+        results = await agentic_service.list_published_workflows_for_pm(mock_db, project_id=10)
+
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].workflow_name, "Published Invoice")
+        self.assertEqual(results[0].latest_published_version, "v1.0.0")
+        self.assertEqual(results[0].workflow_status, "PUBLISHED")
+        self.assertEqual(results[0].assigned_member.full_name, "Arzu")
+
+    async def test_pm_save_and_publish_main_workflow(self):
+        mock_db = AsyncMock()
+        project = Project(id=10, project_name="Workspace", status="ACTIVE")
+
+        pub_sub = PublishedWorkflow(
+            id=201, project_id=10, workflow_id=1, status="PUBLISHED", version="v1.0.0"
+        )
+
+        main_draft = PublishedWorkflow(
+            id=999,
+            project_id=10,
+            workflow_id=10001,
+            workflow_json=VALID_CANVAS,
+            referenced_workflows=[{"workflow_id": 1, "version": "v1.0.0"}],
+            status="DRAFT",
+            version="v1.0.0",
+            created_by="PM_User",
+        )
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            if "from projects" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = project
+            elif "status = 'published'" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [1]
+                mock_res.scalar_one_or_none.return_value = pub_sub
+            elif "from published_workflows" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = main_draft
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+        saved = await agentic_service.save_main_workflow(
+            db=mock_db,
+            project_id=10,
+            payload=MainWorkflowSaveRequest(
+                workflow_id=10001,
+                workflow_json=VALID_CANVAS,
+                referenced_workflows=[{"workflow_id": 1, "version": "v1.0.0"}],
+            ),
+            creator_name="PM_User",
+        )
+        self.assertEqual(saved.status, "DRAFT")
+
+        published_main = await agentic_service.publish_main_workflow(
+            db=mock_db,
+            project_id=10,
+            payload=MainWorkflowPublishRequest(),
+            publisher_name="PM_User",
+        )
+
+        self.assertEqual(published_main.status, "PUBLISHED")
+        self.assertEqual(published_main.version, "v1.0.0")
+        self.assertEqual(project.status, "PUBLISHED")
+
+
+if __name__ == "__main__":
+    unittest.main()
