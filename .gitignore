@@ -30,6 +30,7 @@ env/
 .env.*
 !.env.example
 local.env
+CLAUDE.md
 
 # --- IDE ---
 .vscode/
