@@ -235,27 +235,7 @@ async def delete_projects(
     payload: ProjectDeleteRequest,
     db: AsyncSession = Depends(get_db),
 ) -> ProjectDeleteResponse:
-    """Delete a single project or multiple projects via JSON request body.
-
-    Example Request Body:
-    ```json
-    {
-      "ids": [1]
-    }
-    ```
-    or
-    ```json
-    {
-      "ids": [1, 2, 3]
-    }
-    ```
-    or
-    ```json
-    {
-      "id": 1
-    }
-    ```
-    """
+   
     return await project_service.delete_projects_by_ids(db, payload.ids)
 
 
