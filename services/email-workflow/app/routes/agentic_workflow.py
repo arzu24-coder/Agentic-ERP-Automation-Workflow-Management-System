@@ -8,16 +8,64 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.models.agentic_workflow import AgenticWorkflow
 from app.models.published_workflow import PublishedWorkflow
+from app.models.workflow import Workflow
 from app.routes.project import extract_user_identity
 from app.schemas.agentic_workflow import (
+    AgenticWorkflowAddRequest,
     AgenticWorkflowOut,
     DraftSaveRequest,
     PublishedWorkflowOut,
     WorkflowPublishRequest,
 )
+from app.schemas.workflow import WorkflowOut
 from app.services import agentic_workflow as agentic_service
+from app.services import project as project_service
 
 router = APIRouter(tags=["Agentic Workflows"])
+
+
+# ── Project-scoped workflows ──────────────────────────────────────────────────
+
+
+@router.get(
+    "/projects/{project_id}/workflows",
+    response_model=list[WorkflowOut],
+    summary="List workflows in project",
+)
+async def get_project_workflows(
+    project_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> list[Workflow]:
+    """Retrieve all workflows organized within a given project workspace."""
+    return await project_service.list_project_workflows(db, project_id)
+
+
+@router.post(
+    "/projects/{project_id}/workflows",
+    response_model=AgenticWorkflowOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add Workflow and Assign to Team Member (Phase 1)",
+)
+async def add_agentic_workflow(
+    project_id: int,
+    payload: AgenticWorkflowAddRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> AgenticWorkflow:
+    """Create a new workflow under a project and assign it to an existing user (Phase 1).
+
+    Accepts exactly two required fields:
+    1. workflow_name
+    2. assigned_to (from existing Users table)
+    """
+    auth_user_id, auth_user_name = extract_user_identity(request)
+    creator = auth_user_name or (f"User #{auth_user_id}" if auth_user_id else None)
+    return await agentic_service.create_agentic_workflow(
+        db=db,
+        project_id=project_id,
+        payload=payload,
+        creator_name=creator,
+    )
 
 
 @router.get(
