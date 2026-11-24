@@ -36,8 +36,3 @@ class UserResponse(BaseModel):
     full_name: str
     email: str
     is_active: bool
-
-
-class UserListResponse(BaseModel):
-    count: int
-    items: list[UserResponse]

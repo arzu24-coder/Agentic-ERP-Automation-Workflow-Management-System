@@ -26,6 +26,7 @@ from app.routes.s3 import router as s3_router
 from app.routes.schedule import router as schedule_router
 from app.routes.workflow import router as workflow_router
 from app.routes.users import router as user_router
+from app.routes.dashboard import router as dashboard_router
 
 
 @asynccontextmanager
@@ -79,6 +80,7 @@ app.include_router(agentic_router, prefix="/agentic-workflows")
 app.include_router(execution_router, prefix="/executions")
 app.include_router(schedule_router, prefix="/api/schedules")
 app.include_router(user_router, prefix="/users")
+app.include_router(dashboard_router, prefix="/dashboard")
 
 # ── Prometheus metrics ────────────────────────────────────────────────────
 Instrumentator(

@@ -31,7 +31,6 @@ from app.schemas.project import (
     ProjectCreate,
     ProjectDeleteRequest,
     ProjectDeleteResponse,
-    ProjectListResponse,
     ProjectOut,
     ProjectUpdate,
 )
@@ -103,8 +102,8 @@ def extract_user_identity(request: Request) -> tuple[int | None, str | None]:
     return user_id, user_name
 
 
-@router.get("", response_model=ProjectListResponse, summary="List projects (all, recent, and search in one API)")
-@router.get("/", response_model=ProjectListResponse, include_in_schema=False)
+@router.get("", response_model=list[ProjectOut], summary="List projects (all, recent, and search in one API)")
+@router.get("/", response_model=list[ProjectOut], include_in_schema=False)
 async def list_projects(
     request: Request,
     user_id: int | None = Query(default=None, description="Filter projects by user ID (e.g. 1, 2)"),
@@ -115,8 +114,8 @@ async def list_projects(
     skip: int = Query(default=0, ge=0, description="Offset for pagination"),
     limit: int = Query(default=100, ge=1, le=500, description="Limit for pagination (defaults to 5 if recent=true)"),
     db: AsyncSession = Depends(get_db),
-) -> ProjectListResponse:
-    """Retrieve projects list with the total count of matching projects.
+) -> list[Project]:
+    """Retrieve projects list.
 
     - Pass ``user_id=1`` or header ``X-User-Id: 1`` to view only that user's projects.
     - Pass ``recent=true`` to fetch latest projects.
@@ -129,7 +128,7 @@ async def list_projects(
     filter_user_id = user_id if user_id is not None else auth_user_id
     filter_owner = created_by if created_by is not None else (auth_user_name if filter_user_id is None else None)
 
-    items = await project_service.list_projects(
+    return await project_service.list_projects(
         db=db,
         search=search,
         status=project_status,
@@ -139,14 +138,6 @@ async def list_projects(
         skip=skip,
         limit=limit,
     )
-    count = await project_service.count_projects(
-        db=db,
-        search=search,
-        status=project_status,
-        user_id=filter_user_id,
-        created_by=filter_owner,
-    )
-    return ProjectListResponse(count=count, items=items)
 
 
 @router.post(
