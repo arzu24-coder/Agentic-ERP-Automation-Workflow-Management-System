@@ -33,7 +33,7 @@ def _apply_project_filters(
     user_id: int | None = None,
     created_by: str | None = None,
 ) -> Any:
-    """Apply the shared list/count filters to a Project select statement."""
+    """Apply the list filters to a Project select statement."""
     if status:
         stmt = stmt.where(Project.status == status)
     if user_id is not None:
@@ -50,31 +50,6 @@ def _apply_project_filters(
             )
         )
     return stmt
-
-
-async def count_projects(
-    db: AsyncSession,
-    search: str | None = None,
-    status: str | None = None,
-    user_id: int | None = None,
-    created_by: str | None = None,
-) -> int:
-    """Return the total number of projects matching the filters (ignores pagination)."""
-    try:
-        stmt = _apply_project_filters(
-            select(func.count(Project.id)),
-            search=search,
-            status=status,
-            user_id=user_id,
-            created_by=created_by,
-        )
-        return (await db.execute(stmt)).scalar() or 0
-    except SQLAlchemyError:
-        logger.exception("Database error while counting projects")
-        raise InternalServerErrorException(
-            message="Unable to count projects",
-            detail="An error occurred while counting projects in database.",
-        )
 
 
 async def list_projects(
