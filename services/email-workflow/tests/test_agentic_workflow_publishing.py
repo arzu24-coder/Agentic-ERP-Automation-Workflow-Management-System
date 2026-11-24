@@ -143,6 +143,7 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(wf.status, "DRAFT")
         self.assertEqual(wf.version, "v1.0.0")
         self.assertEqual(wf.created_by, "Arzu Mehreen")
+        self.assertIsNone(wf.workflow_json)
         self.assertEqual(mock_db.add.call_count, 2)
         self.assertEqual(mock_db.commit.await_count, 2)
 
@@ -183,6 +184,7 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res.status, "DRAFT")
         self.assertEqual(len(res.workflow_json["nodes"]), 3)
         self.assertEqual(wf.status, "DRAFT")
+        self.assertEqual(wf.workflow_json, updated_canvas)
 
     async def test_team_member_publish_workflow_v1_0_0(self):
         mock_db = AsyncMock()
@@ -305,10 +307,11 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
             stmt_str = str(stmt).lower()
             if "from projects" in stmt_str:
                 mock_res.scalar_one_or_none.return_value = project
-            elif "status = 'published'" in stmt_str:
+            elif "in (" in stmt_str or "workflow_id in" in stmt_str:
                 mock_res.scalars.return_value.all.return_value = [1]
                 mock_res.scalar_one_or_none.return_value = pub_sub
             elif "from published_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [1]
                 mock_res.scalar_one_or_none.return_value = main_draft
             return mock_res
 
@@ -334,7 +337,7 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(published_main.status, "PUBLISHED")
-        self.assertEqual(published_main.version, "v1.0.0")
+        self.assertEqual(published_main.version, "v1.0.1")
         self.assertEqual(project.status, "PUBLISHED")
 
 

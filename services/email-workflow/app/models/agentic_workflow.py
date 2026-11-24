@@ -1,23 +1,26 @@
 """AgenticWorkflow ORM model.
 
 Stores team member workflows created and assigned by the Project Manager.
-Notice: Does NOT store workflow_json here; all canvas graphs (drafts & published)
-are versioned and stored in published_workflows table.
+Stores the active working canvas in workflow_json (nullable initially).
+When published, immutable version snapshots are archived in published_workflows.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 from docforensic_common.db.base import Base
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.types import JSON
 
 if TYPE_CHECKING:
     from app.models.project import Project
-    from app.models.published_workflow import PublishedWorkflow
     from app.models.users import User
+
+JSONType = JSON().with_variant(JSONB(), "postgresql")
 
 
 class AgenticWorkflow(Base):
@@ -40,7 +43,7 @@ class AgenticWorkflow(Base):
         nullable=False,
         index=True,
     )
-    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    workflow_json: Mapped[dict[str, Any] | None] = mapped_column(JSONType, nullable=True, default=None)
 
     status: Mapped[str] = mapped_column(String(50), nullable=False, default="DRAFT")
     version: Mapped[str] = mapped_column(String(50), nullable=False, default="v1.0.0")

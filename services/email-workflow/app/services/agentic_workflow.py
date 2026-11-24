@@ -50,14 +50,7 @@ from app.services.project import get_project_by_id
 from app.services.registry import registered_types
 
 DEFAULT_INITIAL_CANVAS: dict[str, Any] = {
-    "nodes": [
-        {
-            "id": "start_1",
-            "type": "start",
-            "position": {"x": 250, "y": 100},
-            "data": {"label": "Start"},
-        }
-    ],
+    "nodes": [],
     "edges": [],
 }
 
@@ -142,12 +135,12 @@ async def create_agentic_workflow(
             detail=f"A workflow named '{payload.workflow_name}' already exists in this project.",
         )
 
-    # 4. Create record in agentic_workflows (without workflow_json)
+    # 4. Create record in agentic_workflows (initial workflow_json is null)
     new_workflow = AgenticWorkflow(
         project_id=project_id,
         workflow_name=payload.workflow_name,
         assigned_to=payload.assigned_to,
-        description=payload.description,
+        workflow_json=None,
         status="DRAFT",
         version="v1.0.0",
         created_by=effective_creator,
@@ -158,7 +151,7 @@ async def create_agentic_workflow(
         await db.commit()
         await db.refresh(new_workflow)
 
-        # 5. Create initial working draft canvas in published_workflows table
+        # 5. Create initial working draft canvas in published_workflows table (initially empty)
         initial_draft = PublishedWorkflow(
             project_id=project_id,
             workflow_id=new_workflow.id,
@@ -329,7 +322,8 @@ async def save_workflow_draft(
         draft_row.workflow_json = payload.workflow_json
         draft_row.status = "DRAFT"
 
-    # Keep agentic_workflows status as DRAFT when editing
+    # Update active working draft in agentic_workflows
+    wf.workflow_json = payload.workflow_json
     wf.status = "DRAFT"
     if user_name:
         wf.updated_by = user_name
@@ -337,6 +331,7 @@ async def save_workflow_draft(
     try:
         await db.commit()
         await db.refresh(draft_row)
+        await db.refresh(wf)
         logger.info("Draft saved successfully", workflow_id=workflow_id, draft_id=draft_row.id)
         return draft_row
     except SQLAlchemyError:
@@ -410,6 +405,7 @@ async def publish_agentic_workflow(
     # 4. Update agentic_workflows state
     wf.status = "PUBLISHED"
     wf.version = next_ver
+    wf.workflow_json = copy.deepcopy(draft.workflow_json)
     wf.updated_by = pub_by
 
     try:
@@ -497,6 +493,7 @@ async def restore_published_version(
         draft_row.status = "DRAFT"
 
     wf.status = "DRAFT"
+    wf.workflow_json = copy.deepcopy(historical_row.workflow_json)
     if user_name:
         wf.updated_by = user_name
 

@@ -33,14 +33,12 @@ class AgenticWorkflowAddRequest(BaseModel):
             "example": {
                 "workflow_name": "Invoice Extraction",
                 "assigned_to": 1,
-                "description": "Extract fields from invoices",
             }
         },
     )
 
     workflow_name: str = Field(..., min_length=1, max_length=255, description="Name of the workflow")
     assigned_to: int = Field(..., gt=0, description="User ID from existing Users table to assign")
-    description: str | None = Field(default=None, description="Optional description of the workflow")
 
     @model_validator(mode="before")
     @classmethod
@@ -65,7 +63,6 @@ class AgenticWorkflowUpdate(BaseModel):
 
     workflow_name: str | None = None
     assigned_to: int | None = None
-    description: str | None = None
     status: str | None = None
     updated_by: str | None = None
 
@@ -143,7 +140,7 @@ class AgenticWorkflowOut(BaseModel):
     workflow_name: str
     assigned_to: int
     assigned_user: AssignedUserSummary | None = None
-    description: str | None = None
+    workflow_json: dict[str, Any] | None = None
     status: str
     version: str
     created_by: str | None = None
