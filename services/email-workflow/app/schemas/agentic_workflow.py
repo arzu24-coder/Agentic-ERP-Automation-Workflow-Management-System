@@ -22,9 +22,10 @@ class AssignedUserSummary(BaseModel):
 class AgenticWorkflowAddRequest(BaseModel):
     """Input for Phase 1 'Add Workflow' modal dialog.
 
-    Requires exactly:
+    Requires:
     1. workflow_name
     2. assigned_to
+    Optional: version (defaults to 'v1.0.0')
     """
 
     model_config = ConfigDict(
@@ -33,12 +34,14 @@ class AgenticWorkflowAddRequest(BaseModel):
             "example": {
                 "workflow_name": "Invoice Extraction",
                 "assigned_to": 1,
+                "version": "v1.0.0",
             }
         },
     )
 
     workflow_name: str = Field(..., min_length=1, max_length=255, description="Name of the workflow")
     assigned_to: int = Field(..., gt=0, description="User ID from existing Users table to assign")
+    version: str | None = Field(default="v1.0.0", description="Initial version tag (default: 'v1.0.0')")
 
     @model_validator(mode="before")
     @classmethod
@@ -73,6 +76,7 @@ class DraftSaveRequest(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
+                "version": "v1.0.0",
                 "workflow_json": {
                     "nodes": [
                         {
@@ -97,6 +101,7 @@ class DraftSaveRequest(BaseModel):
     )
 
     workflow_json: dict[str, Any] = Field(..., description="Canvas graph JSON definition")
+    version: str | None = Field(default=None, description="Optional working draft version tag from frontend")
 
     @field_validator("workflow_json", mode="before")
     @classmethod
@@ -113,21 +118,35 @@ class WorkflowPublishRequest(BaseModel):
     """Input schema for team member publishing a workflow."""
 
     model_config = ConfigDict(
+        extra="allow",
         json_schema_extra={
             "example": {
-                "bump_type": "patch",
-                "release_comments": "Published initial version",
-                "custom_version": None,
+                "version": "v1.0.1",
+                "release_comments": "Published version from frontend",
             }
         }
     )
 
-    bump_type: Literal["patch", "minor", "major"] = Field(
+    version: str | None = Field(
+        default=None,
+        description="Version tag provided by frontend (e.g. 'v1.0.0', 'v1.0.1')",
+    )
+    bump_type: Literal["patch", "minor", "major"] | None = Field(
         default="patch",
-        description="Semantic version bump: patch (v1.0.0->v1.0.1), minor (->v1.1.0), major (->v2.0.0)",
+        description="Fallback bump type if version is omitted: patch, minor, major",
     )
     release_comments: str | None = Field(default=None, description="Release comments")
-    custom_version: str | None = Field(default=None, description="Explicit version (e.g. v2.0.0)")
+    custom_version: str | None = Field(default=None, description="Alias for version")
+
+    @model_validator(mode="before")
+    @classmethod
+    def handle_version_alias(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if "version" in data and not data.get("custom_version"):
+                data["custom_version"] = data["version"]
+            elif "custom_version" in data and not data.get("version"):
+                data["version"] = data["custom_version"]
+        return data
 
 
 class AgenticWorkflowOut(BaseModel):
@@ -199,6 +218,7 @@ class MainWorkflowSaveRequest(BaseModel):
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
+                "version": "v1.0.0",
                 "workflow_json": {
                     "nodes": [
                         {
@@ -218,6 +238,7 @@ class MainWorkflowSaveRequest(BaseModel):
     )
 
     workflow_id: int | None = Field(default=None, description="Main workflow identifier")
+    version: str | None = Field(default=None, description="Version tag from frontend")
     workflow_json: dict[str, Any] = Field(..., description="Canvas graph connecting published sub-workflows")
     referenced_workflows: list[dict[str, Any]] = Field(
         default_factory=list,
@@ -229,16 +250,29 @@ class MainWorkflowPublishRequest(BaseModel):
     """Input schema for Project Manager publishing the Main Workflow (Phase 7)."""
 
     model_config = ConfigDict(
+        extra="allow",
         json_schema_extra={
             "example": {
-                "bump_type": "patch",
+                "version": "v1.0.0",
                 "release_comments": "Publish Master Pipeline v1.0.0",
             }
         }
     )
 
-    bump_type: Literal["patch", "minor", "major"] = Field(
+    version: str | None = Field(default=None, description="Version tag provided by frontend (e.g. 'v1.0.0')")
+    bump_type: Literal["patch", "minor", "major"] | None = Field(
         default="patch",
-        description="Version bump type: patch, minor, major",
+        description="Fallback version bump type if version is omitted: patch, minor, major",
     )
     release_comments: str | None = Field(default=None, description="Release notes for main workflow")
+    custom_version: str | None = Field(default=None, description="Alias for version")
+
+    @model_validator(mode="before")
+    @classmethod
+    def handle_version_alias(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if "version" in data and not data.get("custom_version"):
+                data["custom_version"] = data["version"]
+            elif "custom_version" in data and not data.get("version"):
+                data["version"] = data["custom_version"]
+        return data

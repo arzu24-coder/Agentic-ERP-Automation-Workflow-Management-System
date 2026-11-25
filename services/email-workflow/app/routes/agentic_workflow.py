@@ -115,7 +115,7 @@ async def get_workflow_draft(
 @router.put(
     "/{workflow_id}/draft",
     response_model=PublishedWorkflowOut,
-    summary="Save working draft canvas (Phase 2)",
+    summary="Agentic workflow",
 )
 async def save_workflow_draft(
     workflow_id: int,

@@ -136,13 +136,14 @@ async def create_agentic_workflow(
         )
 
     # 4. Create record in agentic_workflows (initial workflow_json is null)
+    initial_version = payload.version or "v1.0.0"
     new_workflow = AgenticWorkflow(
         project_id=project_id,
         workflow_name=payload.workflow_name,
         assigned_to=payload.assigned_to,
         workflow_json=None,
         status="DRAFT",
-        version="v1.0.0",
+        version=initial_version,
         created_by=effective_creator,
     )
     db.add(new_workflow)
@@ -158,7 +159,7 @@ async def create_agentic_workflow(
             workflow_json=copy.deepcopy(DEFAULT_INITIAL_CANVAS),
             referenced_workflows=[],
             status="DRAFT",
-            version="v1.0.0",
+            version=initial_version,
             created_by=effective_creator,
         )
         db.add(initial_draft)
@@ -314,17 +315,21 @@ async def save_workflow_draft(
             workflow_json=payload.workflow_json,
             referenced_workflows=[],
             status="DRAFT",
-            version=wf.version or "v1.0.0",
+            version=payload.version or wf.version or "v1.0.0",
             created_by=user_name,
         )
         db.add(draft_row)
     else:
         draft_row.workflow_json = payload.workflow_json
         draft_row.status = "DRAFT"
+        if payload.version:
+            draft_row.version = payload.version
 
     # Update active working draft in agentic_workflows
     wf.workflow_json = payload.workflow_json
     wf.status = "DRAFT"
+    if payload.version:
+        wf.version = payload.version
     if user_name:
         wf.updated_by = user_name
 
@@ -367,25 +372,27 @@ async def publish_agentic_workflow(
             detail=str(exc),
         ) from exc
 
-    # 2. Check if this is the first publish
-    pub_count_res = await db.execute(
-        select(func.count(PublishedWorkflow.id)).where(
-            PublishedWorkflow.workflow_id == workflow_id,
-            PublishedWorkflow.status == "PUBLISHED",
-        )
-    )
-    pub_count = pub_count_res.scalar() or 0
-
-    if pub_count == 0:
-        next_ver = payload.custom_version or "v1.0.0"
-        if not next_ver.startswith("v"):
-            next_ver = f"v{next_ver}"
+    # 2. Version determination: Directly prioritize frontend version if provided
+    frontend_ver = payload.version or payload.custom_version
+    if frontend_ver:
+        next_ver = frontend_ver.strip()
     else:
-        next_ver = calculate_next_semantic_version(
-            current_version=wf.version,
-            bump_type=payload.bump_type,
-            custom_version=payload.custom_version,
+        # Fallback to semantic bump if frontend does not provide version
+        pub_count_res = await db.execute(
+            select(func.count(PublishedWorkflow.id)).where(
+                PublishedWorkflow.workflow_id == workflow_id,
+                PublishedWorkflow.status == "PUBLISHED",
+            )
         )
+        pub_count = pub_count_res.scalar() or 0
+
+        if pub_count == 0:
+            next_ver = wf.version or "v1.0.0"
+        else:
+            next_ver = calculate_next_semantic_version(
+                current_version=wf.version,
+                bump_type=payload.bump_type or "patch",
+            )
 
     # 3. Create an immutable published snapshot row in published_workflows
     pub_by = publisher_name or wf.updated_by or wf.created_by or "Team Member"
@@ -734,6 +741,7 @@ async def save_main_workflow(
     res = await db.execute(stmt)
     main_row = res.scalar_one_or_none()
 
+    main_version = payload.version or "v1.0.0"
     if main_row is None:
         main_row = PublishedWorkflow(
             project_id=project_id,
@@ -741,7 +749,7 @@ async def save_main_workflow(
             workflow_json=payload.workflow_json,
             referenced_workflows=payload.referenced_workflows,
             status="DRAFT",
-            version="v1.0.0",
+            version=main_version,
             created_by=effective_creator,
         )
         db.add(main_row)
@@ -749,6 +757,8 @@ async def save_main_workflow(
         main_row.workflow_json = payload.workflow_json
         main_row.referenced_workflows = payload.referenced_workflows
         main_row.status = "DRAFT"
+        if payload.version:
+            main_row.version = payload.version
 
     try:
         await db.commit()
@@ -819,10 +829,14 @@ async def publish_main_workflow(
             )
 
     # 3. Create immutable published snapshot of Main Workflow
-    next_ver = calculate_next_semantic_version(
-        current_version=main_draft.version,
-        bump_type=payload.bump_type,
-    )
+    frontend_main_ver = payload.version or payload.custom_version
+    if frontend_main_ver:
+        next_ver = frontend_main_ver.strip()
+    else:
+        next_ver = calculate_next_semantic_version(
+            current_version=main_draft.version,
+            bump_type=payload.bump_type or "patch",
+        )
     effective_publisher = (
         publisher_name
         or project.created_by

@@ -251,6 +251,35 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(published.version, "v1.0.1")
         self.assertEqual(wf.version, "v1.0.1")
 
+    async def test_team_member_publish_with_frontend_explicit_version(self):
+        mock_db = AsyncMock()
+        wf = AgenticWorkflow(id=1, project_id=10, workflow_name="Invoice", assigned_to=5, status="DRAFT", version="v1.0.0")
+        draft_row = PublishedWorkflow(
+            id=100, project_id=10, workflow_id=1, status="DRAFT", workflow_json=VALID_CANVAS
+        )
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            if "from agentic_workflows" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = wf
+            elif "from published_workflows" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = draft_row
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+        published = await agentic_service.publish_agentic_workflow(
+            db=mock_db,
+            workflow_id=1,
+            payload=WorkflowPublishRequest(version="v2.5.0"),
+            publisher_name="Arzu",
+        )
+
+        self.assertEqual(published.status, "PUBLISHED")
+        self.assertEqual(published.version, "v2.5.0")
+        self.assertEqual(wf.version, "v2.5.0")
+
     async def test_pm_published_workflows_view_excludes_drafts(self):
         mock_db = AsyncMock()
         project = Project(id=10, project_name="Finance Workspace")
