@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.models.agentic_workflow import AgenticWorkflow
 from app.models.published_workflow import PublishedWorkflow
-from app.models.workflow import Workflow
 from app.routes.project import extract_user_identity
 from app.schemas.agentic_workflow import (
     AgenticWorkflowAddRequest,
@@ -17,9 +16,7 @@ from app.schemas.agentic_workflow import (
     PublishedWorkflowOut,
     WorkflowPublishRequest,
 )
-from app.schemas.workflow import WorkflowOut
 from app.services import agentic_workflow as agentic_service
-from app.services import project as project_service
 
 router = APIRouter(tags=["Agentic Workflows"])
 
@@ -29,15 +26,15 @@ router = APIRouter(tags=["Agentic Workflows"])
 
 @router.get(
     "/projects/{project_id}/workflows",
-    response_model=list[WorkflowOut],
+    response_model=list[AgenticWorkflowOut],
     summary="List workflows in project",
 )
 async def get_project_workflows(
     project_id: int,
     db: AsyncSession = Depends(get_db),
-) -> list[Workflow]:
-    """Retrieve all workflows organized within a given project workspace."""
-    return await project_service.list_project_workflows(db, project_id)
+) -> list[AgenticWorkflow]:
+    """Retrieve all agentic workflows organized within a given project workspace."""
+    return await agentic_service.list_project_agentic_workflows(db, project_id)
 
 
 @router.post(
@@ -66,6 +63,18 @@ async def add_agentic_workflow(
         payload=payload,
         creator_name=creator,
     )
+
+
+@router.get(
+    "",
+    response_model=list[AgenticWorkflowOut],
+    summary="List all agentic workflows",
+)
+async def list_all_agentic_workflows(
+    db: AsyncSession = Depends(get_db),
+) -> list[AgenticWorkflow]:
+    """Retrieve every workflow from the agentic_workflows table."""
+    return await agentic_service.list_all_agentic_workflows(db)
 
 
 @router.get(
