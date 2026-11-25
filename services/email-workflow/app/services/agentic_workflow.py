@@ -230,6 +230,39 @@ def verify_workflow_edit_permission(
             )
 
 
+async def list_all_agentic_workflows(db: AsyncSession) -> list[AgenticWorkflow]:
+    """Retrieve every agentic workflow, most recently updated first."""
+    try:
+        stmt = select(AgenticWorkflow).order_by(AgenticWorkflow.updated_at.desc())
+        result = await db.execute(stmt)
+        return list(result.scalars().all())
+    except SQLAlchemyError:
+        logger.exception("Error listing all agentic workflows")
+        raise InternalServerErrorException(
+            message="Unable to retrieve workflows",
+            detail="An error occurred while retrieving agentic workflows.",
+        )
+
+
+async def list_project_agentic_workflows(db: AsyncSession, project_id: int) -> list[AgenticWorkflow]:
+    """Retrieve all agentic workflows belonging to a project, most recently updated first."""
+    await get_project_by_id(db, project_id)
+    try:
+        stmt = (
+            select(AgenticWorkflow)
+            .where(AgenticWorkflow.project_id == project_id)
+            .order_by(AgenticWorkflow.updated_at.desc())
+        )
+        result = await db.execute(stmt)
+        return list(result.scalars().all())
+    except SQLAlchemyError:
+        logger.exception("Error listing agentic workflows for project %s", project_id)
+        raise InternalServerErrorException(
+            message="Unable to retrieve workflows for project",
+            detail=f"An error occurred while retrieving workflows for project {project_id}.",
+        )
+
+
 async def list_assigned_agentic_workflows(
     db: AsyncSession,
     user_id: int,
