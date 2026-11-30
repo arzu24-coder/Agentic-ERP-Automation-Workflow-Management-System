@@ -115,38 +115,146 @@ class DraftSaveRequest(BaseModel):
 
 
 class WorkflowPublishRequest(BaseModel):
-    """Input schema for team member publishing a workflow."""
+    """Input schema for team member publishing a workflow matching the frontend Publish modal.
+
+    Matches UI modal fields:
+    - Version Name * (Radio: Patch / Minor / Major)
+    - Release Comments (Textarea)
+    - Proposed Version (Optional text, e.g. 1.0.0 / 1.1.0)
+    """
 
     model_config = ConfigDict(
         extra="allow",
         json_schema_extra={
             "example": {
-                "version": "v1.0.1",
-                "release_comments": "Published version from frontend",
+                "version_name": "minor",
+                "release_comments": "Added new capabilities and bug fixes",
+                "proposed_version": "1.1.0",
             }
-        }
+        },
     )
 
+    version_name: Literal["patch", "minor", "major"] | str = Field(
+        default="patch",
+        description="Version Name from modal radio selection: 'patch', 'minor', or 'major'",
+    )
+    release_comments: str | None = Field(
+        default=None,
+        description="Release comments from textarea",
+    )
+    proposed_version: str | None = Field(
+        default=None,
+        description="Proposed version displayed in modal (e.g. '1.0.0', '1.1.0')",
+    )
+
+    # Shorthand & backward-compatible aliases
+    bump_type: Literal["patch", "minor", "major"] | None = Field(
+        default=None,
+        description="Alias for version_name",
+    )
+    version_type: str | None = Field(
+        default=None,
+        description="Alias for version_name",
+    )
     version: str | None = Field(
         default=None,
-        description="Version tag provided by frontend (e.g. 'v1.0.0', 'v1.0.1')",
+        description="Alias for proposed_version",
     )
-    bump_type: Literal["patch", "minor", "major"] | None = Field(
-        default="patch",
-        description="Fallback bump type if version is omitted: patch, minor, major",
+    custom_version: str | None = Field(
+        default=None,
+        description="Alias for proposed_version",
     )
-    release_comments: str | None = Field(default=None, description="Release comments")
-    custom_version: str | None = Field(default=None, description="Alias for version")
+    description: str | None = Field(
+        default=None,
+        description="Alias for release_comments",
+    )
+    comments: str | None = Field(
+        default=None,
+        description="Alias for release_comments",
+    )
+    notes: str | None = Field(
+        default=None,
+        description="Alias for release_comments",
+    )
 
     @model_validator(mode="before")
     @classmethod
-    def handle_version_alias(cls, data: Any) -> Any:
+    def handle_modal_payload(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            if "version" in data and not data.get("custom_version"):
-                data["custom_version"] = data["version"]
-            elif "custom_version" in data and not data.get("version"):
-                data["version"] = data["custom_version"]
+            # 1. Normalize Release Comments
+            desc = (
+                data.get("release_comments")
+                or data.get("comments")
+                or data.get("description")
+                or data.get("notes")
+            )
+            if desc is not None:
+                cleaned_desc = str(desc).strip()
+                data["release_comments"] = cleaned_desc
+                data["description"] = cleaned_desc
+                data["comments"] = cleaned_desc
+                data["notes"] = cleaned_desc
+
+            # 2. Normalize version_name / bump_type
+            raw_ver_name = data.get("version_name")
+            raw_bump = data.get("bump_type") or data.get("version_type")
+
+            # Check if version_name has 'patch', 'minor', or 'major'
+            bump_choice = None
+            if isinstance(raw_ver_name, str):
+                v_clean = raw_ver_name.lower().strip()
+                if "minor" in v_clean:
+                    bump_choice = "minor"
+                elif "major" in v_clean:
+                    bump_choice = "major"
+                elif "patch" in v_clean:
+                    bump_choice = "patch"
+
+            if not bump_choice and isinstance(raw_bump, str):
+                b_clean = raw_bump.lower().strip()
+                if "minor" in b_clean:
+                    bump_choice = "minor"
+                elif "major" in b_clean:
+                    bump_choice = "major"
+                elif "patch" in b_clean:
+                    bump_choice = "patch"
+
+            if bump_choice:
+                data["version_name"] = bump_choice
+                data["bump_type"] = bump_choice
+
+            # 3. Normalize proposed_version / version
+            raw_version = (
+                data.get("proposed_version")
+                or data.get("version")
+                or data.get("custom_version")
+            )
+            # If version_name was an actual semantic version like "1.0.0" or "v1.1.0"
+            if not raw_version and isinstance(raw_ver_name, str) and not bump_choice:
+                raw_version = raw_ver_name
+
+            if raw_version:
+                cleaned_v = str(raw_version).strip()
+                data["proposed_version"] = cleaned_v
+                data["version"] = cleaned_v
+                data["custom_version"] = cleaned_v
+
         return data
+
+
+class WorkflowPublishPreviewOut(BaseModel):
+    """Details to populate the Publish Workflow modal in frontend."""
+
+    workflow_id: int
+    workflow_name: str
+    current_published_version: str | None = None
+    proposed_version: str
+    proposed_versions: dict[str, str] = Field(
+        default_factory=dict,
+        description="Mapping of bump types ('patch', 'minor', 'major') to their proposed version strings",
+    )
+    is_first_publish: bool = False
+    status: str
 
 
 class AgenticWorkflowOut(BaseModel):
@@ -180,6 +288,7 @@ class PublishedWorkflowOut(BaseModel):
     referenced_workflows: list[dict[str, Any]] = Field(default_factory=list)
     status: str
     version: str
+    release_comments: str | None = None
     created_by: str | None = None
     published_by: str | None = None
     published_at: datetime | None = None
@@ -197,7 +306,11 @@ class PublishedWorkflowListItem(BaseModel):
     workflow_name: str
     assigned_member: AssignedUserSummary | None = None
     latest_published_version: str
+    release_comments: str | None = None
     published_by: str | None = None
+    published_at: datetime | str | None = None
+    workflow_status: str = "PUBLISHED"
+    total_versions: int = 1
     published_at: datetime | str | None = None
     workflow_status: str = "PUBLISHED"
     total_versions: int = 1
@@ -253,26 +366,77 @@ class MainWorkflowPublishRequest(BaseModel):
         extra="allow",
         json_schema_extra={
             "example": {
-                "version": "v1.0.0",
-                "release_comments": "Publish Master Pipeline v1.0.0",
+                "version_name": "minor",
+                "release_comments": "Publish Master Pipeline v1.1.0",
+                "proposed_version": "1.1.0",
             }
-        }
+        },
     )
 
-    version: str | None = Field(default=None, description="Version tag provided by frontend (e.g. 'v1.0.0')")
-    bump_type: Literal["patch", "minor", "major"] | None = Field(
+    version_name: Literal["patch", "minor", "major"] | str = Field(
         default="patch",
-        description="Fallback version bump type if version is omitted: patch, minor, major",
+        description="Version Name from modal radio selection: 'patch', 'minor', or 'major'",
     )
     release_comments: str | None = Field(default=None, description="Release notes for main workflow")
-    custom_version: str | None = Field(default=None, description="Alias for version")
+    proposed_version: str | None = Field(default=None, description="Proposed version from frontend modal")
+    bump_type: Literal["patch", "minor", "major"] | None = Field(
+        default=None,
+        description="Alias for version_name",
+    )
+    version: str | None = Field(default=None, description="Alias for proposed_version")
+    custom_version: str | None = Field(default=None, description="Alias for proposed_version")
+    description: str | None = Field(default=None, description="Alias for release_comments")
 
     @model_validator(mode="before")
     @classmethod
-    def handle_version_alias(cls, data: Any) -> Any:
+    def handle_aliases(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            if "version" in data and not data.get("custom_version"):
-                data["custom_version"] = data["version"]
-            elif "custom_version" in data and not data.get("version"):
-                data["version"] = data["custom_version"]
+            desc = (
+                data.get("description")
+                or data.get("release_comments")
+                or data.get("comments")
+                or data.get("notes")
+            )
+            if desc is not None:
+                data["description"] = str(desc).strip()
+                data["release_comments"] = str(desc).strip()
+
+            raw_ver_name = data.get("version_name")
+            raw_bump = data.get("bump_type") or data.get("version_type")
+
+            bump_choice = None
+            if isinstance(raw_ver_name, str):
+                v_clean = raw_ver_name.lower().strip()
+                if "minor" in v_clean:
+                    bump_choice = "minor"
+                elif "major" in v_clean:
+                    bump_choice = "major"
+                elif "patch" in v_clean:
+                    bump_choice = "patch"
+
+            if not bump_choice and isinstance(raw_bump, str):
+                b_clean = raw_bump.lower().strip()
+                if "minor" in b_clean:
+                    bump_choice = "minor"
+                elif "major" in b_clean:
+                    bump_choice = "major"
+                elif "patch" in b_clean:
+                    bump_choice = "patch"
+
+            if bump_choice:
+                data["version_name"] = bump_choice
+                data["bump_type"] = bump_choice
+
+            raw_version = (
+                data.get("proposed_version")
+                or data.get("version")
+                or data.get("custom_version")
+            )
+            if not raw_version and isinstance(raw_ver_name, str) and not bump_choice:
+                raw_version = raw_ver_name
+
+            if raw_version:
+                data["proposed_version"] = str(raw_version).strip()
+                data["version"] = str(raw_version).strip()
+                data["custom_version"] = str(raw_version).strip()
         return data

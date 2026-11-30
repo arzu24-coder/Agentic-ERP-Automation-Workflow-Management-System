@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any, TYPE_CHECKING
 
 from docforensic_common.db.base import Base
-from sqlalchemy import DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
@@ -47,6 +47,7 @@ class PublishedWorkflow(Base):
     created_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
     published_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    release_comments: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

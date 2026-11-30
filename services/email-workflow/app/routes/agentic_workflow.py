@@ -14,6 +14,7 @@ from app.schemas.agentic_workflow import (
     AgenticWorkflowOut,
     DraftSaveRequest,
     PublishedWorkflowOut,
+    WorkflowPublishPreviewOut,
     WorkflowPublishRequest,
 )
 from app.services import agentic_workflow as agentic_service
@@ -41,7 +42,7 @@ async def get_project_workflows(
     "/projects/{project_id}/workflows",
     response_model=AgenticWorkflowOut,
     status_code=status.HTTP_201_CREATED,
-    summary="Add Workflow and Assign to Team Member (Phase 1)",
+    summary="Add Workflow",
 )
 async def add_agentic_workflow(
     project_id: int,
@@ -80,7 +81,7 @@ async def list_all_agentic_workflows(
 @router.get(
     "/assigned",
     response_model=list[AgenticWorkflowOut],
-    summary="List workflows assigned to authenticated team member (Phase 2)",
+    summary="List workflows",
 )
 async def get_assigned_workflows(
     request: Request,
@@ -111,7 +112,7 @@ async def get_agentic_workflow(
 @router.get(
     "/{workflow_id}/draft",
     response_model=PublishedWorkflowOut,
-    summary="Open workflow working draft for visual builder (Phase 2)",
+    summary="get workflow by id",
 )
 async def get_workflow_draft(
     workflow_id: int,
@@ -153,10 +154,23 @@ async def save_workflow_draft(
     )
 
 
+@router.get(
+    "/{workflow_id}/publish",
+    response_model=WorkflowPublishPreviewOut,
+    summary="Get Preview Publish",
+)
+async def get_workflow_publish_preview(
+    workflow_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> WorkflowPublishPreviewOut:
+    """Retrieve details for frontend 'Publish Workflow' modal (current version & proposed versions)."""
+    return await agentic_service.get_workflow_publish_preview(db, workflow_id)
+
+
 @router.post(
     "/{workflow_id}/publish",
     response_model=PublishedWorkflowOut,
-    summary="Publish workflow draft to immutable published version (Phase 3 & 4)",
+    summary="Publish workflow",
 )
 async def publish_workflow(
     workflow_id: int,
@@ -182,7 +196,7 @@ async def publish_workflow(
 @router.get(
     "/{workflow_id}/versions",
     response_model=list[PublishedWorkflowOut],
-    summary="List all published versions for workflow (Phase 4)",
+    summary="published workflow list",
 )
 async def get_workflow_versions(
     workflow_id: int,
@@ -195,7 +209,7 @@ async def get_workflow_versions(
 @router.post(
     "/{workflow_id}/versions/{version_tag}/restore",
     response_model=PublishedWorkflowOut,
-    summary="Restore historical version into working draft (Phase 4)",
+    summary="Restore",
 )
 async def restore_workflow_version(
     workflow_id: int,

@@ -91,6 +91,33 @@ class TestSchemaValidation(unittest.TestCase):
         self.assertEqual(calculate_next_semantic_version("v1.0.0", bump_type="minor"), "v1.1.0")
         self.assertEqual(calculate_next_semantic_version("v1.0.0", bump_type="major"), "v2.0.0")
 
+        # Without 'v' prefix (as seen in frontend modal: 1.0.0 -> 1.0.1, 1.1.0, 2.0.0)
+        self.assertEqual(calculate_next_semantic_version("1.0.0", bump_type="patch"), "1.0.1")
+        self.assertEqual(calculate_next_semantic_version("1.0.0", bump_type="minor"), "1.1.0")
+        self.assertEqual(calculate_next_semantic_version("1.0.0", bump_type="major"), "2.0.0")
+
+    def test_publish_modal_schema_payload_variants(self):
+        """Verify modal form fields: radio bump_type/version_name, proposed_version, release_comments."""
+        # 1. Radio selected: Minor + Release Comments
+        p1 = WorkflowPublishRequest(bump_type="minor", release_comments="New extraction model")
+        self.assertEqual(p1.bump_type, "minor")
+        self.assertEqual(p1.release_comments, "New extraction model")
+
+        # 2. Field named version_name="minor" (from radio group 'Version Name *')
+        p2 = WorkflowPublishRequest(version_name="minor", comments="Bug fixes")
+        self.assertEqual(p2.bump_type, "minor")
+        self.assertEqual(p2.release_comments, "Bug fixes")
+
+        # 3. Form sends proposed_version="1.1.0"
+        p3 = WorkflowPublishRequest(proposed_version="1.1.0", release_comments="Minor update")
+        self.assertEqual(p3.version, "1.1.0")
+        self.assertEqual(p3.proposed_version, "1.1.0")
+
+        # 4. Form sends version_name="1.0.0"
+        p4 = WorkflowPublishRequest(version_name="1.0.0", description="Initial release")
+        self.assertEqual(p4.version, "1.0.0")
+        self.assertEqual(p4.release_comments, "Initial release")
+
 
 class TestPermissions(unittest.TestCase):
     def test_permission_assigned_user_allowed(self):
@@ -144,24 +171,19 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(wf.version, "v1.0.0")
         self.assertEqual(wf.created_by, "Arzu Mehreen")
         self.assertIsNone(wf.workflow_json)
-        self.assertEqual(mock_db.add.call_count, 2)
-        self.assertEqual(mock_db.commit.await_count, 2)
+        self.assertEqual(mock_db.add.call_count, 1)
+        self.assertEqual(mock_db.commit.await_count, 1)
 
     async def test_team_member_save_draft_stays_draft(self):
         mock_db = AsyncMock()
 
-        wf = AgenticWorkflow(id=1, project_id=10, workflow_name="Invoice", assigned_to=5, status="DRAFT")
-        draft_row = PublishedWorkflow(
-            id=100, project_id=10, workflow_id=1, status="DRAFT", workflow_json=VALID_CANVAS
-        )
+        wf = AgenticWorkflow(id=1, project_id=10, workflow_name="Invoice", assigned_to=5, status="DRAFT", workflow_json=VALID_CANVAS)
 
         def mock_execute(stmt):
             mock_res = MagicMock()
             stmt_str = str(stmt).lower()
             if "from agentic_workflows" in stmt_str:
                 mock_res.scalar_one_or_none.return_value = wf
-            elif "from published_workflows" in stmt_str:
-                mock_res.scalar_one_or_none.return_value = draft_row
             return mock_res
 
         mock_db.execute = AsyncMock(side_effect=mock_execute)
@@ -181,18 +203,15 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
             user_name="Arzu",
         )
 
-        self.assertEqual(res.status, "DRAFT")
-        self.assertEqual(len(res.workflow_json["nodes"]), 3)
+        self.assertEqual(res["status"], "DRAFT")
+        self.assertEqual(len(res["workflow_json"]["nodes"]), 3)
         self.assertEqual(wf.status, "DRAFT")
         self.assertEqual(wf.workflow_json, updated_canvas)
 
     async def test_team_member_publish_workflow_v1_0_0(self):
         mock_db = AsyncMock()
 
-        wf = AgenticWorkflow(id=1, project_id=10, workflow_name="Invoice", assigned_to=5, status="DRAFT", version="v1.0.0")
-        draft_row = PublishedWorkflow(
-            id=100, project_id=10, workflow_id=1, status="DRAFT", workflow_json=VALID_CANVAS
-        )
+        wf = AgenticWorkflow(id=1, project_id=10, workflow_name="Invoice", assigned_to=5, status="DRAFT", version="v1.0.0", workflow_json=VALID_CANVAS)
 
         def mock_execute(stmt):
             mock_res = MagicMock()
@@ -201,8 +220,6 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
                 mock_res.scalar_one_or_none.return_value = wf
             elif "count(published_workflows.id)" in stmt_str:
                 mock_res.scalar.return_value = 0
-            elif "from published_workflows" in stmt_str:
-                mock_res.scalar_one_or_none.return_value = draft_row
             return mock_res
 
         mock_db.execute = AsyncMock(side_effect=mock_execute)
@@ -222,10 +239,7 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
     async def test_team_member_publish_bump_to_v1_0_1(self):
         mock_db = AsyncMock()
 
-        wf = AgenticWorkflow(id=1, project_id=10, workflow_name="Invoice", assigned_to=5, status="PUBLISHED", version="v1.0.0")
-        draft_row = PublishedWorkflow(
-            id=100, project_id=10, workflow_id=1, status="DRAFT", workflow_json=VALID_CANVAS
-        )
+        wf = AgenticWorkflow(id=1, project_id=10, workflow_name="Invoice", assigned_to=5, status="PUBLISHED", version="v1.0.0", workflow_json=VALID_CANVAS)
 
         def mock_execute(stmt):
             mock_res = MagicMock()
@@ -234,8 +248,6 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
                 mock_res.scalar_one_or_none.return_value = wf
             elif "count(published_workflows.id)" in stmt_str:
                 mock_res.scalar.return_value = 1
-            elif "from published_workflows" in stmt_str:
-                mock_res.scalar_one_or_none.return_value = draft_row
             return mock_res
 
         mock_db.execute = AsyncMock(side_effect=mock_execute)
@@ -253,18 +265,13 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
 
     async def test_team_member_publish_with_frontend_explicit_version(self):
         mock_db = AsyncMock()
-        wf = AgenticWorkflow(id=1, project_id=10, workflow_name="Invoice", assigned_to=5, status="DRAFT", version="v1.0.0")
-        draft_row = PublishedWorkflow(
-            id=100, project_id=10, workflow_id=1, status="DRAFT", workflow_json=VALID_CANVAS
-        )
+        wf = AgenticWorkflow(id=1, project_id=10, workflow_name="Invoice", assigned_to=5, status="DRAFT", version="v1.0.0", workflow_json=VALID_CANVAS)
 
         def mock_execute(stmt):
             mock_res = MagicMock()
             stmt_str = str(stmt).lower()
             if "from agentic_workflows" in stmt_str:
                 mock_res.scalar_one_or_none.return_value = wf
-            elif "from published_workflows" in stmt_str:
-                mock_res.scalar_one_or_none.return_value = draft_row
             return mock_res
 
         mock_db.execute = AsyncMock(side_effect=mock_execute)
