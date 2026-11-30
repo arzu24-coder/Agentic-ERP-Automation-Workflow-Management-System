@@ -40,6 +40,9 @@ from app.schemas.agentic_workflow import (
     AssignedUserSummary,
     AvailablePublishedWorkflowItem,
     DraftSaveRequest,
+    ImportableSourceProject,
+    ImportableWorkflowItem,
+    ImportableWorkflowVersion,
     MainWorkflowPublishRequest,
     MainWorkflowSaveRequest,
     ProjectPublishedApiResponse,
@@ -47,6 +50,7 @@ from app.schemas.agentic_workflow import (
     PublishedWorkflowListItem,
     PublishedWorkflowOut,
     ReleaseHistoryItem,
+    WorkflowImportRequest,
     WorkflowPublishPreviewOut,
     WorkflowPublishRequest,
 )
@@ -1080,4 +1084,261 @@ async def get_project_published_api_details(
     )
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Import published workflows from another project
+# ─────────────────────────────────────────────────────────────────────────────
 
+
+async def list_importable_published_workflows(
+    db: AsyncSession,
+    exclude_project_id: int | None = None,
+    source_project_id: int | None = None,
+) -> list[ImportableWorkflowItem]:
+    """Return every published agentic workflow with all of its published versions.
+
+    Only rows belonging to a real agentic workflow of the same project are returned,
+    so Main Workflow snapshots (which have no agentic_workflows row) are excluded.
+    ``exclude_project_id`` hides the target project's own workflows;
+    ``source_project_id`` limits the list to one source project.
+    """
+    try:
+        stmt = select(PublishedWorkflow).where(PublishedWorkflow.status == "PUBLISHED")
+        if source_project_id is not None:
+            stmt = stmt.where(PublishedWorkflow.project_id == source_project_id)
+        if exclude_project_id is not None:
+            stmt = stmt.where(PublishedWorkflow.project_id != exclude_project_id)
+        res = await db.execute(stmt.order_by(PublishedWorkflow.id.desc()))
+        published_rows = list(res.scalars().all())
+        if not published_rows:
+            return []
+
+        wf_ids = {row.workflow_id for row in published_rows}
+        wf_res = await db.execute(select(AgenticWorkflow).where(AgenticWorkflow.id.in_(wf_ids)))
+        agentic_wf_map = {w.id: w for w in wf_res.scalars().all()}
+    except SQLAlchemyError as exc:
+        logger.exception("Error listing importable published workflows")
+        raise InternalServerErrorException(
+            message="Unable to retrieve importable workflows",
+            detail="An error occurred while retrieving published workflows for import.",
+        ) from exc
+
+    # Rows are newest first, so the first row seen per workflow is its latest version.
+    versions_by_wf: dict[int, list[ImportableWorkflowVersion]] = {}
+    for row in published_rows:
+        awf = agentic_wf_map.get(row.workflow_id)
+        if awf is None or awf.project_id != row.project_id:
+            continue
+        versions_by_wf.setdefault(row.workflow_id, []).append(
+            ImportableWorkflowVersion(
+                published_id=row.id,
+                version=row.version,
+                release_comments=row.release_comments,
+                published_by=row.published_by,
+                published_at=row.published_at,
+            )
+        )
+
+    items: list[ImportableWorkflowItem] = []
+    for wid, versions in versions_by_wf.items():
+        awf = agentic_wf_map[wid]
+        assigned_summary: AssignedUserSummary | None = None
+        if awf.assigned_user:
+            assigned_summary = AssignedUserSummary(
+                id=awf.assigned_user.id,
+                full_name=awf.assigned_user.full_name,
+                email=awf.assigned_user.email,
+            )
+        project = getattr(awf, "project", None)
+        items.append(
+            ImportableWorkflowItem(
+                source_project_id=awf.project_id,
+                source_project_name=project.project_name if project else None,
+                source_workflow_id=wid,
+                workflow_name=awf.workflow_name,
+                assigned_member=assigned_summary,
+                latest_version=versions[0].version,
+                total_versions=len(versions),
+                versions=versions,
+            )
+        )
+    return items
+
+
+async def list_importable_source_projects(
+    db: AsyncSession,
+    exclude_project_id: int | None = None,
+) -> list[ImportableSourceProject]:
+    """Projects that have at least one published agentic workflow (Import modal 'Source Project')."""
+    items = await list_importable_published_workflows(db, exclude_project_id=exclude_project_id)
+    projects: dict[int, ImportableSourceProject] = {}
+    for item in items:
+        entry = projects.get(item.source_project_id)
+        if entry is None:
+            projects[item.source_project_id] = ImportableSourceProject(
+                project_id=item.source_project_id,
+                project_name=item.source_project_name,
+                workflow_count=1,
+            )
+        else:
+            entry.workflow_count += 1
+    return sorted(projects.values(), key=lambda p: (p.project_name or "").lower())
+
+
+def _is_unique_violation(exc: IntegrityError) -> bool:
+    """True if the IntegrityError is a unique-constraint violation (Postgres SQLSTATE 23505)."""
+    orig = getattr(exc, "orig", None)
+    code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    if code:
+        return code == "23505"
+    return "unique" in str(orig or exc).lower()
+
+
+def _normalize_version(version: str | None) -> str:
+    """Compare versions ignoring case and a leading 'v' ('1.1.0' == 'v1.1.0')."""
+    return str(version or "").strip().lstrip("vV").lower()
+
+
+async def import_published_workflow(
+    db: AsyncSession,
+    target_project_id: int,
+    payload: WorkflowImportRequest,
+    importer_name: str | None = None,
+) -> dict[str, Any]:
+    """Import one published version of a workflow from another project into ``target_project_id``.
+
+    - The source must be a PUBLISHED version (``payload.version``) of ``payload.source_workflow_id``
+      in ``payload.source_project_id``.
+    - The target project must not already have a workflow with the same name.
+    - Only a new row in ``agentic_workflows`` is created (status DRAFT, same version, no assignee,
+      canvas deep-copied from that published version). Nothing is written to ``published_workflows``;
+      that happens when someone publishes the imported workflow via ``POST /{workflow_id}/publish``.
+    - The source workflow and its published history are never modified.
+    """
+    source_project_id = payload.source_project_id
+    if source_project_id == target_project_id:
+        raise BadRequestException(
+            message="Invalid import target",
+            detail="Source project and target project must be different.",
+        )
+
+    target_project = await get_project_by_id(db, target_project_id)
+    source_project = await get_project_by_id(db, source_project_id)
+
+    if payload.source_project_name and (
+        (source_project.project_name or "").strip().lower() != payload.source_project_name.lower()
+    ):
+        raise BadRequestException(
+            message="Source project mismatch",
+            detail=(
+                f"Project {source_project_id} is named '{source_project.project_name}', "
+                f"not '{payload.source_project_name}'."
+            ),
+        )
+
+    source_wf = await get_agentic_workflow_by_id(db, payload.source_workflow_id)
+    if source_wf.project_id != source_project_id:
+        raise BadRequestException(
+            message="Workflow not in source project",
+            detail=(
+                f"Workflow {payload.source_workflow_id} does not belong to source project {source_project_id}."
+            ),
+        )
+
+    # Find the requested published version ('1.1.0' matches 'v1.1.0').
+    pub_res = await db.execute(
+        select(PublishedWorkflow)
+        .where(
+            PublishedWorkflow.project_id == source_project_id,
+            PublishedWorkflow.workflow_id == source_wf.id,
+            PublishedWorkflow.status == "PUBLISHED",
+        )
+        .order_by(PublishedWorkflow.id.desc())
+    )
+    wanted = _normalize_version(payload.version)
+    source_pub = next(
+        (row for row in pub_res.scalars().all() if _normalize_version(row.version) == wanted),
+        None,
+    )
+    if source_pub is None:
+        raise NotFoundException(
+            message="Version not found",
+            detail=(
+                f"Version '{payload.version}' of workflow '{source_wf.workflow_name}' has not been published "
+                f"in project {source_project_id}."
+            ),
+        )
+
+    # The target project must not already contain a workflow with this name.
+    workflow_name = payload.workflow_name or source_wf.workflow_name
+    dup_res = await db.execute(
+        select(AgenticWorkflow).where(
+            AgenticWorkflow.project_id == target_project_id,
+            AgenticWorkflow.workflow_name == workflow_name,
+        )
+    )
+    if dup_res.scalar_one_or_none():
+        raise ConflictException(
+            message="Workflow already exists",
+            detail=f"A workflow named '{workflow_name}' already exists in project {target_project_id}.",
+        )
+
+    creator = (
+        importer_name
+        or target_project.created_by
+        or (target_project.user.full_name if getattr(target_project, "user", None) else None)
+    )
+    new_wf = AgenticWorkflow(
+        project_id=target_project_id,
+        workflow_name=workflow_name,
+        assigned_to=None,
+        workflow_json=copy.deepcopy(source_pub.workflow_json) or copy.deepcopy(DEFAULT_INITIAL_CANVAS),
+        status="DRAFT",  # becomes PUBLISHED (and lands in published_workflows) when someone publishes it
+        version=source_pub.version,
+        created_by=creator,
+        updated_by=creator,
+    )
+    db.add(new_wf)
+
+    try:
+        await db.commit()
+        await db.refresh(new_wf)
+    except IntegrityError as exc:
+        await db.rollback()
+        # Only a unique violation means the name is taken (race with the check above).
+        # Anything else (e.g. NOT NULL on assigned_to when migration 012 is missing) is a real error.
+        if _is_unique_violation(exc):
+            raise ConflictException(
+                message="Workflow already exists",
+                detail=f"A workflow named '{workflow_name}' already exists in project {target_project_id}.",
+            ) from exc
+        logger.exception("Integrity error importing workflow into project %s", target_project_id)
+        raise InternalServerErrorException(
+            message="Unable to import workflow",
+            detail=f"Database rejected the imported workflow: {getattr(exc, 'orig', exc)}",
+        ) from exc
+    except SQLAlchemyError as exc:
+        await db.rollback()
+        logger.exception("Database error importing workflow into project %s", target_project_id)
+        raise InternalServerErrorException(
+            message="Unable to import workflow",
+            detail=f"An error occurred while importing the workflow into project {target_project_id}.",
+        ) from exc
+
+    logger.info(
+        "Workflow imported",
+        source_project_id=source_project_id,
+        source_workflow_id=source_wf.id,
+        source_published_id=source_pub.id,
+        version=source_pub.version,
+        target_project_id=target_project_id,
+        new_workflow_id=new_wf.id,
+    )
+    return {
+        "workflow": new_wf,
+        "target_project_id": target_project_id,
+        "source_project_id": source_project_id,
+        "source_project_name": source_project.project_name,
+        "source_workflow_id": source_wf.id,
+        "source_workflow_name": source_wf.workflow_name,
+        "source_version": source_pub.version,
+    }
