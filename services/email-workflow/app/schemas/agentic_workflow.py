@@ -265,7 +265,7 @@ class AgenticWorkflowOut(BaseModel):
     id: int
     project_id: int
     workflow_name: str
-    assigned_to: int
+    assigned_to: int | None = None
     assigned_user: AssignedUserSummary | None = None
     workflow_json: dict[str, Any] | None = None
     status: str
@@ -323,6 +323,107 @@ class AvailablePublishedWorkflowItem(BaseModel):
     workflow_name: str
     available_versions: list[dict[str, Any]]
     latest_version: str
+
+
+class ImportableWorkflowVersion(BaseModel):
+    """One published version of a workflow that can be imported into another project."""
+
+    published_id: int
+    version: str
+    release_comments: str | None = None
+    published_by: str | None = None
+    published_at: datetime | None = None
+
+
+class ImportableSourceProject(BaseModel):
+    """A project that has at least one published agentic workflow (Import modal 'Source Project')."""
+
+    project_id: int
+    project_name: str | None = None
+    workflow_count: int
+
+
+class ImportableWorkflowItem(BaseModel):
+    """A published agentic workflow (with all of its published versions) available for import."""
+
+    source_project_id: int
+    source_project_name: str | None = None
+    source_workflow_id: int
+    workflow_name: str
+    assigned_member: AssignedUserSummary | None = None
+    latest_version: str
+    total_versions: int
+    versions: list[ImportableWorkflowVersion]
+
+
+class WorkflowImportRequest(BaseModel):
+    """Body of ``POST /agentic-workflows/projects/{project_id}/import``.
+
+    ``project_id`` in the path is the project to import INTO; this body describes what to import FROM:
+    a specific published ``version`` of ``source_workflow_id`` in ``source_project_id``.
+    """
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "source_project_id": 1,
+                "source_project_name": "Finance Workspace",
+                "source_workflow_id": 1,
+                "version": "1.1.0",
+                "workflow_name": "Invoice Extractions",
+            }
+        },
+    )
+
+    source_project_id: int = Field(..., gt=0, description="Project to import the workflow FROM")
+    source_project_name: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Name of the source project (checked against source_project_id when given)",
+    )
+    source_workflow_id: int = Field(..., gt=0, description="Agentic workflow id in the source project")
+    version: str = Field(..., min_length=1, max_length=50, description="Published version to import, e.g. '1.1.0'")
+    workflow_name: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Workflow name in the target project (defaults to the source workflow's name)",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_keys(cls, data: Any) -> Any:
+        # Accept keys regardless of case, e.g. "Source_project_id".
+        if isinstance(data, dict):
+            return {k.lower() if isinstance(k, str) else k: v for k, v in data.items()}
+        return data
+
+    @field_validator("source_project_name", "workflow_name")
+    @classmethod
+    def strip_optional(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = v.strip()
+        return v or None
+
+    @field_validator("version")
+    @classmethod
+    def strip_version(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("version cannot be empty")
+        return v
+
+
+class WorkflowImportOut(BaseModel):
+    """Result of importing a published workflow version into a project."""
+
+    workflow: AgenticWorkflowOut
+    target_project_id: int
+    source_project_id: int
+    source_project_name: str | None = None
+    source_workflow_id: int
+    source_workflow_name: str
+    source_version: str
 
 
 class MainWorkflowSaveRequest(BaseModel):

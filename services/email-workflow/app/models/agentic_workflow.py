@@ -38,9 +38,10 @@ class AgenticWorkflow(Base):
         index=True,
     )
     workflow_name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
-    assigned_to: Mapped[int] = mapped_column(
+    # Nullable: workflows imported from another project's published version are unassigned.
+    assigned_to: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     workflow_json: Mapped[dict[str, Any] | None] = mapped_column(JSONType, nullable=True, default=None)
@@ -59,4 +60,4 @@ class AgenticWorkflow(Base):
     )
 
     project: Mapped[Project] = relationship("Project", foreign_keys=[project_id], lazy="selectin")
-    assigned_user: Mapped[User] = relationship("User", foreign_keys=[assigned_to], lazy="selectin")
+    assigned_user: Mapped[User | None] = relationship("User", foreign_keys=[assigned_to], lazy="selectin")
