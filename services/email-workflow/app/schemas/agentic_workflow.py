@@ -379,6 +379,18 @@ class MainWorkflowPublishRequest(BaseModel):
     )
     release_comments: str | None = Field(default=None, description="Release notes for main workflow")
     proposed_version: str | None = Field(default=None, description="Proposed version from frontend modal")
+    workflow_json: dict[str, Any] = Field(
+        default_factory=lambda: {"nodes": [], "edges": []},
+        description="Master workflow canvas graph with nodes & edges directly from frontend",
+    )
+    referenced_workflows: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Published workflows referenced in this pipeline: [{'workflow_id': 1, 'version': '1.1.0'}]",
+    )
+    workflow_id: int | None = Field(
+        default=None,
+        description="Optional workflow_id for the main workflow (defaults to project_id * 1000 + 1)",
+    )
     bump_type: Literal["patch", "minor", "major"] | None = Field(
         default=None,
         description="Alias for version_name",
@@ -391,6 +403,8 @@ class MainWorkflowPublishRequest(BaseModel):
     @classmethod
     def handle_aliases(cls, data: Any) -> Any:
         if isinstance(data, dict):
+            if "canvas" in data and "workflow_json" not in data:
+                data["workflow_json"] = data["canvas"]
             desc = (
                 data.get("description")
                 or data.get("release_comments")
@@ -440,3 +454,49 @@ class MainWorkflowPublishRequest(BaseModel):
                 data["version"] = str(raw_version).strip()
                 data["custom_version"] = str(raw_version).strip()
         return data
+
+
+# ── Published API Response Schemas ────────────────────────────────────────────
+
+
+class ReleaseHistoryItem(BaseModel):
+    """Release history item for published API modal."""
+
+    model_config = ConfigDict(extra="allow")
+
+    version: str = Field(description="Published version (e.g. 1.1.0)")
+    comments: str = Field(default="", description="Release comments")
+    publishedAt: str = Field(description="ISO 8601 UTC timestamp (e.g. 2026-11-30T08:09:29.796Z)")
+
+
+class PublishedWorkflowItem(BaseModel):
+    """Sub-workflow item in the published API response."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str = Field(description="Workflow ID as string (e.g. '1', '2')")
+    name: str = Field(description="Workflow name (e.g. Document Processing)")
+    version: str = Field(description="Published version (e.g. 1.1.0)")
+    status: str = Field(default="PUBLISHED", description="Workflow status")
+    workflow_json: dict[str, Any] = Field(default_factory=dict, description="Canvas graph with nodes and edges")
+
+
+class ProjectPublishedApiResponse(BaseModel):
+    """Exact response payload matching the frontend 'Published API' modal."""
+
+    model_config = ConfigDict(extra="allow")
+
+    project_id: str = Field(description="Project ID as string (e.g. '3', '9')")
+    project: str = Field(description="Project name (e.g. Automated Contract Project)")
+    published_version: str = Field(default="1.0.0", description="Latest published version")
+    release_comments: str = Field(default="", description="Latest release comments")
+    release_history: list[ReleaseHistoryItem] = Field(
+        default_factory=list,
+        description="Chronological release history",
+    )
+    workflows: list[PublishedWorkflowItem] = Field(
+        default_factory=list,
+        description="Published workflows included in this project",
+    )
+
+

@@ -353,28 +353,91 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
 
         mock_db.execute = AsyncMock(side_effect=mock_execute)
 
-        saved = await agentic_service.save_main_workflow(
-            db=mock_db,
-            project_id=10,
-            payload=MainWorkflowSaveRequest(
-                workflow_id=10001,
-                workflow_json=VALID_CANVAS,
-                referenced_workflows=[{"workflow_id": 1, "version": "v1.0.0"}],
-            ),
-            creator_name="PM_User",
-        )
-        self.assertEqual(saved.status, "DRAFT")
-
         published_main = await agentic_service.publish_main_workflow(
             db=mock_db,
             project_id=10,
-            payload=MainWorkflowPublishRequest(),
+            payload=MainWorkflowPublishRequest(
+                workflow_json=VALID_CANVAS,
+                referenced_workflows=[{"workflow_id": 1, "version": "v1.0.0"}],
+                proposed_version="1.1.0",
+                release_comments="Direct publish without draft save",
+            ),
             publisher_name="PM_User",
         )
 
         self.assertEqual(published_main.status, "PUBLISHED")
-        self.assertEqual(published_main.version, "v1.0.1")
+        self.assertEqual(published_main.version, "1.1.0")
+        self.assertEqual(published_main.release_comments, "Direct publish without draft save")
         self.assertEqual(project.status, "PUBLISHED")
+
+    async def test_get_project_published_api_details(self):
+        """Test retrieving Published API structure matching the frontend modal under /published-api."""
+        mock_db = AsyncMock()
+        project = Project(
+            id=10,
+            project_name="Integration Project",
+            version_name="v1.0",
+            status="PUBLISHED",
+        )
+        sub_wf = AgenticWorkflow(
+            id=1,
+            project_id=10,
+            workflow_name="Document Processing",
+            status="PUBLISHED",
+            version="1.1.0",
+        )
+        pub_sub = PublishedWorkflow(
+            id=101,
+            project_id=10,
+            workflow_id=1,
+            status="PUBLISHED",
+            version="1.1.0",
+            workflow_json=VALID_CANVAS,
+            referenced_workflows=[],
+            release_comments="Sub workflow release",
+        )
+        pub_main = PublishedWorkflow(
+            id=102,
+            project_id=10,
+            workflow_id=10001,
+            status="PUBLISHED",
+            version="1.1.0",
+            workflow_json=VALID_CANVAS,
+            referenced_workflows=[{"workflow_id": 1, "version": "1.1.0"}],
+            release_comments="Main workflow release",
+        )
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt)
+            if "FROM projects" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = project
+            elif "FROM published_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [pub_main, pub_sub]
+            elif "FROM agentic_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [sub_wf]
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+        api_res = await agentic_service.get_project_published_api_details(
+            db=mock_db,
+            project_id=10,
+        )
+
+        self.assertEqual(api_res.project_id, "10")
+        self.assertEqual(api_res.project, "Integration Project")
+        self.assertEqual(api_res.published_version, "1.1.0")
+        self.assertEqual(api_res.release_comments, "Main workflow release")
+        self.assertEqual(len(api_res.release_history), 1)
+        self.assertEqual(api_res.release_history[0].version, "1.1.0")
+        self.assertEqual(len(api_res.workflows), 1)
+        self.assertEqual(api_res.workflows[0].id, "1")
+        self.assertEqual(api_res.workflows[0].name, "Document Processing")
+        self.assertEqual(api_res.workflows[0].version, "1.1.0")
+        self.assertEqual(api_res.workflows[0].status, "PUBLISHED")
+        self.assertIn("nodes", api_res.workflows[0].workflow_json)
+        self.assertIn("edges", api_res.workflows[0].workflow_json)
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ from app.routes.email import router as email_router
 from app.routes.email_receive import router as email_receive_router
 from app.routes.execution import router as execution_router
 from app.routes.project import router as project_router
+from app.routes.published_api import router as published_api_router
 from app.routes.s3 import router as s3_router
 from app.routes.schedule import router as schedule_router
 from app.routes.workflow import router as workflow_router
@@ -75,6 +76,7 @@ app.include_router(email_router, prefix="/email")
 app.include_router(email_receive_router, prefix="/email/receive")
 app.include_router(s3_router, prefix="/s3")
 app.include_router(project_router, prefix="/projects")
+app.include_router(published_api_router, prefix="/published-api")
 app.include_router(workflow_router, prefix="/workflows")
 app.include_router(agentic_router, prefix="/agentic-workflows")
 app.include_router(execution_router, prefix="/executions")

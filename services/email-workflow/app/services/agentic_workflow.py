@@ -42,7 +42,11 @@ from app.schemas.agentic_workflow import (
     DraftSaveRequest,
     MainWorkflowPublishRequest,
     MainWorkflowSaveRequest,
+    ProjectPublishedApiResponse,
+    PublishedWorkflowItem,
     PublishedWorkflowListItem,
+    PublishedWorkflowOut,
+    ReleaseHistoryItem,
     WorkflowPublishPreviewOut,
     WorkflowPublishRequest,
 )
@@ -814,10 +818,14 @@ async def publish_main_workflow(
     payload: MainWorkflowPublishRequest,
     publisher_name: str | None = None,
 ) -> PublishedWorkflow:
-    """Validate and publish the Project Manager's Main Workflow (Phase 7)."""
+    """Validate and directly publish the Project Manager's Main Workflow (Phase 7).
+
+    Accepts workflow_json and referenced_workflows directly from the frontend request,
+    storing the immutable snapshot directly into published_workflows table.
+    """
     project = await get_project_by_id(db, project_id)
 
-    # Find the latest draft main workflow row
+    # 1. Canvas & References: Take directly from frontend payload (or fallback to previous draft if any)
     main_draft_stmt = (
         select(PublishedWorkflow)
         .where(
@@ -829,68 +837,96 @@ async def publish_main_workflow(
     res = await db.execute(main_draft_stmt)
     main_draft = res.scalar_one_or_none()
 
-    if not main_draft:
-        raise NotFoundException(
-            message="Main workflow draft not found",
-            detail=f"No main workflow draft found to publish in project {project_id}.",
-        )
+    canvas = payload.workflow_json
+    if not (canvas and (canvas.get("nodes") or canvas.get("edges"))) and main_draft:
+        canvas = main_draft.workflow_json or DEFAULT_INITIAL_CANVAS
 
-    # 1. Validate Main Workflow canvas definition
-    try:
-        validate_workflow_definition(main_draft.workflow_json, registered_types())
-    except WorkflowValidationError as exc:
-        raise BadRequestException(
-            message="Invalid Main Workflow definition",
-            detail=str(exc),
-        ) from exc
+    referenced = payload.referenced_workflows
+    if not referenced and main_draft and main_draft.referenced_workflows:
+        referenced = main_draft.referenced_workflows
 
-    # 2. Validate all referenced individual workflow version IDs
-    for item in main_draft.referenced_workflows:
-        wid = item.get("workflow_id")
-        if not wid:
-            continue
-        pub_check = await db.execute(
-            select(PublishedWorkflow.id).where(
-                PublishedWorkflow.project_id == project_id,
-                PublishedWorkflow.workflow_id == wid,
-                PublishedWorkflow.status == "PUBLISHED",
-            )
-        )
-        if not pub_check.scalar_one_or_none():
+    target_wf_id = payload.workflow_id or (main_draft.workflow_id if main_draft else (project_id * 1000 + 1))
+
+    # 2. Validate Main Workflow canvas definition if nodes are provided
+    if canvas and canvas.get("nodes"):
+        try:
+            validate_workflow_definition(canvas, registered_types())
+        except WorkflowValidationError as exc:
             raise BadRequestException(
-                message="Unpublished workflow referenced in Main Workflow",
-                detail=f"Referenced workflow with ID '{wid}' has no published version.",
-            )
+                message="Invalid Main Workflow definition",
+                detail=str(exc),
+            ) from exc
 
-    # 3. Create immutable published snapshot of Main Workflow
-    frontend_main_ver = payload.version or payload.custom_version
+    # 3. Validate referenced individual workflows are published
+    if referenced:
+        ref_ids = [item.get("workflow_id") for item in referenced if item.get("workflow_id")]
+        if ref_ids:
+            pub_res = await db.execute(
+                select(PublishedWorkflow.workflow_id).where(
+                    PublishedWorkflow.project_id == project_id,
+                    PublishedWorkflow.workflow_id.in_(ref_ids),
+                    PublishedWorkflow.status == "PUBLISHED",
+                )
+            )
+            found_published = set(pub_res.scalars().all())
+            for item in referenced:
+                wid = item.get("workflow_id")
+                if wid and wid not in found_published:
+                    raise BadRequestException(
+                        message="Unpublished workflow referenced in Main Workflow",
+                        detail=f"Referenced workflow with ID '{wid}' has no published version.",
+                    )
+
+    # 4. Determine published version
+    frontend_main_ver = payload.version or payload.proposed_version or payload.custom_version
     if frontend_main_ver:
         next_ver = frontend_main_ver.strip()
     else:
+        # Check latest published main workflow row for this project
+        latest_main_res = await db.execute(
+            select(PublishedWorkflow.version).where(
+                PublishedWorkflow.project_id == project_id,
+                PublishedWorkflow.workflow_id == target_wf_id,
+                PublishedWorkflow.status == "PUBLISHED",
+            ).order_by(PublishedWorkflow.id.desc())
+        )
+        prev_ver = latest_main_res.scalar() or (main_draft.version if main_draft else "1.0.0")
         next_ver = calculate_next_semantic_version(
-            current_version=main_draft.version,
+            current_version=prev_ver,
             bump_type=payload.bump_type or "patch",
         )
+
     effective_publisher = (
         publisher_name
         or project.created_by
         or (project.user.full_name if getattr(project, "user", None) and project.user.full_name else None)
         or (project.user.email if getattr(project, "user", None) and project.user.email else None)
     )
+
+    # 5. Create immutable published snapshot of Main Workflow
     published_main = PublishedWorkflow(
         project_id=project_id,
-        workflow_id=main_draft.workflow_id,
-        workflow_json=copy.deepcopy(main_draft.workflow_json),
-        referenced_workflows=copy.deepcopy(main_draft.referenced_workflows),
+        workflow_id=target_wf_id,
+        workflow_json=copy.deepcopy(canvas),
+        referenced_workflows=copy.deepcopy(referenced),
         status="PUBLISHED",
         version=next_ver,
-        created_by=main_draft.created_by,
+        release_comments=payload.release_comments,
+        created_by=effective_publisher,
         published_by=effective_publisher,
         published_at=datetime.now(timezone.utc),
     )
     db.add(published_main)
 
-    # 4. Mark project status as PUBLISHED
+    # 6. Clean up any leftover DRAFT rows for this project in published_workflows
+    await db.execute(
+        sql_delete(PublishedWorkflow).where(
+            PublishedWorkflow.project_id == project_id,
+            PublishedWorkflow.status == "DRAFT",
+        )
+    )
+
+    # 7. Mark project status as PUBLISHED
     project.status = "PUBLISHED"
 
     try:
@@ -905,3 +941,143 @@ async def publish_main_workflow(
             message="Unable to publish main workflow",
             detail=f"An error occurred while publishing main workflow for project {project_id}.",
         )
+
+
+async def get_project_published_api_details(
+    db: AsyncSession,
+    project_id: int,
+) -> ProjectPublishedApiResponse:
+    """Retrieve the exact Published API structure for a project (Phase 7 modal).
+
+    Returns project_id, project name, published_version, release_comments,
+    release_history, and workflows list (with full canvas workflow_json nodes & edges).
+    """
+    project = await get_project_by_id(db, project_id)
+
+    # 1. Fetch all PUBLISHED rows for this project, ordered newest first
+    stmt = (
+        select(PublishedWorkflow)
+        .where(
+            PublishedWorkflow.project_id == project_id,
+            PublishedWorkflow.status == "PUBLISHED",
+        )
+        .order_by(PublishedWorkflow.id.desc())
+    )
+    res = await db.execute(stmt)
+    published_rows = list(res.scalars().all())
+
+    if not published_rows:
+        raise NotFoundException(
+            message="No published workflows found",
+            detail=f"Project with ID '{project_id}' does not have any published workflows.",
+        )
+
+    # 2. Check if there is a published Main Workflow (workflow_id >= project_id * 1000 or referenced_workflows is non-empty)
+    main_rows = [
+        r
+        for r in published_rows
+        if (r.referenced_workflows and len(r.referenced_workflows) > 0)
+        or r.workflow_id >= project_id * 1000
+    ]
+    latest_main = main_rows[0] if main_rows else None
+
+    # Determine project-level published version and comments
+    if latest_main:
+        published_version = latest_main.version
+        release_comments = latest_main.release_comments or ""
+        history_source = main_rows
+    else:
+        latest_row = published_rows[0]
+        published_version = latest_row.version
+        release_comments = latest_row.release_comments or ""
+        history_source = published_rows
+
+    # 3. Construct release_history
+    release_history: list[ReleaseHistoryItem] = []
+    seen_history_versions: set[str] = set()
+    for row in history_source:
+        ver = row.version or "1.0.0"
+        if ver in seen_history_versions:
+            continue
+        seen_history_versions.add(ver)
+
+        pub_time_str = (
+            row.published_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+            if row.published_at
+            else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+        )
+        release_history.append(
+            ReleaseHistoryItem(
+                version=ver,
+                comments=row.release_comments or "",
+                publishedAt=pub_time_str,
+            )
+        )
+
+    # 4. Fetch sub-workflows definitions
+    awf_stmt = select(AgenticWorkflow).where(AgenticWorkflow.project_id == project_id)
+    awf_res = await db.execute(awf_stmt)
+    awf_map = {w.id: w for w in awf_res.scalars().all()}
+
+    workflows_list: list[PublishedWorkflowItem] = []
+    included_wf_ids: set[int] = set()
+
+    if latest_main and latest_main.referenced_workflows:
+        for ref in latest_main.referenced_workflows:
+            ref_wid = ref.get("workflow_id")
+            ref_ver = ref.get("version")
+            if not ref_wid or ref_wid in included_wf_ids:
+                continue
+
+            # Find matching published snapshot
+            matched_snap = None
+            for p in published_rows:
+                if p.workflow_id == ref_wid and (ref_ver is None or p.version == ref_ver):
+                    matched_snap = p
+                    break
+            if not matched_snap:
+                # Fallback to latest published for that workflow_id
+                for p in published_rows:
+                    if p.workflow_id == ref_wid:
+                        matched_snap = p
+                        break
+
+            if matched_snap:
+                included_wf_ids.add(ref_wid)
+                wf_name = awf_map[ref_wid].workflow_name if ref_wid in awf_map else f"Workflow {ref_wid}"
+                workflows_list.append(
+                    PublishedWorkflowItem(
+                        id=str(ref_wid),
+                        name=wf_name,
+                        version=matched_snap.version,
+                        status="PUBLISHED",
+                        workflow_json=matched_snap.workflow_json or {},
+                    )
+                )
+
+    # Also include any remaining published sub-workflows in this project that weren't in referenced_workflows
+    for p in published_rows:
+        if p.workflow_id not in included_wf_ids and p.workflow_id < project_id * 1000:
+            included_wf_ids.add(p.workflow_id)
+            wf_name = awf_map[p.workflow_id].workflow_name if p.workflow_id in awf_map else f"Workflow {p.workflow_id}"
+            workflows_list.append(
+                PublishedWorkflowItem(
+                    id=str(p.workflow_id),
+                    name=wf_name,
+                    version=p.version,
+                    status="PUBLISHED",
+                    workflow_json=p.workflow_json or {},
+                )
+            )
+
+    return ProjectPublishedApiResponse(
+        project_id=str(project.id),
+        project=project.project_name,
+        published_version=published_version,
+        release_comments=release_comments,
+        release_history=release_history,
+        workflows=workflows_list,
+    )
+
+
+
