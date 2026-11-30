@@ -13,7 +13,11 @@ from app.schemas.agentic_workflow import (
     AgenticWorkflowAddRequest,
     AgenticWorkflowOut,
     DraftSaveRequest,
+    ImportableSourceProject,
+    ImportableWorkflowItem,
     PublishedWorkflowOut,
+    WorkflowImportOut,
+    WorkflowImportRequest,
     WorkflowPublishPreviewOut,
     WorkflowPublishRequest,
 )
@@ -63,6 +67,75 @@ async def add_agentic_workflow(
         project_id=project_id,
         payload=payload,
         creator_name=creator,
+    )
+
+
+@router.post(
+    "/projects/{project_id}/import",
+    response_model=WorkflowImportOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Import a published workflow version from another project",
+)
+async def import_published_workflow(
+    project_id: int,
+    payload: WorkflowImportRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Import a specific published ``version`` of ``source_workflow_id`` from ``source_project_id``
+    into project ``project_id``.
+
+    The copy is stored only in ``agentic_workflows`` (status DRAFT, same version, unassigned).
+    It is written to ``published_workflows`` when someone publishes it via ``POST /{workflow_id}/publish``.
+    Fails with 409 if ``project_id`` already has a workflow with the same name.
+    """
+    auth_user_id, auth_user_name = extract_user_identity(request)
+    importer = auth_user_name or (f"User #{auth_user_id}" if auth_user_id else None)
+    return await agentic_service.import_published_workflow(
+        db=db,
+        target_project_id=project_id,
+        payload=payload,
+        importer_name=importer,
+    )
+
+
+@router.get(
+    "/importable/projects",
+    response_model=list[ImportableSourceProject],
+    summary="Import modal: list source projects that have published workflows",
+)
+async def list_importable_source_projects(
+    target_project_id: int | None = Query(
+        default=None,
+        description="Project being imported INTO (current project); it is left out of the list",
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> list[ImportableSourceProject]:
+    """Options for the Import modal's 'Source Project' dropdown."""
+    return await agentic_service.list_importable_source_projects(db, exclude_project_id=target_project_id)
+
+
+@router.get(
+    "/importable",
+    response_model=list[ImportableWorkflowItem],
+    summary="Import modal: list published workflows (all versions) available for import",
+)
+async def list_importable_workflows(
+    source_project_id: int | None = Query(
+        default=None,
+        description="Source project selected in the Import modal; only its workflows are returned",
+    ),
+    target_project_id: int | None = Query(
+        default=None,
+        description="Project being imported INTO (current project); its own workflows are left out",
+    ),
+    db: AsyncSession = Depends(get_db),
+) -> list[ImportableWorkflowItem]:
+    """Options for the Import modal's 'Workflow Name' dropdown: each workflow with all published versions."""
+    return await agentic_service.list_importable_published_workflows(
+        db,
+        exclude_project_id=target_project_id,
+        source_project_id=source_project_id,
     )
 
 

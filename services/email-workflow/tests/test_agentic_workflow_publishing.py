@@ -34,6 +34,7 @@ from app.schemas.agentic_workflow import (
     DraftSaveRequest,
     MainWorkflowPublishRequest,
     MainWorkflowSaveRequest,
+    WorkflowImportRequest,
     WorkflowPublishRequest,
 )
 from app.services import agentic_workflow as agentic_service
@@ -375,6 +376,287 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(published_main.status, "PUBLISHED")
         self.assertEqual(published_main.version, "v1.0.1")
         self.assertEqual(project.status, "PUBLISHED")
+
+
+def _published_row(row_id, project_id, workflow_id, version, canvas=None, status="PUBLISHED"):
+    return PublishedWorkflow(
+        id=row_id,
+        project_id=project_id,
+        workflow_id=workflow_id,
+        workflow_json=copy.deepcopy(canvas or VALID_CANVAS),
+        referenced_workflows=[],
+        status=status,
+        version=version,
+        release_comments=f"release {version}",
+        published_by="Member",
+        published_at=datetime.now(timezone.utc),
+    )
+
+
+class TestImportPublishedWorkflow(unittest.IsolatedAsyncioTestCase):
+    """Import a specific published version of an agentic workflow into another project."""
+
+    def setUp(self):
+        self.source_project = Project(id=1, project_name="Source Project", created_by="Owner One")
+        self.target_project = Project(id=2, project_name="Target Project", created_by="Owner Two")
+        self.source_wf = AgenticWorkflow(
+            id=7, project_id=1, workflow_name="Invoice", assigned_to=5, status="PUBLISHED", version="v1.0.1"
+        )
+        self.source_wf.project = self.source_project
+        self.user = User(id=5, full_name="Arzu", email="arzu@tdf.com", is_active=True)
+
+        canvas_v2 = copy.deepcopy(VALID_CANVAS)
+        canvas_v2["nodes"][0]["data"]["label"] = "Start v2"
+        self.pub_v1 = _published_row(100, 1, 7, "v1.0.0")
+        self.pub_v2 = _published_row(101, 1, 7, "v1.0.1", canvas=canvas_v2)
+        self.existing_names: set[str] = set()
+
+    def _mock_db(self):
+        mock_db = AsyncMock()
+        added: list = []
+        mock_db.add = MagicMock(side_effect=added.append)
+        pub_rows = [self.pub_v2, self.pub_v1]  # newest first
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            params = stmt.compile().params
+            stmt_str = str(stmt).lower()
+            if "from projects" in stmt_str:
+                pid = next(v for k, v in params.items() if k.startswith("id"))
+                project = {1: self.source_project, 2: self.target_project}.get(pid)
+                mock_res.scalar_one_or_none.return_value = project
+            elif "from published_workflows" in stmt_str:
+                wid = params.get("workflow_id_1")
+                mock_res.scalars.return_value.all.return_value = [r for r in pub_rows if r.workflow_id == wid]
+            elif "from agentic_workflows" in stmt_str:
+                if "workflow_name =" in stmt_str:
+                    name = params.get("workflow_name_1")
+                    mock_res.scalar_one_or_none.return_value = (
+                        AgenticWorkflow(id=99) if name in self.existing_names else None
+                    )
+                else:
+                    wid = next(v for k, v in params.items() if k.startswith("id"))
+                    mock_res.scalar_one_or_none.return_value = self.source_wf if wid == 7 else None
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+        return mock_db, added
+
+    @staticmethod
+    def _req(**overrides):
+        body = {"source_project_id": 1, "source_workflow_id": 7, "version": "1.0.0"}
+        body.update(overrides)
+        return WorkflowImportRequest(**body)
+
+    def test_import_request_schema(self):
+        # Exact frontend payload, including capitalised keys
+        req = WorkflowImportRequest(**{
+            "Source_project_id": 1,
+            "Source_project_name": " Source Project ",
+            "source_workflow_id": 7,
+            "version": "1.1.0",
+            "workflow_name": "Invoice Extractions",
+        })
+        self.assertEqual(req.source_project_id, 1)
+        self.assertEqual(req.source_project_name, "Source Project")
+        self.assertEqual(req.version, "1.1.0")
+        self.assertEqual(req.workflow_name, "Invoice Extractions")
+        for missing in ("source_project_id", "source_workflow_id", "version"):
+            body = {"source_project_id": 1, "source_workflow_id": 7, "version": "1.0.0"}
+            body.pop(missing)
+            with self.assertRaises(ValidationError):
+                WorkflowImportRequest(**body)
+        with self.assertRaises(ValidationError):
+            self._req(version="  ")
+
+    async def test_import_specific_version_creates_draft_only_in_agentic_workflows(self):
+        mock_db, added = self._mock_db()
+        result = await agentic_service.import_published_workflow(
+            db=mock_db,
+            target_project_id=2,
+            # "1.0.0" matches stored "v1.0.0"; project name compared case-insensitively
+            payload=self._req(version="1.0.0", source_project_name="source project"),
+            importer_name="PM Two",
+        )
+
+        new_wf = result["workflow"]
+        self.assertEqual(len(added), 1)
+        self.assertIsInstance(added[0], AgenticWorkflow)  # nothing written to published_workflows
+        self.assertEqual(new_wf.project_id, 2)
+        self.assertEqual(new_wf.workflow_name, "Invoice")
+        self.assertIsNone(new_wf.assigned_to)
+        self.assertEqual(new_wf.status, "DRAFT")
+        self.assertEqual(new_wf.version, "v1.0.0")
+        self.assertEqual(new_wf.workflow_json, VALID_CANVAS)
+        self.assertIsNot(new_wf.workflow_json, self.pub_v1.workflow_json)
+        self.assertEqual(new_wf.created_by, "PM Two")
+        self.assertEqual(result["source_project_name"], "Source Project")
+        self.assertEqual(result["source_version"], "v1.0.0")
+        # Source untouched
+        self.assertEqual(self.source_wf.project_id, 1)
+        self.assertEqual(self.source_wf.version, "v1.0.1")
+        self.assertEqual(self.source_wf.assigned_to, 5)
+
+    async def test_import_other_version_with_new_name(self):
+        mock_db, _ = self._mock_db()
+        result = await agentic_service.import_published_workflow(
+            db=mock_db,
+            target_project_id=2,
+            payload=self._req(version="v1.0.1", workflow_name="Invoice Extractions"),
+        )
+        new_wf = result["workflow"]
+        self.assertEqual(new_wf.workflow_name, "Invoice Extractions")
+        self.assertEqual(new_wf.version, "v1.0.1")
+        self.assertEqual(new_wf.workflow_json["nodes"][0]["data"]["label"], "Start v2")
+        self.assertEqual(new_wf.created_by, "Owner Two")
+
+    async def test_imported_workflow_is_stored_in_published_workflows_on_publish(self):
+        mock_db, _ = self._mock_db()
+        result = await agentic_service.import_published_workflow(
+            db=mock_db, target_project_id=2, payload=self._req(version="1.0.1"),
+        )
+        imported = result["workflow"]
+        imported.id = 500
+
+        def publish_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            if "from agentic_workflows" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = imported
+            elif "count(" in stmt_str:
+                mock_res.scalar.return_value = 0
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=publish_execute)
+        published = await agentic_service.publish_agentic_workflow(
+            db=mock_db, workflow_id=500, payload=WorkflowPublishRequest(), publisher_name="Member",
+        )
+        self.assertEqual(published.project_id, 2)
+        self.assertEqual(published.workflow_id, 500)
+        self.assertEqual(published.status, "PUBLISHED")
+        self.assertEqual(published.version, "v1.0.1")  # keeps the imported version
+        self.assertEqual(imported.status, "PUBLISHED")
+
+    async def test_import_name_conflict(self):
+        self.existing_names.add("Invoice")
+        mock_db, added = self._mock_db()
+        with self.assertRaises(ConflictException):
+            await agentic_service.import_published_workflow(
+                db=mock_db, target_project_id=2, payload=self._req(),
+            )
+        self.assertEqual(added, [])
+
+    async def test_import_into_source_project_rejected(self):
+        mock_db, _ = self._mock_db()
+        with self.assertRaises(BadRequestException):
+            await agentic_service.import_published_workflow(
+                db=mock_db, target_project_id=1, payload=self._req(),
+            )
+
+    async def test_import_workflow_not_in_source_project_rejected(self):
+        mock_db, added = self._mock_db()
+        with self.assertRaises(BadRequestException):
+            await agentic_service.import_published_workflow(
+                db=mock_db, target_project_id=1, payload=self._req(source_project_id=2),
+            )
+        self.assertEqual(added, [])
+
+    async def test_import_source_project_name_mismatch(self):
+        mock_db, _ = self._mock_db()
+        with self.assertRaises(BadRequestException):
+            await agentic_service.import_published_workflow(
+                db=mock_db, target_project_id=2, payload=self._req(source_project_name="Other Project"),
+            )
+
+    async def test_import_unknown_source_project(self):
+        mock_db, _ = self._mock_db()
+        with self.assertRaises(NotFoundException):
+            await agentic_service.import_published_workflow(
+                db=mock_db, target_project_id=2, payload=self._req(source_project_id=99),
+            )
+
+    async def test_import_not_null_error_is_not_reported_as_name_conflict(self):
+        from docforensic_common.exceptions.http import InternalServerErrorException
+        from sqlalchemy.exc import IntegrityError
+
+        class FakePgError(Exception):
+            sqlstate = "23502"  # not_null_violation
+
+        mock_db, _ = self._mock_db()
+        mock_db.commit = AsyncMock(side_effect=IntegrityError("INSERT", {}, FakePgError("null value in assigned_to")))
+        with self.assertRaises(InternalServerErrorException):
+            await agentic_service.import_published_workflow(
+                db=mock_db, target_project_id=2, payload=self._req(),
+            )
+
+        class FakeUniqueError(Exception):
+            sqlstate = "23505"  # unique_violation
+
+        mock_db, _ = self._mock_db()
+        mock_db.commit = AsyncMock(side_effect=IntegrityError("INSERT", {}, FakeUniqueError("duplicate key")))
+        with self.assertRaises(ConflictException):
+            await agentic_service.import_published_workflow(
+                db=mock_db, target_project_id=2, payload=self._req(),
+            )
+
+    async def test_import_unpublished_version(self):
+        mock_db, _ = self._mock_db()
+        with self.assertRaises(NotFoundException):
+            await agentic_service.import_published_workflow(
+                db=mock_db, target_project_id=2, payload=self._req(version="9.9.9"),
+            )
+
+    async def test_list_importable_groups_all_versions_and_skips_main_workflow(self):
+        mock_db = AsyncMock()
+        main_wf_row = _published_row(102, 1, 1001, "v1.0.0")  # main workflow: no agentic_workflows row
+        self.source_wf.assigned_user = self.user
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            if "from published_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [main_wf_row, self.pub_v2, self.pub_v1]
+            elif "from agentic_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [self.source_wf]
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+        items = await agentic_service.list_importable_published_workflows(mock_db, exclude_project_id=2)
+
+        self.assertEqual(len(items), 1)
+        item = items[0]
+        self.assertEqual(item.source_workflow_id, 7)
+        self.assertEqual(item.source_project_name, "Source Project")
+        self.assertEqual(item.latest_version, "v1.0.1")
+        self.assertEqual(item.total_versions, 2)
+        self.assertEqual([v.published_id for v in item.versions], [101, 100])
+
+    async def test_list_importable_source_projects(self):
+        mock_db = AsyncMock()
+        other_wf = AgenticWorkflow(id=8, project_id=1, workflow_name="PAN", assigned_to=None)
+        other_wf.project = self.source_project
+        captured: list[str] = []
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            captured.append(stmt_str)
+            if "from published_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [
+                    _published_row(103, 1, 8, "v1.0.0"), self.pub_v2, self.pub_v1,
+                ]
+            elif "from agentic_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [self.source_wf, other_wf]
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+        projects = await agentic_service.list_importable_source_projects(mock_db, exclude_project_id=3)
+
+        self.assertEqual(len(projects), 1)
+        self.assertEqual(projects[0].project_id, 1)
+        self.assertEqual(projects[0].project_name, "Source Project")
+        self.assertEqual(projects[0].workflow_count, 2)
+        self.assertIn("published_workflows.project_id !=", captured[0])
 
 
 if __name__ == "__main__":
