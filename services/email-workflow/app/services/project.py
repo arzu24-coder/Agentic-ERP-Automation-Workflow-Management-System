@@ -16,7 +16,9 @@ from docforensic_common.exceptions.http import (
 )
 
 from app.config import logger
+from app.models.agentic_workflow import AgenticWorkflow
 from app.models.project import Project
+from app.models.published_workflow import PublishedWorkflow
 from app.models.workflow import Workflow
 from app.schemas.project import (
     ProjectCreate,
@@ -241,6 +243,59 @@ async def create_project(
         )
 
 
+async def ensure_all_project_workflows_published(
+    db: AsyncSession,
+    project_id: int,
+) -> list[AgenticWorkflow]:
+    """Verify every workflow in ``project_id`` is already published.
+
+    Raises BadRequestException if the project has no workflows or if any workflow
+    in ``agentic_workflows`` is not published (status != 'PUBLISHED' or missing a
+    PUBLISHED snapshot in ``published_workflows``).
+    """
+    wf_res = await db.execute(
+        select(AgenticWorkflow).where(AgenticWorkflow.project_id == project_id)
+    )
+    project_workflows = list(wf_res.scalars().all())
+
+    if not project_workflows:
+        raise BadRequestException(
+            message="Cannot publish project",
+            detail=(
+                f"Project '{project_id}' has no workflows. "
+                "Add and publish at least one workflow before publishing the project."
+            ),
+        )
+
+    pub_res = await db.execute(
+        select(PublishedWorkflow.workflow_id).where(
+            PublishedWorkflow.project_id == project_id,
+            PublishedWorkflow.status == "PUBLISHED",
+        )
+    )
+    published_wf_ids = set(pub_res.scalars().all())
+
+    unpublished = [
+        wf
+        for wf in project_workflows
+        if (wf.status or "").upper() != "PUBLISHED" or wf.id not in published_wf_ids
+    ]
+    if unpublished:
+        details = ", ".join(
+            f"'{wf.workflow_name}' (ID {wf.id}, status={wf.status})"
+            for wf in unpublished
+        )
+        raise BadRequestException(
+            message="Unpublished workflows in project",
+            detail=(
+                "Cannot publish project because some workflows in this project are not published yet: "
+                f"{details}. Please publish all workflows in this project first."
+            ),
+        )
+
+    return project_workflows
+
+
 async def update_project(
     db: AsyncSession,
     project_id: int,
@@ -252,6 +307,10 @@ async def update_project(
     update_data = payload.model_dump(exclude_unset=True)
     if not update_data:
         return project
+
+    if str(update_data.get("status") or "").strip().upper() == "PUBLISHED":
+        await ensure_all_project_workflows_published(db, project_id)
+        update_data["status"] = "PUBLISHED"
 
     # Check for name/version conflict if either is being updated
     new_user_id = update_data.get("user_id", project.user_id)

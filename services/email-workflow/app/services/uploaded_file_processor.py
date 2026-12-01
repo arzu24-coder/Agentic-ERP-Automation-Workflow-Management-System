@@ -26,6 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.s3 import S3Connection
+from app.services.graph import resolve_node_activity_key
 from docforensic_common.exceptions.http import BadRequestException
 
 # Default downloads directory for workflow runtime (uses ephemeral /tmp to prevent saving to host disk)
@@ -586,7 +587,7 @@ def is_s3_dependent_activity(node: dict[str, Any]) -> bool:
     """
     if not isinstance(node, dict):
         return False
-    node_type = str(node.get("type") or node.get("activity_key") or "").strip().lower()
+    node_type = resolve_node_activity_key(node)
     data = node.get("data") if isinstance(node.get("data"), dict) else {}
     data_type = str(data.get("type") or data.get("activityKey") or "").strip().lower()
 
@@ -605,7 +606,7 @@ def _is_s3_connection_node(node: dict[str, Any]) -> bool:
     """Determine whether a workflow node represents an explicit S3 connection node."""
     if not isinstance(node, dict):
         return False
-    node_type = str(node.get("type") or node.get("activity_key") or "").strip().lower()
+    node_type = resolve_node_activity_key(node)
     data = node.get("data") if isinstance(node.get("data"), dict) else {}
     data_type = str(data.get("type") or data.get("activityKey") or "").strip().lower()
     node_id = str(node.get("id") or "").strip().lower()
@@ -620,7 +621,7 @@ def _is_s3_activity_node(node: dict[str, Any]) -> bool:
     """Determine whether a node is an AWS S3 activity node (e.g. s3_upload)."""
     if not isinstance(node, dict):
         return False
-    node_type = str(node.get("type") or node.get("activity_key") or "").strip().lower()
+    node_type = resolve_node_activity_key(node)
     data = node.get("data") if isinstance(node.get("data"), dict) else {}
     data_type = str(data.get("type") or data.get("activityKey") or "").strip().lower()
     return node_type in S3_ACTIVITY_KEYS or data_type in S3_ACTIVITY_KEYS or node_type.startswith("s3_")
@@ -937,7 +938,7 @@ async def process_workflow_uploaded_files(
         if isinstance(node_cfg, dict):
             out_fn = node_cfg.get("output_filename") or node_cfg.get("output_path")
             if out_fn and isinstance(out_fn, str) and out_fn.strip() and not Path(out_fn.strip()).suffix:
-                node_type = str(node.get("type") or node.get("activity_key") or node_data.get("type") or "").lower()
+                node_type = resolve_node_activity_key(node)
                 ext = ".pdf"
                 if "excel" in node_type or "xlsx" in node_type:
                     ext = ".xlsx"
@@ -952,7 +953,7 @@ async def process_workflow_uploaded_files(
                     node_cfg["output_path"] = clean_out
 
         if has_uploaded_files(node):
-            node_type = str(node.get("type") or node.get("activity_key") or (node.get("data") or {}).get("type") or "").strip().lower()
+            node_type = resolve_node_activity_key(node)
             # For s3_upload and all general/PDF activities, save uploaded files locally to DOWNLOADS_DIR
             # so they are immediately available on disk at runtime on both Local and Live environments.
             if node_type == "s3_upload" or not is_s3_dependent_activity(node):

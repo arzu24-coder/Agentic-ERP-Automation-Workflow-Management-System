@@ -14,6 +14,7 @@ from app.services.graph import (
     find_email_connection_node,
     find_email_receive_node,
     find_s3_connection_node,
+    resolve_node_activity_key,
 )
 from app.services.registry import (
     get_activity,
@@ -229,7 +230,7 @@ async def execute_node(
     """Execute one workflow node."""
 
     node_id = node["id"]
-    activity_key = node.get("activity_key") or node.get("type")
+    activity_key = resolve_node_activity_key(node)
 
     data = node.get("data", {}) or {}
 
@@ -378,6 +379,7 @@ async def execute_workflow(
     for n in workflow_json.get("nodes") or []:
         nid = n.get("id")
         if nid:
+            act_k = resolve_node_activity_key(n)
             nname = (
                 n.get("node_name")
                 or n.get("name")
@@ -385,11 +387,9 @@ async def execute_workflow(
                 or (n.get("data") or {}).get("name")
                 or (n.get("data") or {}).get("label")
                 or n.get("label")
-                or n.get("activity_key")
-                or n.get("type")
+                or act_k
                 or nid
             )
-            act_k = str(n.get("activity_key") or n.get("type") or "")
             context.register_node_metadata(str(nid), str(nname), act_k)
 
     for node_id in order:
@@ -405,7 +405,7 @@ async def execute_workflow(
         )
 
         node_obj = nodes[node_id]
-        act_key = str(node_obj.get("activity_key") or node_obj.get("type") or "")
+        act_key = resolve_node_activity_key(node_obj)
         node_name = (
             node_obj.get("node_name")
             or node_obj.get("name")

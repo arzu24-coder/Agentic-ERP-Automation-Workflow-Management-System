@@ -25,6 +25,7 @@ from docforensic_common.exceptions.http import (
     ConflictException,
     NotFoundException,
 )
+from app.models.agentic_workflow import AgenticWorkflow
 from app.models.project import Project
 from app.models.workflow import Workflow
 from app.schemas.project import (
@@ -305,3 +306,63 @@ async def test_get_overview_stats():
     assert stats["active_projects"] == 8
     assert stats["total_workflows"] == 25
     assert len(stats["recent_projects"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_update_project_publish_blocked_when_workflows_unpublished():
+    mock_db = AsyncMock()
+    fake_project = Project(
+        id=5,
+        project_name="Demo Project",
+        version_name="v1.0",
+        status="ACTIVE",
+    )
+    res_get = MagicMock()
+    res_get.scalar_one_or_none.return_value = fake_project
+
+    res_awf = MagicMock()
+    res_awf.scalars.return_value.all.return_value = [
+        AgenticWorkflow(id=1, project_id=5, workflow_name="Published WF", status="PUBLISHED"),
+        AgenticWorkflow(id=2, project_id=5, workflow_name="Unpublished WF", status="DRAFT"),
+    ]
+
+    res_pub = MagicMock()
+    res_pub.scalars.return_value.all.return_value = [1]
+
+    mock_db.execute.side_effect = [res_get, res_awf, res_pub]
+
+    with pytest.raises(BadRequestException) as exc_info:
+        await project_service.update_project(mock_db, 5, ProjectUpdate(status="PUBLISHED"))
+
+    assert "Unpublished WF" in exc_info.value.detail
+    assert fake_project.status == "ACTIVE"
+    mock_db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_update_project_publish_allowed_when_all_workflows_published():
+    mock_db = AsyncMock()
+    fake_project = Project(
+        id=5,
+        project_name="Demo Project",
+        version_name="v1.0",
+        status="ACTIVE",
+    )
+    res_get = MagicMock()
+    res_get.scalar_one_or_none.return_value = fake_project
+
+    res_awf = MagicMock()
+    res_awf.scalars.return_value.all.return_value = [
+        AgenticWorkflow(id=1, project_id=5, workflow_name="Published WF", status="PUBLISHED"),
+    ]
+
+    res_pub = MagicMock()
+    res_pub.scalars.return_value.all.return_value = [1]
+
+    mock_db.execute.side_effect = [res_get, res_awf, res_pub]
+
+    updated = await project_service.update_project(mock_db, 5, ProjectUpdate(status="PUBLISHED"))
+
+    assert updated.status == "PUBLISHED"
+    mock_db.commit.assert_awaited_once()
+

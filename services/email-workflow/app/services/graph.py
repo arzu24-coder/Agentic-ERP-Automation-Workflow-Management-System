@@ -162,8 +162,7 @@ def find_start_node_id(workflow_json: dict[str, Any]) -> str | None:
 
     # Check for explicit start node
     for node in nodes:
-        ntype = str(node.get("type") or node.get("activity_key") or "").strip().lower()
-        if ntype == "start":
+        if resolve_node_activity_key(node) == "start":
             return node.get("id")
 
     # Fallback to node with in-degree 0
@@ -386,7 +385,7 @@ def find_email_connection_node(
         node = node_map[node_id]
 
         if (
-            node.get("type")
+            resolve_node_activity_key(node)
             == EMAIL_CONNECTION_ACTIVITY_KEY
         ):
             current_distance = distance
@@ -468,7 +467,7 @@ def find_email_receive_node(
         node = node_map[node_id]
 
         if (
-            node.get("type")
+            resolve_node_activity_key(node)
             == EMAIL_RECEIVE_ACTIVITY_KEY
         ):
             current_distance = distance
@@ -498,7 +497,7 @@ def validate_email_connection_dependencies(
     nodes = workflow_json.get("nodes") or []
 
     has_email_connection = any(
-        node.get("type") == EMAIL_CONNECTION_ACTIVITY_KEY
+        resolve_node_activity_key(node) == EMAIL_CONNECTION_ACTIVITY_KEY
         for node in nodes
     )
     if not has_email_connection:
@@ -506,7 +505,7 @@ def validate_email_connection_dependencies(
 
     for node in nodes:
         node_id = node["id"]
-        node_type = node.get("type")
+        node_type = resolve_node_activity_key(node)
 
         if node_type not in EMAIL_ACTIVITY_KEYS:
             continue
@@ -553,13 +552,7 @@ def find_s3_connection_node(
             break
 
         node = node_map[node_id]
-        node_act = str(
-            node.get("type")
-            or (node.get("data") or {}).get("activity_key")
-            or (node.get("data") or {}).get("type")
-            or node.get("activity_key")
-            or ""
-        ).strip().lower()
+        node_act = resolve_node_activity_key(node)
 
         if node_act == S3_CONNECTION_ACTIVITY_KEY or node_act == "s3connection":
             current_distance = distance
@@ -585,13 +578,7 @@ def validate_s3_connection_dependencies(
 
     for node in nodes:
         node_id = node["id"]
-        node_type = str(
-            node.get("type")
-            or (node.get("data") or {}).get("activity_key")
-            or (node.get("data") or {}).get("type")
-            or node.get("activity_key")
-            or ""
-        ).strip().lower()
+        node_type = resolve_node_activity_key(node)
 
         if node_type not in S3_ACTIVITY_KEYS:
             continue
@@ -614,15 +601,43 @@ def validate_s3_connection_dependencies(
             )
 
 
+GENERIC_NODE_TYPES: set[str] = {"activity"}
+
+
+def resolve_node_activity_key(node: dict[str, Any] | None) -> str:
+    """Resolve the canonical activity_key / control-flow type for a workflow node.
+
+    Preserves direct ``node["type"]`` values for existing workflows, and falls
+    back to ``activity_key`` / ``activityKey`` / ``data.activity_key`` /
+    ``data.activityKey`` / ``data.type`` when React Flow sends a generic
+    wrapper type such as ``"activity"``.
+    """
+    if not isinstance(node, dict):
+        return ""
+
+    data = node.get("data") if isinstance(node.get("data"), dict) else {}
+    top_type = str(node.get("type") or "").strip()
+    top_type_norm = top_type.lower()
+
+    if top_type_norm and top_type_norm not in GENERIC_NODE_TYPES:
+        return top_type_norm
+
+    for candidate in (
+        node.get("activity_key"),
+        node.get("activityKey"),
+        data.get("activity_key"),
+        data.get("activityKey"),
+        data.get("type"),
+        top_type,
+    ):
+        if candidate is not None and str(candidate).strip():
+            return str(candidate).strip().lower()
+
+    return ""
+
+
 def _node_activity_key(node: dict[str, Any]) -> str:
-    data = node.get("data") or {}
-    return str(
-        node.get("type")
-        or data.get("activity_key")
-        or data.get("type")
-        or node.get("activity_key")
-        or ""
-    ).strip().lower()
+    return resolve_node_activity_key(node)
 
 
 def _node_param_values(node: dict[str, Any], name: str) -> list[Any]:
@@ -785,7 +800,7 @@ def validate_workflow_definition(
 
         seen_ids.add(node_id)
 
-        node_type = node.get("type")
+        node_type = resolve_node_activity_key(node)
 
         if not node_type:
             raise WorkflowValidationError(
@@ -806,7 +821,7 @@ def validate_workflow_definition(
         )
 
     has_loop_nodes = any(
-        str(node.get("type") or node.get("activity_key") or "").lower() in LOOP_ACTIVITY_KEYS
+        resolve_node_activity_key(node) in LOOP_ACTIVITY_KEYS
         for node in nodes
     )
 

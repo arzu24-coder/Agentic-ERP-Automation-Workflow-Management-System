@@ -288,6 +288,98 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(published.version, "v2.5.0")
         self.assertEqual(wf.version, "v2.5.0")
 
+    async def test_team_member_publish_with_reactflow_activity_wrapper_node(self):
+        """Nodes with type='activity' resolve their real activityKey from data."""
+        mock_db = AsyncMock()
+        reactflow_canvas = {
+            "edges": [],
+            "nodes": [
+                {
+                    "id": "node_1_1796110375439",
+                    "data": {
+                        "type": "declared_variable",
+                        "label": "Declared Variable",
+                        "config": {
+                            "variables": [{"name": "hgfd", "value": "jhgf"}],
+                        },
+                        "activityId": 84,
+                        "activityKey": "declared_variable",
+                    },
+                    "type": "activity",
+                    "position": {"x": 620, "y": 140},
+                }
+            ],
+        }
+        wf = AgenticWorkflow(
+            id=3,
+            project_id=3,
+            workflow_name="Declared Var WF",
+            assigned_to=5,
+            status="DRAFT",
+            version="v1.0.0",
+            workflow_json=reactflow_canvas,
+        )
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            if "from agentic_workflows" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = wf
+            elif "count(published_workflows.id)" in stmt_str:
+                mock_res.scalar.return_value = 0
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+        published = await agentic_service.publish_agentic_workflow(
+            db=mock_db,
+            workflow_id=3,
+            payload=WorkflowPublishRequest(),
+            publisher_name="Arzu",
+        )
+
+        self.assertEqual(published.status, "PUBLISHED")
+        self.assertEqual(published.workflow_id, 3)
+
+    async def test_publish_rejects_activity_wrapper_without_activity_key(self):
+        """A bare type='activity' node with no underlying activityKey still fails validation."""
+        mock_db = AsyncMock()
+        invalid_canvas = {
+            "edges": [],
+            "nodes": [
+                {
+                    "id": "node_bad",
+                    "type": "activity",
+                    "data": {"label": "Unconfigured"},
+                }
+            ],
+        }
+        wf = AgenticWorkflow(
+            id=99,
+            project_id=3,
+            workflow_name="Invalid WF",
+            assigned_to=5,
+            status="DRAFT",
+            version="v1.0.0",
+            workflow_json=invalid_canvas,
+        )
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            if "from agentic_workflows" in str(stmt).lower():
+                mock_res.scalar_one_or_none.return_value = wf
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+        with self.assertRaises(BadRequestException):
+            await agentic_service.publish_agentic_workflow(
+                db=mock_db,
+                workflow_id=99,
+                payload=WorkflowPublishRequest(),
+                publisher_name="Arzu",
+            )
+
     async def test_pm_published_workflows_view_excludes_drafts(self):
         mock_db = AsyncMock()
         project = Project(id=10, project_name="Finance Workspace")
@@ -344,6 +436,10 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
             stmt_str = str(stmt).lower()
             if "from projects" in stmt_str:
                 mock_res.scalar_one_or_none.return_value = project
+            elif "from agentic_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [
+                    AgenticWorkflow(id=1, project_id=10, workflow_name="WF 1", status="PUBLISHED")
+                ]
             elif "in (" in stmt_str or "workflow_id in" in stmt_str:
                 mock_res.scalars.return_value.all.return_value = [1]
                 mock_res.scalar_one_or_none.return_value = pub_sub
@@ -370,6 +466,146 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(published_main.version, "1.1.0")
         self.assertEqual(published_main.release_comments, "Direct publish without draft save")
         self.assertEqual(project.status, "PUBLISHED")
+        self.assertEqual(project.version_name, "1.1.0")
+
+    async def test_publish_main_workflow_bumps_version_and_blocks_duplicate_republish(self):
+        mock_db = AsyncMock()
+        project = Project(id=10, project_name="Workspace", version_name="1.1.0", status="PUBLISHED")
+        wf_published = AgenticWorkflow(id=1, project_id=10, workflow_name="WF 1", status="PUBLISHED")
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            if "from projects" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = project
+            elif "from agentic_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [wf_published]
+            elif "select published_workflows.version" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = ["1.1.0"]
+                mock_res.scalar_one_or_none.return_value = None
+            elif "from published_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [1]
+                mock_res.scalar_one_or_none.return_value = None
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+        # Duplicate explicit version on already-published project must raise ConflictException
+        with self.assertRaises(ConflictException):
+            await agentic_service.publish_main_workflow(
+                db=mock_db,
+                project_id=10,
+                payload=MainWorkflowPublishRequest(
+                    workflow_json=VALID_CANVAS,
+                    referenced_workflows=[{"workflow_id": 1, "version": "1.1.0"}],
+                    proposed_version="1.1.0",
+                ),
+                publisher_name="PM_User",
+            )
+
+        # Re-publishing with version_name='minor' (no explicit version) bumps 1.1.0 -> 1.2.0 and updates project.version_name
+        republished = await agentic_service.publish_main_workflow(
+            db=mock_db,
+            project_id=10,
+            payload=MainWorkflowPublishRequest(
+                workflow_json=VALID_CANVAS,
+                referenced_workflows=[{"workflow_id": 1, "version": "1.1.0"}],
+                version_name="minor",
+            ),
+            publisher_name="PM_User",
+        )
+        self.assertEqual(republished.version, "1.2.0")
+        self.assertEqual(project.version_name, "1.2.0")
+        self.assertEqual(project.status, "PUBLISHED")
+
+    async def test_get_project_published_api_details_fails_when_main_not_published(self):
+        mock_db = AsyncMock()
+        project = Project(id=10, project_name="Workspace", version_name="v1.0", status="ACTIVE")
+        pub_sub = PublishedWorkflow(
+            id=101,
+            project_id=10,
+            workflow_id=1,
+            status="PUBLISHED",
+            version="1.0.0",
+            workflow_json=VALID_CANVAS,
+            referenced_workflows=[],
+        )
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            if "from projects" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = project
+            elif "from published_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [pub_sub]
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+        with self.assertRaises(NotFoundException):
+            await agentic_service.get_project_published_api_details(db=mock_db, project_id=10)
+
+    async def test_publish_main_workflow_blocks_when_project_has_unpublished_workflow(self):
+        mock_db = AsyncMock()
+        project = Project(id=10, project_name="Workspace", status="ACTIVE")
+        wf_published = AgenticWorkflow(id=1, project_id=10, workflow_name="Doc Process", status="PUBLISHED")
+        wf_draft = AgenticWorkflow(id=2, project_id=10, workflow_name="Pending Draft", status="DRAFT")
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            if "from projects" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = project
+            elif "from agentic_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [wf_published, wf_draft]
+            elif "from published_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [1]
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+        with self.assertRaises(BadRequestException) as ctx:
+            await agentic_service.publish_main_workflow(
+                db=mock_db,
+                project_id=10,
+                payload=MainWorkflowPublishRequest(
+                    workflow_json=VALID_CANVAS,
+                    referenced_workflows=[{"workflow_id": 1, "version": "v1.0.0"}],
+                    proposed_version="1.1.0",
+                ),
+                publisher_name="PM_User",
+            )
+
+        self.assertIn("Pending Draft", ctx.exception.detail)
+        self.assertEqual(project.status, "ACTIVE")
+        mock_db.commit.assert_not_awaited()
+
+    async def test_publish_main_workflow_blocks_when_project_has_no_workflows(self):
+        mock_db = AsyncMock()
+        project = Project(id=10, project_name="Empty Workspace", status="ACTIVE")
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            if "from projects" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = project
+            elif "from agentic_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = []
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+        with self.assertRaises(BadRequestException) as ctx:
+            await agentic_service.publish_main_workflow(
+                db=mock_db,
+                project_id=10,
+                payload=MainWorkflowPublishRequest(workflow_json=VALID_CANVAS),
+                publisher_name="PM_User",
+            )
+
+        self.assertIn("no workflows", ctx.exception.detail.lower())
+        self.assertEqual(project.status, "ACTIVE")
+        mock_db.commit.assert_not_awaited()
 
     async def test_get_project_published_api_details(self):
         """Test retrieving Published API structure matching the frontend modal under /published-api."""

@@ -28,6 +28,7 @@ with workflow.unsafe.imports_passed_through():
         find_db_connection_node,
         find_start_node_id,
         is_control_flow_node,
+        resolve_node_activity_key,
     )
     from app.services.expression import (
         ExpressionContext,
@@ -188,6 +189,7 @@ class DynamicWorkflow:
         for node in workflow_definition.get("nodes", []):
             nid = node.get("id")
             if nid:
+                act_k = resolve_node_activity_key(node)
                 nname = (
                     node.get("node_name")
                     or node.get("name")
@@ -195,15 +197,13 @@ class DynamicWorkflow:
                     or (node.get("data") or {}).get("name")
                     or (node.get("data") or {}).get("label")
                     or node.get("label")
-                    or node.get("activity_key")
-                    or node.get("type")
+                    or act_k
                     or nid
                 )
-                act_k = str(node.get("activity_key") or node.get("type") or "")
                 context.register_node_metadata(str(nid), str(nname), act_k)
 
         has_control_flow = any(
-            is_control_flow_node(node.get("activity_key") or node.get("type"))
+            is_control_flow_node(resolve_node_activity_key(node))
             for node in nodes.values()
         )
 
@@ -217,7 +217,7 @@ class DynamicWorkflow:
 
                 for node_id in order:
                     node = nodes[node_id]
-                    activity_key = node.get("activity_key") or node.get("type")
+                    activity_key = resolve_node_activity_key(node)
                     if not activity_key:
                         raise ApplicationError(
                             f"Node '{node_id}' does not contain activity_key or type",
@@ -712,7 +712,7 @@ class DynamicWorkflow:
 
             node = nodes_map[node_id]
             data = node.get("data", {}) or {}
-            activity_key = str(node.get("activity_key") or node.get("type") or "").strip()
+            activity_key = resolve_node_activity_key(node)
             key_norm = activity_key.lower()
 
             input_data, config = self._extract_node_payload(node, data, activity_key)
@@ -884,7 +884,7 @@ class DynamicWorkflow:
                     )
 
                     tgt_node = nodes_map.get(tgt, {})
-                    tgt_act = str(tgt_node.get("activity_key") or tgt_node.get("type") or "").strip().lower()
+                    tgt_act = resolve_node_activity_key(tgt_node)
                     tgt_label = str((tgt_node.get("data") or {}).get("label") or tgt_node.get("label") or "").strip().lower()
 
                     if is_h_true and not is_h_false:
@@ -1521,9 +1521,7 @@ class DynamicWorkflow:
             COMPLETED event fires once their selected branch/loop finishes.
             """
             node = nodes_map.get(node_id)
-            activity_key = str(
-                (node or {}).get("activity_key") or (node or {}).get("type") or ""
-            ).strip()
+            activity_key = resolve_node_activity_key(node)
             skip = (
                 node is None
                 or not is_control_flow_node(activity_key)

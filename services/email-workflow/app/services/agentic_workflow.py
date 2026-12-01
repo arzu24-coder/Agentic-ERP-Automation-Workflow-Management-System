@@ -55,7 +55,7 @@ from app.schemas.agentic_workflow import (
     WorkflowPublishRequest,
 )
 from app.services.graph import WorkflowValidationError, validate_workflow_definition
-from app.services.project import get_project_by_id
+from app.services.project import ensure_all_project_workflows_published, get_project_by_id
 from app.services.registry import registered_types
 
 DEFAULT_INITIAL_CANVAS: dict[str, Any] = {
@@ -829,6 +829,9 @@ async def publish_main_workflow(
     """
     project = await get_project_by_id(db, project_id)
 
+    # 0. Verify all workflows inside this project are already published
+    await ensure_all_project_workflows_published(db, project_id)
+
     # 1. Canvas & References: Take directly from frontend payload (or fallback to previous draft if any)
     main_draft_stmt = (
         select(PublishedWorkflow)
@@ -881,24 +884,46 @@ async def publish_main_workflow(
                         detail=f"Referenced workflow with ID '{wid}' has no published version.",
                     )
 
-    # 4. Determine published version
+    # 4. Determine published version (always bumps or rejects duplicate version if already published)
+    existing_main_res = await db.execute(
+        select(PublishedWorkflow.version)
+        .where(
+            PublishedWorkflow.project_id == project_id,
+            PublishedWorkflow.workflow_id == target_wf_id,
+            PublishedWorkflow.status == "PUBLISHED",
+        )
+        .order_by(PublishedWorkflow.id.desc())
+    )
+    existing_main_versions = [str(v) for v in existing_main_res.scalars().all() if v is not None]
+    latest_main_ver = existing_main_versions[0] if existing_main_versions else None
+
     frontend_main_ver = payload.version or payload.proposed_version or payload.custom_version
     if frontend_main_ver:
         next_ver = frontend_main_ver.strip()
+        if any(_normalize_version(v) == _normalize_version(next_ver) for v in existing_main_versions):
+            raise ConflictException(
+                message="Version already published",
+                detail=(
+                    f"Version '{next_ver}' is already published for project {project_id}. "
+                    "Please select a newer version when re-publishing."
+                ),
+            )
     else:
-        # Check latest published main workflow row for this project
-        latest_main_res = await db.execute(
-            select(PublishedWorkflow.version).where(
-                PublishedWorkflow.project_id == project_id,
-                PublishedWorkflow.workflow_id == target_wf_id,
-                PublishedWorkflow.status == "PUBLISHED",
-            ).order_by(PublishedWorkflow.id.desc())
+        effective_bump = payload.bump_type or (
+            payload.version_name.lower()
+            if isinstance(payload.version_name, str) and payload.version_name.lower() in ("patch", "minor", "major")
+            else "patch"
         )
-        prev_ver = latest_main_res.scalar() or (main_draft.version if main_draft else "1.0.0")
-        next_ver = calculate_next_semantic_version(
-            current_version=prev_ver,
-            bump_type=payload.bump_type or "patch",
-        )
+        base_ver = latest_main_ver or (main_draft.version if main_draft else None) or project.version_name or "1.0.0"
+        if latest_main_ver is None:
+            if effective_bump != "patch":
+                next_ver = calculate_next_semantic_version(base_ver, bump_type=effective_bump)
+            else:
+                next_ver = base_ver
+        else:
+            next_ver = calculate_next_semantic_version(latest_main_ver, bump_type=effective_bump)
+            while any(_normalize_version(v) == _normalize_version(next_ver) for v in existing_main_versions):
+                next_ver = calculate_next_semantic_version(next_ver, bump_type="patch")
 
     effective_publisher = (
         publisher_name
@@ -930,8 +955,10 @@ async def publish_main_workflow(
         )
     )
 
-    # 7. Mark project status as PUBLISHED
+    # 7. Mark project status as PUBLISHED and sync project version_name
     project.status = "PUBLISHED"
+    project.version_name = next_ver
+    project.updated_by = effective_publisher
 
     try:
         await db.commit()
@@ -985,16 +1012,15 @@ async def get_project_published_api_details(
     ]
     latest_main = main_rows[0] if main_rows else None
 
-    # Determine project-level published version and comments
-    if latest_main:
-        published_version = latest_main.version
-        release_comments = latest_main.release_comments or ""
-        history_source = main_rows
-    else:
-        latest_row = published_rows[0]
-        published_version = latest_row.version
-        release_comments = latest_row.release_comments or ""
-        history_source = published_rows
+    if not latest_main:
+        raise NotFoundException(
+            message="Main workflow not published",
+            detail=f"Main workflow for project '{project_id}' has not been published yet.",
+        )
+
+    published_version = latest_main.version
+    release_comments = latest_main.release_comments or ""
+    history_source = main_rows
 
     # 3. Construct release_history
     release_history: list[ReleaseHistoryItem] = []
