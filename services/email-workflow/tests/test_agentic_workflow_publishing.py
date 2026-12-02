@@ -1059,5 +1059,44 @@ class TestImportPublishedWorkflow(unittest.IsolatedAsyncioTestCase):
         self.assertIn("published_workflows.project_id !=", captured[0])
 
 
+class TestPublishedApiProxyBaseUrl(unittest.TestCase):
+    def _make_request(self, headers: dict[str, str], base_url: str = "http://127.0.0.1:8001"):
+        from types import SimpleNamespace
+        from starlette.datastructures import URL, Headers
+
+        return SimpleNamespace(headers=Headers(headers), base_url=URL(base_url))
+
+    def test_resolve_base_url_respects_x_forwarded_proto_and_host(self):
+        from app.routes.published_api import _resolve_base_url
+
+        req = self._make_request(
+            {
+                "host": "127.0.0.1:8001",
+                "x-forwarded-proto": "https",
+                "x-forwarded-host": "api.agentflow.thedocforensics.com",
+            }
+        )
+        self.assertEqual(_resolve_base_url(req), "https://api.agentflow.thedocforensics.com")
+
+    def test_resolve_base_url_respects_rfc_forwarded_and_ssl_headers(self):
+        from app.routes.published_api import _resolve_base_url
+
+        req_fwd = self._make_request(
+            {"forwarded": 'for=10.0.0.1;proto=https;host="api.agentflow.thedocforensics.com"'}
+        )
+        self.assertEqual(_resolve_base_url(req_fwd), "https://api.agentflow.thedocforensics.com")
+
+        req_ssl = self._make_request(
+            {"host": "api.agentflow.thedocforensics.com", "x-forwarded-ssl": "on"}
+        )
+        self.assertEqual(_resolve_base_url(req_ssl), "https://api.agentflow.thedocforensics.com")
+
+    def test_resolve_base_url_falls_back_to_request_base_url_without_proxy_headers(self):
+        from app.routes.published_api import _resolve_base_url
+
+        req = self._make_request({"host": "192.168.1.44:8001"}, base_url="http://192.168.1.44:8001/")
+        self.assertEqual(_resolve_base_url(req), "http://192.168.1.44:8001")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -74,7 +74,7 @@ services:
       - ./services/email-workflow:/app          # source mount (live reload)
       - ./services/shared:/shared               # shared package mount
       - ./services/logs:/shared_logs           # shared log sink
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload --reload-dir /app --reload-dir /shared
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --proxy-headers --forwarded-allow-ips="*" --reload --reload-dir /app --reload-dir /shared
     environment:
       <<: *common-env
       SERVICE_NAME: email-workflow

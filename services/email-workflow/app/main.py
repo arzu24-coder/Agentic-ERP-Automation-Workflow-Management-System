@@ -14,6 +14,7 @@ from docforensic_common.schemas.common import HealthResponse
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_fastapi_instrumentator import Instrumentator
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.config import logger, settings
 from app.routes.activity import router as activity_router
@@ -59,6 +60,7 @@ app.add_middleware(
 )
 
 app.add_middleware(TenantMiddleware)
+app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="*")
 
 # ── Exception handlers ────────────────────────────────────────────────────
 
