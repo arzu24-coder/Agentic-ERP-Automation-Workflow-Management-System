@@ -14,7 +14,7 @@ from __future__ import annotations
 import copy
 import unittest
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from pydantic import ValidationError
 
@@ -26,6 +26,7 @@ from docforensic_common.exceptions.http import (
 from fastapi import HTTPException
 
 from app.models.agentic_workflow import AgenticWorkflow
+from app.models.execution import WorkflowExecution
 from app.models.project import Project
 from app.models.published_workflow import PublishedWorkflow
 from app.models.users import User
@@ -34,6 +35,7 @@ from app.schemas.agentic_workflow import (
     DraftSaveRequest,
     MainWorkflowPublishRequest,
     MainWorkflowSaveRequest,
+    PublishedApiRunRequest,
     WorkflowImportRequest,
     WorkflowPublishRequest,
 )
@@ -653,6 +655,8 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
                 mock_res.scalars.return_value.all.return_value = [pub_main, pub_sub]
             elif "FROM agentic_workflows" in stmt_str:
                 mock_res.scalars.return_value.all.return_value = [sub_wf]
+            elif "FROM workflow_executions" in stmt_str:
+                mock_res.scalars.return_value.first.return_value = None
             return mock_res
 
         mock_db.execute = AsyncMock(side_effect=mock_execute)
@@ -660,21 +664,118 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
         api_res = await agentic_service.get_project_published_api_details(
             db=mock_db,
             project_id=10,
+            base_url="http://192.168.0.11:8001",
         )
 
-        self.assertEqual(api_res.project_id, "10")
-        self.assertEqual(api_res.project, "Integration Project")
-        self.assertEqual(api_res.published_version, "1.1.0")
-        self.assertEqual(api_res.release_comments, "Main workflow release")
-        self.assertEqual(len(api_res.release_history), 1)
-        self.assertEqual(api_res.release_history[0].version, "1.1.0")
-        self.assertEqual(len(api_res.workflows), 1)
-        self.assertEqual(api_res.workflows[0].id, "1")
-        self.assertEqual(api_res.workflows[0].name, "Document Processing")
-        self.assertEqual(api_res.workflows[0].version, "1.1.0")
-        self.assertEqual(api_res.workflows[0].status, "PUBLISHED")
-        self.assertIn("nodes", api_res.workflows[0].workflow_json)
-        self.assertIn("edges", api_res.workflows[0].workflow_json)
+        self.assertEqual(list(api_res.model_dump().keys()), ["curl", "input_payload", "output"])
+        self.assertIn("curl --location 'http://192.168.0.11:8001/run/projects/10'", api_res.curl)
+        self.assertIn("input_data", api_res.input_payload)
+        self.assertEqual(api_res.output["project_id"], "10")
+        self.assertEqual(api_res.output["status"], "COMPLETED")
+
+    def test_published_api_run_request_accepts_flat_and_nested_inputs(self):
+        flat = PublishedApiRunRequest(file_url="https://example.com/a.pdf", custom_flag=True)
+        self.assertEqual(flat.input_data, {"file_url": "https://example.com/a.pdf", "custom_flag": True})
+
+        nested = PublishedApiRunRequest(input_data={"file_url": "https://example.com/b.pdf"}, wait_for_result=False)
+        self.assertEqual(nested.input_data, {"file_url": "https://example.com/b.pdf"})
+        self.assertFalse(nested.wait_for_result)
+
+    async def test_run_published_project_api_starts_temporal_and_returns_output(self):
+        mock_db = AsyncMock()
+        added_rows: list = []
+
+        def fake_add(obj):
+            if isinstance(obj, WorkflowExecution) and getattr(obj, "id", None) is None:
+                obj.id = 777
+            added_rows.append(obj)
+
+        mock_db.add = MagicMock(side_effect=fake_add)
+
+        project = Project(id=10, project_name="Integration Project", version_name="1.1.0", status="PUBLISHED")
+        sub_wf = AgenticWorkflow(
+            id=1, project_id=10, workflow_name="Document Processing", status="PUBLISHED", version="1.1.0"
+        )
+        canvas_with_input = {
+            "nodes": [
+                {"id": "start_1", "type": "start", "position": {"x": 0, "y": 0}, "data": {"label": "Start"}},
+                {
+                    "id": "doc_router_1",
+                    "type": "document_router",
+                    "position": {"x": 0, "y": 100},
+                    "data": {"label": "Router", "config": {"file_url": "https://old.example.com/a.pdf"}},
+                },
+                {"id": "end_1", "type": "end", "position": {"x": 0, "y": 200}, "data": {"label": "End"}},
+            ],
+            "edges": [
+                {"id": "e1", "source": "start_1", "target": "doc_router_1"},
+                {"id": "e2", "source": "doc_router_1", "target": "end_1"},
+            ],
+        }
+        pub_sub = PublishedWorkflow(
+            id=101, project_id=10, workflow_id=1, status="PUBLISHED", version="1.1.0", workflow_json=canvas_with_input
+        )
+        pub_main = PublishedWorkflow(
+            id=102,
+            project_id=10,
+            workflow_id=10001,
+            status="PUBLISHED",
+            version="1.1.0",
+            workflow_json=VALID_CANVAS,
+            referenced_workflows=[{"workflow_id": 1, "version": "1.1.0"}],
+        )
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt)
+            if "FROM projects" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = project
+            elif "FROM published_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [pub_main, pub_sub]
+            elif "FROM agentic_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [sub_wf]
+            elif "FROM activity_executions" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = []
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+        async def fake_refresh(obj):
+            if isinstance(obj, WorkflowExecution):
+                if obj.status == "RUNNING":
+                    obj.status = "COMPLETED"
+                    obj.output_data = {"stage_0_wf_1": {"success": True}}
+
+        mock_db.refresh = AsyncMock(side_effect=fake_refresh)
+
+        fake_handle = MagicMock()
+        fake_handle.first_execution_run_id = "run_temporal_abc"
+        fake_handle.result = AsyncMock(return_value={"stage_0_wf_1": {"success": True}})
+
+        fake_client = MagicMock()
+        fake_client.start_workflow = AsyncMock(return_value=fake_handle)
+
+        with patch("app.temporal.client.get_temporal_client", AsyncMock(return_value=fake_client)):
+            res = await agentic_service.run_published_project_api(
+                db=mock_db,
+                project_id=10,
+                payload=PublishedApiRunRequest(file_url="https://new.example.com/b.pdf"),
+                base_url="http://192.168.0.11:8001",
+            )
+
+        self.assertEqual(res.project_id, "10")
+        self.assertEqual(res.published_version, "1.1.0")
+        self.assertEqual(res.status, "COMPLETED")
+        self.assertEqual(res.temporal_run_id, "run_temporal_abc")
+        self.assertEqual(res.output, {"stage_0_wf_1": {"success": True}})
+        self.assertIsNone(added_rows[0].workflow_id)
+        self.assertEqual(added_rows[0].project_id, 10)
+        self.assertEqual(added_rows[0].published_workflow_id, 102)
+        started_payload = fake_client.start_workflow.call_args.args[1]
+        child_node_cfg = started_payload["workflow_definition"]["nodes"][1]["data"]["workflow_definition"]["nodes"][1]["data"]["config"]
+        self.assertEqual(child_node_cfg["file_url"], "https://new.example.com/b.pdf")
+        # Original DB snapshot JSON must remain untouched
+        self.assertEqual(pub_sub.workflow_json["nodes"][1]["data"]["config"]["file_url"], "https://old.example.com/a.pdf")
 
 
 def _published_row(row_id, project_id, workflow_id, version, canvas=None, status="PUBLISHED"):

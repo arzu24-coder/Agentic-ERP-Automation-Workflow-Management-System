@@ -557,7 +557,10 @@ class MainWorkflowPublishRequest(BaseModel):
         return data
 
 
-# ── Published API Response Schemas ────────────────────────────────────────────
+from app.schemas.execution import ActivityExecutionOut
+
+
+# ── Published API Response & Execution Schemas ────────────────────────────────
 
 
 class ReleaseHistoryItem(BaseModel):
@@ -583,21 +586,89 @@ class PublishedWorkflowItem(BaseModel):
 
 
 class ProjectPublishedApiResponse(BaseModel):
-    """Exact response payload matching the frontend 'Published API' modal."""
+    """View Published API modal response containing cURL, pre-filled input payload, and Temporal output."""
 
-    model_config = ConfigDict(extra="allow")
+    curl: str = Field(default="", description="Ready-to-import cURL command with pre-filled input payload")
+    input_payload: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Pre-filled request body schema derived from the published workflow nodes",
+    )
+    output: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Latest Temporal execution output (or expected Temporal output preview if not run yet)",
+    )
 
-    project_id: str = Field(description="Project ID as string (e.g. '3', '9')")
-    project: str = Field(description="Project name (e.g. Automated Contract Project)")
-    published_version: str = Field(default="1.0.0", description="Latest published version")
-    release_comments: str = Field(default="", description="Latest release comments")
-    release_history: list[ReleaseHistoryItem] = Field(
-        default_factory=list,
-        description="Chronological release history",
+
+class PublishedApiRunRequest(BaseModel):
+    """Input payload for executing a published project workflow via POST /run/projects/{project_id}."""
+
+    model_config = ConfigDict(
+        extra="allow",
+        json_schema_extra={
+            "example": {
+                "input_data": {
+                    "file_url": "https://storage.example.com/documents/sample_invoice.pdf",
+                    "file_name": "sample_invoice.pdf",
+                    "url": "http://192.168.1.20:5173/",
+                },
+                "wait_for_result": True,
+            }
+        },
     )
-    workflows: list[PublishedWorkflowItem] = Field(
-        default_factory=list,
-        description="Published workflows included in this project",
+
+    input_data: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Runtime input variables/overrides passed into the published workflow pipeline",
     )
+    version: str | None = Field(
+        default=None,
+        description="Optional published project version tag (defaults to latest published version)",
+    )
+    wait_for_result: bool = Field(
+        default=True,
+        description="If true, waits for Temporal completion and returns final output; if false, returns immediately with RUNNING status",
+    )
+    timeout_seconds: int = Field(
+        default=120,
+        ge=1,
+        le=600,
+        description="Maximum seconds to wait for Temporal execution result when wait_for_result=true",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_flat_input_fields(cls, data: Any) -> Any:
+        """Allow callers in Postman/cURL to pass either {'input_data': {...}} or flat keys directly."""
+        if not isinstance(data, dict):
+            return data
+        reserved = {"input_data", "version", "wait_for_result", "timeout_seconds"}
+        if "input_data" not in data:
+            extra_inputs = {k: v for k, v in data.items() if k not in reserved}
+            if extra_inputs:
+                cleaned = {k: v for k, v in data.items() if k in reserved}
+                cleaned["input_data"] = extra_inputs
+                return cleaned
+        return data
+
+
+class PublishedApiRunResponse(BaseModel):
+    """Execution response returned by POST /published-api/projects/{project_id}."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    execution_id: str
+    project_id: str
+    published_version: str
+    status: str
+    temporal_workflow_id: str | None = None
+    temporal_run_id: str | None = None
+    status_url: str | None = None
+    stream_url: str | None = None
+    output: Any = None
+    error: str | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    activities: list[ActivityExecutionOut] = Field(default_factory=list)
+
 
 

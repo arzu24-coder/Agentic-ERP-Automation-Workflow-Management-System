@@ -38,7 +38,10 @@ class WorkflowExecutionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     execution_id: str
-    workflow_id: int
+    workflow_id: int | None = None
+    project_id: int | None = None
+    published_workflow_id: int | None = None
+    published_version: str | None = None
     workflow_version: int | None = None
     temporal_workflow_id: str | None = None
     temporal_run_id: str | None = None

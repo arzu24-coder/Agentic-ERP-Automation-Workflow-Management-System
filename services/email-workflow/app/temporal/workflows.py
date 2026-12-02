@@ -145,6 +145,7 @@ class DynamicWorkflow:
         execution_id = payload.get("execution_id")
         workflow_id = payload.get("workflow_id")
         workflow_definition = payload["workflow_definition"]
+        is_child_workflow = bool(payload.get("is_child_workflow", False))
 
         if not execution_id:
             execution_id = await workflow.execute_activity(
@@ -170,14 +171,16 @@ class DynamicWorkflow:
             f"[WORKFLOW] starting "
             f"workflow_id={workflow_id} "
             f"execution_id={execution_id} "
-            f"nodes_count={len(nodes)}"
+            f"nodes_count={len(nodes)} "
+            f"is_child={is_child_workflow}"
         )
 
-        await workflow.execute_activity(
-            "mark_execution_started",
-            execution_id,
-            schedule_to_close_timeout=timedelta(seconds=30),
-        )
+        if not is_child_workflow:
+            await workflow.execute_activity(
+                "mark_execution_started",
+                execution_id,
+                schedule_to_close_timeout=timedelta(seconds=30),
+            )
 
         context: ExpressionContext = ExpressionContext(
             variables=dict(payload.get("input_data") or {}),
@@ -284,16 +287,17 @@ class DynamicWorkflow:
                 if hasattr(context, "to_serializable_dict")
                 else dict(context)
             )
-            await workflow.execute_activity(
-                "mark_execution_finished",
-                {
-                    "execution_id": execution_id,
-                    "status": "FAILED",
-                    "output_data": serializable_ctx,
-                    "error": str(exc),
-                },
-                schedule_to_close_timeout=timedelta(seconds=30),
-            )
+            if not is_child_workflow:
+                await workflow.execute_activity(
+                    "mark_execution_finished",
+                    {
+                        "execution_id": execution_id,
+                        "status": "FAILED",
+                        "output_data": serializable_ctx,
+                        "error": str(exc),
+                    },
+                    schedule_to_close_timeout=timedelta(seconds=30),
+                )
             raise
 
         serializable_ctx = (
@@ -301,16 +305,17 @@ class DynamicWorkflow:
             if hasattr(context, "to_serializable_dict")
             else dict(context)
         )
-        await workflow.execute_activity(
-            "mark_execution_finished",
-            {
-                "execution_id": execution_id,
-                "status": "COMPLETED",
-                "output_data": serializable_ctx,
-                "error": None,
-            },
-            schedule_to_close_timeout=timedelta(seconds=30),
-        )
+        if not is_child_workflow:
+            await workflow.execute_activity(
+                "mark_execution_finished",
+                {
+                    "execution_id": execution_id,
+                    "status": "COMPLETED",
+                    "output_data": serializable_ctx,
+                    "error": None,
+                },
+                schedule_to_close_timeout=timedelta(seconds=30),
+            )
 
         workflow.logger.info(
             f"[WORKFLOW] workflow completed execution_id={execution_id}"
@@ -1447,7 +1452,17 @@ class DynamicWorkflow:
                 target_wf_name = str(node_params.get("workflow_name") or "DynamicWorkflow")
                 target_wf_id = node_params.get("workflow_id") or workflow_id
                 target_def = node_params.get("workflow_definition") or {}
-                child_input = resolve_value(node_params.get("input_data") or node_params.get("input") or {}, context, strict=False)
+                resolved_child_input = resolve_value(
+                    node_params.get("input_data") or node_params.get("input") or {},
+                    context,
+                    strict=False,
+                )
+                parent_vars = dict(context.get("variables") or {})
+                child_input = (
+                    {**parent_vars, **resolved_child_input}
+                    if isinstance(resolved_child_input, dict)
+                    else parent_vars
+                )
 
                 try:
                     parent_wf_id = workflow.info().workflow_id
@@ -1466,10 +1481,19 @@ class DynamicWorkflow:
                         "workflow_id": target_wf_id,
                         "workflow_definition": target_def,
                         "input_data": child_input,
+                        "is_child_workflow": True,
                     },
                     id=child_exec_id,
                 )
                 context[node_id] = {"success": True, "data": child_res}
+                if isinstance(child_res, dict):
+                    context["last_workflow"] = child_res
+                    if "__output" in child_res and child_res["__output"] is not None:
+                        context["__output"] = child_res["__output"]
+                    if isinstance(child_res.get("variables"), dict):
+                        cur_vars = dict(context.get("variables") or {})
+                        cur_vars.update(child_res["variables"])
+                        context["variables"] = cur_vars
                 for e in outgoing_map.get(node_id, []):
                     tgt = e.get("target")
                     if tgt and tgt not in scope_executed:

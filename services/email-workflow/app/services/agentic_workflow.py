@@ -13,9 +13,13 @@ Implements all 8 phases:
 
 from __future__ import annotations
 
+import asyncio
 import copy
 from datetime import datetime, timezone
+import json
+import re
 from typing import Any
+import uuid
 
 from fastapi import HTTPException, status
 from sqlalchemy import delete as sql_delete, desc, func, select
@@ -29,8 +33,9 @@ from docforensic_common.exceptions.http import (
     NotFoundException,
 )
 
-from app.config import logger
+from app.config import logger, settings
 from app.models.agentic_workflow import AgenticWorkflow
+from app.models.execution import ActivityExecution, WorkflowExecution
 from app.models.project import Project
 from app.models.published_workflow import PublishedWorkflow
 from app.models.users import User
@@ -46,6 +51,8 @@ from app.schemas.agentic_workflow import (
     MainWorkflowPublishRequest,
     MainWorkflowSaveRequest,
     ProjectPublishedApiResponse,
+    PublishedApiRunRequest,
+    PublishedApiRunResponse,
     PublishedWorkflowItem,
     PublishedWorkflowListItem,
     PublishedWorkflowOut,
@@ -54,6 +61,7 @@ from app.schemas.agentic_workflow import (
     WorkflowPublishPreviewOut,
     WorkflowPublishRequest,
 )
+from app.schemas.execution import ActivityExecutionOut
 from app.services.graph import WorkflowValidationError, validate_workflow_definition
 from app.services.project import ensure_all_project_workflows_published, get_project_by_id
 from app.services.registry import registered_types
@@ -974,18 +982,177 @@ async def publish_main_workflow(
         )
 
 
-async def get_project_published_api_details(
+_SECRET_INPUT_KEYS = {
+    "password",
+    "app_password",
+    "secret_access_key",
+    "access_key_id",
+    "secret_key",
+    "client_secret",
+    "api_key",
+    "token",
+    "access_token",
+    "refresh_token",
+}
+
+_UI_META_KEYS = {
+    "label",
+    "type",
+    "activity_key",
+    "activitykey",
+    "activityid",
+    "node_name",
+    "name",
+    "position",
+}
+
+_TEMPLATE_REF_RE = re.compile(r"\{\{\s*(?:input|variables)\.([A-Za-z0-9_.-]+)\s*\}\}")
+_ANY_TEMPLATE_RE = re.compile(r"\{\{.*?\}\}")
+
+
+def _contains_template(value: Any) -> bool:
+    """Return True if value (or nested dict/list) contains any {{...}} runtime template expression."""
+    if isinstance(value, str):
+        return bool(_ANY_TEMPLATE_RE.search(value))
+    if isinstance(value, dict):
+        return any(_contains_template(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_contains_template(v) for v in value)
+    return False
+
+
+def _extract_input_templates(value: Any, found: dict[str, Any]) -> None:
+    """Recursively collect {{input.<key>}} / {{variables.<key>}} keys from node values."""
+    if isinstance(value, str):
+        for match in _TEMPLATE_REF_RE.finditer(value):
+            key = match.group(1).split(".", 1)[0]
+            if key and key not in found and key.lower() not in _SECRET_INPUT_KEYS:
+                found[key] = ""
+    elif isinstance(value, dict):
+        for item in value.values():
+            _extract_input_templates(item, found)
+    elif isinstance(value, list):
+        for item in value:
+            _extract_input_templates(item, found)
+
+
+def _extract_prefilled_inputs(
+    workflows_list: list[PublishedWorkflowItem],
+    main_canvas: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Extract and pre-fill runtime input fields from published workflow nodes."""
+    input_fields: dict[str, Any] = {}
+    graphs = [wf.workflow_json for wf in workflows_list if wf.workflow_json]
+    if main_canvas and (main_canvas.get("nodes") or main_canvas.get("edges")):
+        graphs.append(main_canvas)
+
+    for graph in graphs:
+        for node in graph.get("nodes") or []:
+            if not isinstance(node, dict):
+                continue
+            data = node.get("data") if isinstance(node.get("data"), dict) else {}
+            _extract_input_templates(data, input_fields)
+            _extract_input_templates(node.get("input"), input_fields)
+            _extract_input_templates(node.get("config"), input_fields)
+
+            node_type = str(
+                node.get("type")
+                or data.get("type")
+                or data.get("activity_key")
+                or data.get("activityKey")
+                or ""
+            ).lower().strip()
+            if node_type in ("start", "end", "comment"):
+                continue
+
+            if node_type == "declared_variable":
+                var_name = data.get("variable_name") or data.get("name")
+                var_val = data.get("default_value") if "default_value" in data else data.get("value")
+                if isinstance(var_name, str) and var_name.strip() and var_name.strip() not in input_fields:
+                    input_fields[var_name.strip()] = "" if var_val is None else var_val
+                continue
+
+            for source in (data.get("input"), data.get("config"), node.get("input"), node.get("config")):
+                if not isinstance(source, dict):
+                    continue
+                for k, v in source.items():
+                    if not isinstance(k, str):
+                        continue
+                    k_lower = k.lower().strip()
+                    if k_lower in _SECRET_INPUT_KEYS or k_lower in _UI_META_KEYS:
+                        continue
+                    if _contains_template(v) or v is None:
+                        continue
+                    if k not in input_fields or input_fields[k] == "":
+                        input_fields[k] = copy.deepcopy(v)
+
+            for k, v in data.items():
+                if not isinstance(k, str):
+                    continue
+                k_lower = k.lower().strip()
+                if k_lower in _SECRET_INPUT_KEYS or k_lower in _UI_META_KEYS or k in ("config", "input"):
+                    continue
+                if _contains_template(v) or v is None:
+                    continue
+                if k not in input_fields or input_fields[k] == "":
+                    input_fields[k] = copy.deepcopy(v)
+
+    return {"input_data": input_fields}
+
+
+def _apply_runtime_input_overrides(
+    workflow_json: dict[str, Any],
+    runtime_inputs: dict[str, Any],
+) -> dict[str, Any]:
+    """Deep-copy workflow_json and apply caller-supplied flat input overrides onto matching node params."""
+    cloned = copy.deepcopy(workflow_json or DEFAULT_INITIAL_CANVAS)
+    if not runtime_inputs:
+        return cloned
+
+    for node in cloned.get("nodes") or []:
+        if not isinstance(node, dict):
+            continue
+        data = node.get("data") if isinstance(node.get("data"), dict) else {}
+        node_type = str(
+            node.get("type")
+            or data.get("type")
+            or data.get("activity_key")
+            or data.get("activityKey")
+            or ""
+        ).lower().strip()
+        if node_type == "declared_variable":
+            var_name = data.get("variable_name") or data.get("name")
+            if isinstance(var_name, str) and var_name in runtime_inputs:
+                if "default_value" in data:
+                    data["default_value"] = runtime_inputs[var_name]
+                else:
+                    data["value"] = runtime_inputs[var_name]
+            continue
+
+        for source in (data.get("input"), data.get("config"), node.get("input"), node.get("config")):
+            if not isinstance(source, dict):
+                continue
+            for k, existing_v in list(source.items()):
+                if k in runtime_inputs and not (isinstance(existing_v, str) and _ANY_TEMPLATE_RE.search(existing_v)):
+                    source[k] = copy.deepcopy(runtime_inputs[k])
+
+        for k, existing_v in list(data.items()):
+            if k in ("config", "input"):
+                continue
+            if k in runtime_inputs and not (isinstance(existing_v, str) and _ANY_TEMPLATE_RE.search(existing_v)):
+                data[k] = copy.deepcopy(runtime_inputs[k])
+
+    return cloned
+
+
+async def _load_published_project_context(
     db: AsyncSession,
     project_id: int,
-) -> ProjectPublishedApiResponse:
-    """Retrieve the exact Published API structure for a project (Phase 7 modal).
-
-    Returns project_id, project name, published_version, release_comments,
-    release_history, and workflows list (with full canvas workflow_json nodes & edges).
-    """
+    version: str | None = None,
+) -> tuple[Project, PublishedWorkflow, list[PublishedWorkflow], list[PublishedWorkflowItem]]:
+    """Fetch project, published Main Workflow snapshot (optionally pinned to version), and sub-workflows."""
     project = await get_project_by_id(db, project_id)
 
-    # 1. Fetch all PUBLISHED rows for this project, ordered newest first
     stmt = (
         select(PublishedWorkflow)
         .where(
@@ -1003,48 +1170,29 @@ async def get_project_published_api_details(
             detail=f"Project with ID '{project_id}' does not have any published workflows.",
         )
 
-    # 2. Check if there is a published Main Workflow (workflow_id >= project_id * 1000 or referenced_workflows is non-empty)
     main_rows = [
         r
         for r in published_rows
         if (r.referenced_workflows and len(r.referenced_workflows) > 0)
         or r.workflow_id >= project_id * 1000
     ]
-    latest_main = main_rows[0] if main_rows else None
-
-    if not latest_main:
+    if not main_rows:
         raise NotFoundException(
             message="Main workflow not published",
             detail=f"Main workflow for project '{project_id}' has not been published yet.",
         )
 
-    published_version = latest_main.version
-    release_comments = latest_main.release_comments or ""
-    history_source = main_rows
-
-    # 3. Construct release_history
-    release_history: list[ReleaseHistoryItem] = []
-    seen_history_versions: set[str] = set()
-    for row in history_source:
-        ver = row.version or "1.0.0"
-        if ver in seen_history_versions:
-            continue
-        seen_history_versions.add(ver)
-
-        pub_time_str = (
-            row.published_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
-            if row.published_at
-            else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
-        )
-        release_history.append(
-            ReleaseHistoryItem(
-                version=ver,
-                comments=row.release_comments or "",
-                publishedAt=pub_time_str,
+    if version:
+        wanted = _normalize_version(version)
+        target_main = next((r for r in main_rows if _normalize_version(r.version) == wanted), None)
+        if not target_main:
+            raise NotFoundException(
+                message="Published project version not found",
+                detail=f"Version '{version}' was not found for project '{project_id}'.",
             )
-        )
+    else:
+        target_main = main_rows[0]
 
-    # 4. Fetch sub-workflows definitions
     awf_stmt = select(AgenticWorkflow).where(AgenticWorkflow.project_id == project_id)
     awf_res = await db.execute(awf_stmt)
     awf_map = {w.id: w for w in awf_res.scalars().all()}
@@ -1052,21 +1200,21 @@ async def get_project_published_api_details(
     workflows_list: list[PublishedWorkflowItem] = []
     included_wf_ids: set[int] = set()
 
-    if latest_main and latest_main.referenced_workflows:
-        for ref in latest_main.referenced_workflows:
+    if target_main.referenced_workflows:
+        for ref in target_main.referenced_workflows:
             ref_wid = ref.get("workflow_id")
             ref_ver = ref.get("version")
             if not ref_wid or ref_wid in included_wf_ids:
                 continue
 
-            # Find matching published snapshot
             matched_snap = None
             for p in published_rows:
-                if p.workflow_id == ref_wid and (ref_ver is None or p.version == ref_ver):
+                if p.workflow_id == ref_wid and (
+                    ref_ver is None or _normalize_version(p.version) == _normalize_version(ref_ver)
+                ):
                     matched_snap = p
                     break
             if not matched_snap:
-                # Fallback to latest published for that workflow_id
                 for p in published_rows:
                     if p.workflow_id == ref_wid:
                         matched_snap = p
@@ -1085,7 +1233,6 @@ async def get_project_published_api_details(
                     )
                 )
 
-    # Also include any remaining published sub-workflows in this project that weren't in referenced_workflows
     for p in published_rows:
         if p.workflow_id not in included_wf_ids and p.workflow_id < project_id * 1000:
             included_wf_ids.add(p.workflow_id)
@@ -1100,13 +1247,313 @@ async def get_project_published_api_details(
                 )
             )
 
+    return project, target_main, main_rows, workflows_list
+
+
+async def get_project_published_api_details(
+    db: AsyncSession,
+    project_id: int,
+    base_url: str | None = None,
+) -> ProjectPublishedApiResponse:
+    """Retrieve Published API cURL, pre-filled input payload, and Temporal execution output."""
+    _, latest_main, _, workflows_list = await _load_published_project_context(db, project_id)
+
+    cleaned_base = base_url.rstrip("/") if base_url else ""
+    api_url = f"{cleaned_base}/run/projects/{project_id}" if cleaned_base else f"/run/projects/{project_id}"
+
+    input_payload = _extract_prefilled_inputs(workflows_list, latest_main.workflow_json)
+    payload_compact = json.dumps(input_payload, separators=(",", ": "))
+    curl_cmd = (
+        f"curl --location '{api_url}' "
+        "--header 'Content-Type: application/json' "
+        f"--data '{payload_compact}'"
+    )
+
+    latest_exec_res = await db.execute(
+        select(WorkflowExecution)
+        .where(WorkflowExecution.project_id == project_id)
+        .order_by(WorkflowExecution.id.desc())
+    )
+    latest_exec = latest_exec_res.scalars().first()
+
+    if isinstance(latest_exec, WorkflowExecution):
+        act_res = await db.execute(
+            select(ActivityExecution)
+            .where(ActivityExecution.execution_id == latest_exec.id)
+            .order_by(ActivityExecution.id)
+        )
+        exec_activities = list(act_res.scalars().all())
+        output_data = {
+            "execution_id": latest_exec.execution_key,
+            "project_id": str(project_id),
+            "published_version": latest_exec.published_version or latest_main.version,
+            "status": latest_exec.status,
+            "temporal_workflow_id": latest_exec.temporal_workflow_id,
+            "temporal_run_id": latest_exec.temporal_run_id,
+            "status_url": (
+                f"{cleaned_base}/executions/{latest_exec.execution_key}"
+                if cleaned_base
+                else f"/executions/{latest_exec.execution_key}"
+            ),
+            "stream_url": (
+                f"{cleaned_base}/executions/{latest_exec.execution_key}/stream"
+                if cleaned_base
+                else f"/executions/{latest_exec.execution_key}/stream"
+            ),
+            "output": latest_exec.output_data,
+            "error": latest_exec.error,
+            "activities": [
+                {
+                    "node_id": a.node_id,
+                    "activity_key": a.activity_key,
+                    "status": a.status,
+                    "output_data": a.output_data,
+                    "error": a.error,
+                }
+                for a in exec_activities
+            ],
+        }
+    else:
+        output_data = {
+            "execution_id": "exec_sample123456",
+            "project_id": str(project_id),
+            "published_version": latest_main.version,
+            "status": "COMPLETED",
+            "temporal_workflow_id": f"published_project_{project_id}_exec_sample123456",
+            "temporal_run_id": "...",
+            "status_url": (
+                f"{cleaned_base}/executions/exec_sample123456"
+                if cleaned_base
+                else "/executions/exec_sample123456"
+            ),
+            "stream_url": (
+                f"{cleaned_base}/executions/exec_sample123456/stream"
+                if cleaned_base
+                else "/executions/exec_sample123456/stream"
+            ),
+            "output": {"variables": input_payload.get("input_data", {})},
+            "error": None,
+            "activities": [],
+        }
+
     return ProjectPublishedApiResponse(
-        project_id=str(project.id),
-        project=project.project_name,
-        published_version=published_version,
-        release_comments=release_comments,
-        release_history=release_history,
-        workflows=workflows_list,
+        curl=curl_cmd,
+        input_payload=input_payload,
+        output=output_data,
+    )
+
+
+def _build_master_execution_definition(
+    project_id: int,
+    main_row: PublishedWorkflow,
+    workflows_list: list[PublishedWorkflowItem],
+    runtime_inputs: dict[str, Any],
+) -> dict[str, Any]:
+    """Build a single DynamicWorkflow orchestration definition from published sub-workflows."""
+    executable_subs: list[tuple[int, str, dict[str, Any]]] = []
+    known = registered_types()
+
+    for item in workflows_list:
+        raw_graph = item.workflow_json or {}
+        if not raw_graph.get("nodes"):
+            continue
+        prepared_graph = _apply_runtime_input_overrides(raw_graph, runtime_inputs)
+        validate_workflow_definition(prepared_graph, known)
+        executable_subs.append((int(item.id), item.name, prepared_graph))
+
+    if executable_subs:
+        nodes: list[dict[str, Any]] = [
+            {
+                "id": "start_master",
+                "type": "start",
+                "position": {"x": 250, "y": 40},
+                "data": {"label": "Start Published Project"},
+            }
+        ]
+        edges: list[dict[str, Any]] = []
+        prev_id = "start_master"
+
+        for idx, (sub_id, sub_name, sub_graph) in enumerate(executable_subs):
+            stage_id = f"stage_{idx}_wf_{sub_id}"
+            nodes.append(
+                {
+                    "id": stage_id,
+                    "type": "invoke_workflow",
+                    "position": {"x": 250, "y": 160 + idx * 140},
+                    "data": {
+                        "label": sub_name,
+                        "workflow_name": "DynamicWorkflow",
+                        "workflow_id": sub_id,
+                        "workflow_definition": sub_graph,
+                        "input_data": copy.deepcopy(runtime_inputs),
+                    },
+                }
+            )
+            edges.append({"id": f"e_{prev_id}_to_{stage_id}", "source": prev_id, "target": stage_id})
+            prev_id = stage_id
+
+        end_y = 160 + len(executable_subs) * 140
+        nodes.append(
+            {
+                "id": "end_master",
+                "type": "end",
+                "position": {"x": 250, "y": end_y},
+                "data": {"label": "End Published Project"},
+            }
+        )
+        edges.append({"id": f"e_{prev_id}_to_end", "source": prev_id, "target": "end_master"})
+        return {"nodes": nodes, "edges": edges}
+
+    # Fallback: Main Workflow itself holds direct activity nodes
+    main_graph = _apply_runtime_input_overrides(main_row.workflow_json or DEFAULT_INITIAL_CANVAS, runtime_inputs)
+    validate_workflow_definition(main_graph, known)
+    return main_graph
+
+
+async def run_published_project_api(
+    db: AsyncSession,
+    project_id: int,
+    payload: PublishedApiRunRequest,
+    base_url: str | None = None,
+) -> PublishedApiRunResponse:
+    """Execute a published project's Main Workflow pipeline on Temporal DynamicWorkflow."""
+    from app.temporal.client import get_temporal_client
+
+    _, target_main, _, workflows_list = await _load_published_project_context(
+        db, project_id, version=payload.version
+    )
+    runtime_inputs = dict(payload.input_data or {})
+
+    try:
+        master_definition = _build_master_execution_definition(
+            project_id=project_id,
+            main_row=target_main,
+            workflows_list=workflows_list,
+            runtime_inputs=runtime_inputs,
+        )
+    except WorkflowValidationError as exc:
+        raise BadRequestException(
+            message="Invalid published workflow definition",
+            detail=str(exc),
+        ) from exc
+
+    execution_key = f"exec_{uuid.uuid4().hex[:12]}"
+    temporal_workflow_id = f"published_project_{project_id}_{execution_key}"
+
+    execution = WorkflowExecution(
+        execution_key=execution_key,
+        workflow_id=None,
+        project_id=project_id,
+        published_workflow_id=target_main.id,
+        published_version=target_main.version,
+        workflow_version=None,
+        temporal_workflow_id=temporal_workflow_id,
+        status="PENDING",
+        input_data={
+            "input_data": runtime_inputs,
+            "workflow_definition": master_definition,
+        },
+    )
+
+    try:
+        db.add(execution)
+        await db.commit()
+        await db.refresh(execution)
+    except SQLAlchemyError as exc:
+        await db.rollback()
+        logger.exception("Database error creating execution for published project %s", project_id)
+        raise InternalServerErrorException(
+            message="Unable to create workflow execution",
+            detail="An error occurred while creating the published project execution.",
+        ) from exc
+
+    cleaned_base = base_url.rstrip("/") if base_url else ""
+    status_url = f"{cleaned_base}/executions/{execution_key}" if cleaned_base else f"/executions/{execution_key}"
+    stream_url = f"{cleaned_base}/executions/{execution_key}/stream" if cleaned_base else f"/executions/{execution_key}/stream"
+
+    try:
+        client = await get_temporal_client()
+        handle = await client.start_workflow(
+            "DynamicWorkflow",
+            {
+                "execution_id": execution.id,
+                "workflow_id": target_main.workflow_id,
+                "workflow_definition": master_definition,
+                "input_data": runtime_inputs,
+                "is_child_workflow": False,
+            },
+            id=temporal_workflow_id,
+            task_queue=settings.temporal_task_queue,
+        )
+    except Exception as exc:
+        logger.exception("Failed to start Temporal workflow for published project: %s", temporal_workflow_id)
+        execution.status = "FAILED"
+        execution.error = f"Failed to start Temporal workflow: {exc}"
+        try:
+            await db.commit()
+        except SQLAlchemyError:
+            await db.rollback()
+        raise InternalServerErrorException(
+            message="Unable to start published project workflow",
+            detail=f"The workflow execution could not be started on Temporal: {exc}",
+        ) from exc
+
+    execution.status = "RUNNING"
+    execution.temporal_run_id = handle.first_execution_run_id
+    try:
+        await db.commit()
+        await db.refresh(execution)
+    except SQLAlchemyError:
+        await db.rollback()
+
+    wf_result: Any = None
+    if payload.wait_for_result:
+        try:
+            wf_result = await asyncio.wait_for(
+                handle.result(),
+                timeout=float(payload.timeout_seconds),
+            )
+        except asyncio.TimeoutError:
+            logger.info(
+                "Published project workflow still running after wait timeout",
+                project_id=project_id,
+                execution_id=execution_key,
+                timeout_seconds=payload.timeout_seconds,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Published project execution finished with error",
+                project_id=project_id,
+                execution_id=execution_key,
+                error=str(exc),
+            )
+
+        # Refresh durable DB state & activity logs populated by Temporal worker
+        await db.refresh(execution)
+
+    act_res = await db.execute(
+        select(ActivityExecution)
+        .where(ActivityExecution.execution_id == execution.id)
+        .order_by(ActivityExecution.id)
+    )
+    activities = list(act_res.scalars().all())
+
+    final_output = execution.output_data if execution.output_data is not None else wf_result
+
+    return PublishedApiRunResponse(
+        execution_id=execution.execution_key,
+        project_id=str(project_id),
+        published_version=target_main.version,
+        status=execution.status,
+        temporal_workflow_id=execution.temporal_workflow_id,
+        temporal_run_id=execution.temporal_run_id,
+        status_url=status_url,
+        stream_url=stream_url,
+        output=final_output,
+        error=execution.error,
+        started_at=execution.started_at,
+        completed_at=execution.completed_at,
+        activities=[ActivityExecutionOut.model_validate(a) for a in activities],
     )
 
 

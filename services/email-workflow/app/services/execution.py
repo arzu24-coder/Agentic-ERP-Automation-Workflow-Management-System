@@ -82,6 +82,9 @@ async def get_execution(db: AsyncSession, execution_key: str) -> WorkflowExecuti
     return WorkflowExecutionOut(
         execution_id=execution.execution_key,
         workflow_id=execution.workflow_id,
+        project_id=execution.project_id,
+        published_workflow_id=execution.published_workflow_id,
+        published_version=execution.published_version,
         workflow_version=execution.workflow_version,
         temporal_workflow_id=execution.temporal_workflow_id,
         temporal_run_id=execution.temporal_run_id,
