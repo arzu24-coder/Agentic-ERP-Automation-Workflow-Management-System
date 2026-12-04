@@ -22,7 +22,7 @@ from typing import Any
 import uuid
 
 from fastapi import HTTPException, status
-from sqlalchemy import delete as sql_delete, desc, func, select
+from sqlalchemy import delete as sql_delete, desc, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,7 +41,9 @@ from app.models.published_workflow import PublishedWorkflow
 from app.models.users import User
 from app.schemas.agentic_workflow import (
     AgenticWorkflowAddRequest,
+    AgenticWorkflowDeleteResponse,
     AgenticWorkflowUpdate,
+    AgenticWorkflowVersionDeleteResponse,
     AssignedUserSummary,
     AvailablePublishedWorkflowItem,
     DraftSaveRequest,
@@ -129,18 +131,7 @@ async def create_agentic_workflow(
     )
 
     # 2. Validate assigned user exists in existing Users table and is active
-    user_res = await db.execute(select(User).where(User.id == payload.assigned_to))
-    assigned_user = user_res.scalar_one_or_none()
-    if not assigned_user:
-        raise NotFoundException(
-            message="User not found",
-            detail=f"User with ID '{payload.assigned_to}' does not exist in Users table.",
-        )
-    if not assigned_user.is_active:
-        raise BadRequestException(
-            message="Inactive user",
-            detail=f"User with ID '{payload.assigned_to}' is inactive.",
-        )
+    await _get_active_user(db, payload.assigned_to)
 
     # 3. Check workflow name uniqueness within this project
     dup_res = await db.execute(
@@ -195,6 +186,116 @@ async def create_agentic_workflow(
         )
 
 
+async def _get_active_user(db: AsyncSession, user_id: int) -> User:
+    """Return the user, or raise 404 if missing / 400 if inactive."""
+    user_res = await db.execute(select(User).where(User.id == user_id))
+    user = user_res.scalar_one_or_none()
+    if not user:
+        raise NotFoundException(
+            message="User not found",
+            detail=f"User with ID '{user_id}' does not exist in Users table.",
+        )
+    if not user.is_active:
+        raise BadRequestException(
+            message="Inactive user",
+            detail=f"User with ID '{user_id}' is inactive.",
+        )
+    return user
+
+
+def verify_workflow_manage_permission(
+    workflow: AgenticWorkflow,
+    auth_user_id: int | None,
+    auth_user_name: str | None = None,
+    is_admin: bool = False,
+) -> None:
+    """Only the Project Manager (project owner / workflow creator) may rename or reassign a workflow.
+
+    The assigned team member can edit the canvas but not change the workflow's name or assignee.
+    Like ``verify_workflow_edit_permission``, requests without an identity are not blocked.
+    """
+    if is_admin or (auth_user_id is None and not auth_user_name):
+        return
+    project = getattr(workflow, "project", None)
+    if auth_user_id is not None and project is not None and project.user_id == auth_user_id:
+        return
+    owner_names = {workflow.created_by, getattr(project, "created_by", None)} - {None}
+    if auth_user_name and auth_user_name in owner_names:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=f"Only the Project Manager can rename or reassign workflow '{workflow.workflow_name}'.",
+    )
+
+
+async def update_agentic_workflow(
+    db: AsyncSession,
+    workflow_id: int,
+    payload: AgenticWorkflowUpdate,
+    user_name: str | None = None,
+) -> AgenticWorkflow:
+    """Rename a workflow and/or reassign it to another active user.
+
+    Only metadata changes: the canvas, status, version and published history are untouched.
+    Published snapshots look the name up from ``agentic_workflows``, so a rename shows everywhere.
+    """
+    wf = await get_agentic_workflow_by_id(db, workflow_id)
+
+    new_name = payload.workflow_name
+    if new_name is not None and new_name != wf.workflow_name:
+        dup_res = await db.execute(
+            select(AgenticWorkflow.id).where(
+                AgenticWorkflow.project_id == wf.project_id,
+                AgenticWorkflow.workflow_name == new_name,
+                AgenticWorkflow.id != workflow_id,
+            )
+        )
+        if dup_res.scalar_one_or_none() is not None:
+            raise ConflictException(
+                message="Workflow already exists",
+                detail=f"A workflow named '{new_name}' already exists in this project.",
+            )
+        wf.workflow_name = new_name
+
+    if payload.assigned_to is not None and payload.assigned_to != wf.assigned_to:
+        await _get_active_user(db, payload.assigned_to)
+        wf.assigned_to = payload.assigned_to
+
+    if user_name:
+        wf.updated_by = user_name
+
+    try:
+        await db.commit()
+        await db.refresh(wf)
+    except IntegrityError as exc:
+        await db.rollback()
+        if _is_unique_violation(exc):
+            raise ConflictException(
+                message="Workflow already exists",
+                detail=f"A workflow named '{new_name}' already exists in this project.",
+            ) from exc
+        logger.exception("Integrity error updating agentic workflow: %s", workflow_id)
+        raise InternalServerErrorException(
+            message="Unable to update workflow",
+            detail=f"An error occurred while updating workflow {workflow_id}.",
+        ) from exc
+    except SQLAlchemyError as exc:
+        await db.rollback()
+        logger.exception("Database error updating agentic workflow: %s", workflow_id)
+        raise InternalServerErrorException(
+            message="Unable to update workflow",
+            detail=f"An error occurred while updating workflow {workflow_id}.",
+        ) from exc
+
+    logger.info(
+        "Agentic workflow updated",
+        workflow_id=workflow_id,
+        workflow_name=wf.workflow_name,
+        assigned_to=wf.assigned_to,
+    )
+    return wf
+
+
 async def get_agentic_workflow_by_id(db: AsyncSession, workflow_id: int) -> AgenticWorkflow:
     """Retrieve an agentic workflow by ID."""
     res = await db.execute(select(AgenticWorkflow).where(AgenticWorkflow.id == workflow_id))
@@ -205,6 +306,191 @@ async def get_agentic_workflow_by_id(db: AsyncSession, workflow_id: int) -> Agen
             detail=f"Workflow with ID '{workflow_id}' was not found.",
         )
     return wf
+
+
+async def delete_agentic_workflow(
+    db: AsyncSession,
+    workflow_id: int,
+) -> AgenticWorkflowDeleteResponse:
+    """Delete an agentic workflow together with its published version snapshots.
+
+    ``published_workflows.workflow_id`` is not a foreign key, so its rows are removed explicitly.
+    Executions that pointed at those snapshots keep their history (FK is ``ON DELETE SET NULL``).
+    Refuses with 409 if a published Main Workflow of the project still references this workflow,
+    because deleting it would silently change what the published project API runs.
+    """
+    wf = await get_agentic_workflow_by_id(db, workflow_id)
+    project_id = wf.project_id
+
+    referencing_versions = await _find_referencing_main_versions(db, project_id, workflow_id)
+    if referencing_versions:
+        raise ConflictException(
+            message="Workflow is used by the published Main Workflow",
+            detail=(
+                f"Workflow '{wf.workflow_name}' is referenced by published Main Workflow version(s) "
+                f"{', '.join(referencing_versions)} of project {project_id} and cannot be deleted."
+            ),
+        )
+
+    try:
+        pub_del = await db.execute(
+            sql_delete(PublishedWorkflow).where(
+                PublishedWorkflow.project_id == project_id,
+                PublishedWorkflow.workflow_id == workflow_id,
+            )
+        )
+        await db.execute(sql_delete(AgenticWorkflow).where(AgenticWorkflow.id == workflow_id))
+        await db.commit()
+    except SQLAlchemyError as exc:
+        await db.rollback()
+        logger.exception("Database error deleting agentic workflow: %s", workflow_id)
+        raise InternalServerErrorException(
+            message="Unable to delete workflow",
+            detail=f"An error occurred while deleting workflow {workflow_id}.",
+        ) from exc
+
+    deleted_versions = pub_del.rowcount or 0
+    logger.info(
+        "Agentic workflow deleted",
+        workflow_id=workflow_id,
+        project_id=project_id,
+        deleted_published_versions=deleted_versions,
+    )
+    return AgenticWorkflowDeleteResponse(
+        message=f"Workflow '{wf.workflow_name}' deleted successfully.",
+        workflow_id=workflow_id,
+        project_id=project_id,
+        deleted_published_versions=deleted_versions,
+    )
+
+
+async def _find_referencing_main_versions(
+    db: AsyncSession,
+    project_id: int,
+    workflow_id: int,
+    version_tag: str | None = None,
+    version_is_last: bool = False,
+) -> list[str]:
+    """Return published Main Workflow versions of the project that depend on ``workflow_id``.
+
+    With ``version_tag`` only references that would break by removing that one version count:
+    a reference pinned to that version, or an unpinned reference when it is the last version left
+    (unpinned references fall back to any remaining published version).
+    """
+    main_res = await db.execute(
+        select(PublishedWorkflow).where(
+            PublishedWorkflow.project_id == project_id,
+            PublishedWorkflow.status == "PUBLISHED",
+            PublishedWorkflow.workflow_id != workflow_id,
+        )
+    )
+
+    def _depends(ref: Any) -> bool:
+        if not isinstance(ref, dict) or str(ref.get("workflow_id")) != str(workflow_id):
+            return False
+        if version_tag is None:
+            return True
+        ref_ver = ref.get("version")
+        if ref_ver is None:
+            return version_is_last
+        return _normalize_version(ref_ver) == _normalize_version(version_tag)
+
+    return sorted(
+        {
+            row.version
+            for row in main_res.scalars().all()
+            if any(_depends(ref) for ref in (row.referenced_workflows or []))
+        }
+    )
+
+
+async def delete_published_workflow_version(
+    db: AsyncSession,
+    workflow_id: int,
+    version_tag: str,
+) -> AgenticWorkflowVersionDeleteResponse:
+    """Delete a single published version of a workflow, keeping the workflow and its other versions.
+
+    - ``version_tag`` is matched ignoring a leading 'v' ('1.0.1' == 'v1.0.1').
+    - Refuses with 409 if a published Main Workflow depends on that version.
+    - The ``agentic_workflows`` row keeps its version and canvas.
+    - If no published versions remain, the workflow's status becomes DRAFT.
+    """
+    wf = await get_agentic_workflow_by_id(db, workflow_id)
+    project_id = wf.project_id
+
+    res = await db.execute(
+        select(PublishedWorkflow)
+        .where(
+            PublishedWorkflow.project_id == project_id,
+            PublishedWorkflow.workflow_id == workflow_id,
+            PublishedWorkflow.status == "PUBLISHED",
+        )
+        .order_by(PublishedWorkflow.id.desc())
+    )
+    all_rows = list(res.scalars().all())
+    wanted = _normalize_version(version_tag)
+    target_rows = [r for r in all_rows if _normalize_version(r.version) == wanted]
+    remaining_rows = [r for r in all_rows if _normalize_version(r.version) != wanted]
+
+    if not target_rows:
+        raise NotFoundException(
+            message="Version not found",
+            detail=f"Version '{version_tag}' was not found in published history for workflow {workflow_id}.",
+        )
+
+    referencing_versions = await _find_referencing_main_versions(
+        db,
+        project_id,
+        workflow_id,
+        version_tag=version_tag,
+        version_is_last=not remaining_rows,
+    )
+    if referencing_versions:
+        raise ConflictException(
+            message="Version is used by the published Main Workflow",
+            detail=(
+                f"Version '{target_rows[0].version}' of workflow '{wf.workflow_name}' is used by published "
+                f"Main Workflow version(s) {', '.join(referencing_versions)} of project {project_id} "
+                "and cannot be deleted."
+            ),
+        )
+
+    deleted_version = target_rows[0].version
+    # The agentic row's version/canvas are independent of published history (publish does not
+    # change them), so only the published flag is reset when no published version is left.
+    if not remaining_rows:
+        wf.status = "DRAFT"
+
+    try:
+        await db.execute(
+            sql_delete(PublishedWorkflow).where(PublishedWorkflow.id.in_([r.id for r in target_rows]))
+        )
+        await db.commit()
+    except SQLAlchemyError as exc:
+        await db.rollback()
+        logger.exception("Database error deleting version %s of workflow %s", version_tag, workflow_id)
+        raise InternalServerErrorException(
+            message="Unable to delete workflow version",
+            detail=f"An error occurred while deleting version {version_tag} of workflow {workflow_id}.",
+        ) from exc
+
+    remaining_versions = list(dict.fromkeys(r.version for r in remaining_rows))
+    logger.info(
+        "Published workflow version deleted",
+        workflow_id=workflow_id,
+        version=deleted_version,
+        remaining_versions=len(remaining_versions),
+    )
+    return AgenticWorkflowVersionDeleteResponse(
+        message=f"Version '{deleted_version}' of workflow '{wf.workflow_name}' deleted successfully.",
+        workflow_id=workflow_id,
+        project_id=project_id,
+        deleted_version=deleted_version,
+        remaining_versions=remaining_versions,
+        current_version=wf.version,
+        workflow_status=wf.status,
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -246,13 +532,17 @@ async def list_all_agentic_workflows(db: AsyncSession) -> list[AgenticWorkflow]:
 
 
 async def list_project_agentic_workflows(db: AsyncSession, project_id: int) -> list[AgenticWorkflow]:
-    """Retrieve all agentic workflows belonging to a project, most recently updated first."""
+    """Retrieve all agentic workflows belonging to a project, newest created first.
+
+    Ordered by creation time (not ``updated_at``) so that publishing or editing a
+    workflow does not change its position in the list.
+    """
     await get_project_by_id(db, project_id)
     try:
         stmt = (
             select(AgenticWorkflow)
             .where(AgenticWorkflow.project_id == project_id)
-            .order_by(AgenticWorkflow.updated_at.desc())
+            .order_by(AgenticWorkflow.created_at.desc(), AgenticWorkflow.id.desc())
         )
         result = await db.execute(stmt)
         return list(result.scalars().all())
@@ -405,7 +695,14 @@ async def publish_agentic_workflow(
     payload: WorkflowPublishRequest,
     publisher_name: str | None = None,
 ) -> PublishedWorkflow:
-    """Validate and publish a team member's working draft into published_workflows table."""
+    """Validate and publish a team member's working draft into published_workflows table.
+
+    Only ``published_workflows`` receives the new version: a new PUBLISHED row with the new
+    version number and a copy of the canvas. The ``agentic_workflows`` row keeps its own
+    version and canvas (e.g. it stays 'v1.1.0' while 'v1.2.0' is published). Only its
+    ``status`` flag becomes 'PUBLISHED' (required by the project Main Workflow publish check)
+    and ``updated_by`` records the publisher.
+    """
     wf = await get_agentic_workflow_by_id(db, workflow_id)
     draft_canvas = wf.workflow_json or copy.deepcopy(DEFAULT_INITIAL_CANVAS)
 
@@ -418,26 +715,42 @@ async def publish_agentic_workflow(
             detail=str(exc),
         ) from exc
 
+    # Published history of this workflow, newest first. The agentic row's version is no longer
+    # advanced on publish, so the latest published version is the base for bumps.
+    pub_ver_res = await db.execute(
+        select(PublishedWorkflow.version)
+        .where(
+            PublishedWorkflow.project_id == wf.project_id,
+            PublishedWorkflow.workflow_id == workflow_id,
+            PublishedWorkflow.status == "PUBLISHED",
+        )
+        .order_by(PublishedWorkflow.id.desc())
+    )
+    published_versions = [str(v) for v in pub_ver_res.scalars().all() if v is not None]
+
+    def _already_published(ver: str) -> bool:
+        return any(_normalize_version(v) == _normalize_version(ver) for v in published_versions)
+
     # 2. Version determination: Directly prioritize frontend proposed version if provided
     frontend_ver = payload.version or payload.proposed_version or payload.custom_version
     if frontend_ver:
         next_ver = frontend_ver.strip()
+        if _already_published(next_ver):
+            raise ConflictException(
+                message="Version already published",
+                detail=(
+                    f"Version '{next_ver}' of workflow '{wf.workflow_name}' is already published. "
+                    "Please select a newer version."
+                ),
+            )
     else:
         # Fallback to semantic bump if frontend does not provide version
-        pub_count_res = await db.execute(
-            select(func.count(PublishedWorkflow.id)).where(
-                PublishedWorkflow.workflow_id == workflow_id,
-                PublishedWorkflow.status == "PUBLISHED",
-            )
-        )
-        pub_count = pub_count_res.scalar() or 0
-
         effective_bump = payload.bump_type or (
             payload.version_name.lower()
             if isinstance(payload.version_name, str) and payload.version_name.lower() in ("patch", "minor", "major")
             else "patch"
         )
-        if pub_count == 0:
+        if not published_versions:
             if effective_bump != "patch":
                 next_ver = calculate_next_semantic_version(
                     current_version=wf.version or "1.0.0",
@@ -447,9 +760,11 @@ async def publish_agentic_workflow(
                 next_ver = wf.version or "1.0.0"
         else:
             next_ver = calculate_next_semantic_version(
-                current_version=wf.version,
+                current_version=published_versions[0],
                 bump_type=effective_bump,
             )
+            while _already_published(next_ver):
+                next_ver = calculate_next_semantic_version(next_ver, bump_type="patch")
 
     # 3. Create an immutable published snapshot row in published_workflows ONLY on publish!
     pub_by = publisher_name or wf.updated_by or wf.created_by or "Team Member"
@@ -467,10 +782,8 @@ async def publish_agentic_workflow(
     )
     db.add(published_row)
 
-    # 4. Update agentic_workflows state
+    # 4. agentic_workflows keeps its own version and canvas; only the published flag changes.
     wf.status = "PUBLISHED"
-    wf.version = next_ver
-    wf.workflow_json = copy.deepcopy(draft_canvas)
     wf.updated_by = pub_by
 
     try:
@@ -483,13 +796,13 @@ async def publish_agentic_workflow(
             published_id=published_row.id,
         )
         return published_row
-    except SQLAlchemyError:
+    except SQLAlchemyError as exc:
         await db.rollback()
         logger.exception("Database error publishing workflow: %s", workflow_id)
         raise InternalServerErrorException(
             message="Unable to publish workflow",
             detail=f"An error occurred while publishing workflow {workflow_id}.",
-        )
+        ) from exc
 
 
 async def list_published_workflow_versions(
