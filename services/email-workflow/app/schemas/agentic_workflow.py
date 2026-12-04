@@ -62,12 +62,49 @@ class AgenticWorkflowAddRequest(BaseModel):
 
 
 class AgenticWorkflowUpdate(BaseModel):
-    """Input schema for updating workflow metadata."""
+    """Input for renaming a workflow and/or reassigning it to another user.
 
-    workflow_name: str | None = None
-    assigned_to: int | None = None
-    status: str | None = None
-    updated_by: str | None = None
+    Send only the fields to change; at least one is required. The canvas JSON is changed
+    through ``PUT /{workflow_id}/draft``, not here.
+    """
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "workflow_name": "Invoice Extraction v2",
+                "assigned_to": 4,
+            }
+        },
+    )
+
+    workflow_name: str | None = Field(default=None, min_length=1, max_length=255, description="New workflow name")
+    assigned_to: int | None = Field(default=None, gt=0, description="User ID from Users table to assign")
+
+    @model_validator(mode="before")
+    @classmethod
+    def handle_aliases(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            data = dict(data)
+            if "assigned_user_id" in data and "assigned_to" not in data:
+                data["assigned_to"] = data["assigned_user_id"]
+            if "name" in data and "workflow_name" not in data:
+                data["workflow_name"] = data["name"]
+        return data
+
+    @field_validator("workflow_name")
+    @classmethod
+    def strip_name(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        if not v.strip():
+            raise ValueError("Workflow name cannot be empty")
+        return v.strip()
+
+    @model_validator(mode="after")
+    def require_a_field(self) -> AgenticWorkflowUpdate:
+        if self.workflow_name is None and self.assigned_to is None:
+            raise ValueError("Provide at least one of 'workflow_name' or 'assigned_to'")
+        return self
 
 
 class DraftSaveRequest(BaseModel):
@@ -274,6 +311,29 @@ class AgenticWorkflowOut(BaseModel):
     updated_by: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class AgenticWorkflowDeleteResponse(BaseModel):
+    """Response returned after deleting an agentic workflow."""
+
+    status: str = "success"
+    message: str
+    workflow_id: int
+    project_id: int
+    deleted_published_versions: int = 0
+
+
+class AgenticWorkflowVersionDeleteResponse(BaseModel):
+    """Response returned after deleting a single published version of a workflow."""
+
+    status: str = "success"
+    message: str
+    workflow_id: int
+    project_id: int
+    deleted_version: str
+    remaining_versions: list[str] = Field(default_factory=list)
+    current_version: str
+    workflow_status: str
 
 
 class PublishedWorkflowOut(BaseModel):

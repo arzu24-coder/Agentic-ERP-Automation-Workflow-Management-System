@@ -11,7 +11,10 @@ from app.models.published_workflow import PublishedWorkflow
 from app.routes.project import extract_user_identity
 from app.schemas.agentic_workflow import (
     AgenticWorkflowAddRequest,
+    AgenticWorkflowDeleteResponse,
     AgenticWorkflowOut,
+    AgenticWorkflowUpdate,
+    AgenticWorkflowVersionDeleteResponse,
     DraftSaveRequest,
     ImportableSourceProject,
     ImportableWorkflowItem,
@@ -182,6 +185,63 @@ async def get_agentic_workflow(
     return await agentic_service.get_agentic_workflow_by_id(db, workflow_id)
 
 
+@router.patch(
+    "/{workflow_id}",
+    response_model=AgenticWorkflowOut,
+    summary="Rename / reassign workflow",
+)
+async def update_agentic_workflow(
+    workflow_id: int,
+    payload: AgenticWorkflowUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> AgenticWorkflow:
+    """Change the workflow name and/or the assigned user. Send only the fields to change.
+
+    Only the Project Manager may do this. The canvas JSON is saved via ``PUT /{workflow_id}/draft``.
+    Returns 409 if the new name is already used in the project, 404/400 if the user is missing/inactive.
+    """
+    auth_user_id, auth_user_name = extract_user_identity(request)
+    wf = await agentic_service.get_agentic_workflow_by_id(db, workflow_id)
+    agentic_service.verify_workflow_manage_permission(
+        wf,
+        auth_user_id=auth_user_id,
+        auth_user_name=auth_user_name,
+    )
+    user_name = auth_user_name or (f"User #{auth_user_id}" if auth_user_id else None)
+    return await agentic_service.update_agentic_workflow(
+        db=db,
+        workflow_id=workflow_id,
+        payload=payload,
+        user_name=user_name,
+    )
+
+
+@router.delete(
+    "/{workflow_id}",
+    response_model=AgenticWorkflowDeleteResponse,
+    summary="Delete workflow",
+)
+async def delete_agentic_workflow(
+    workflow_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> AgenticWorkflowDeleteResponse:
+    """Delete a workflow and all of its published versions.
+
+    Only the assigned team member or the creator (PM) may delete it. Returns 409 if the
+    project's published Main Workflow still references this workflow.
+    """
+    auth_user_id, auth_user_name = extract_user_identity(request)
+    wf = await agentic_service.get_agentic_workflow_by_id(db, workflow_id)
+    agentic_service.verify_workflow_edit_permission(
+        wf,
+        auth_user_id=auth_user_id,
+        auth_user_name=auth_user_name,
+    )
+    return await agentic_service.delete_agentic_workflow(db, workflow_id)
+
+
 @router.get(
     "/{workflow_id}/draft",
     response_model=PublishedWorkflowOut,
@@ -277,6 +337,32 @@ async def get_workflow_versions(
 ) -> list[PublishedWorkflow]:
     """Retrieve immutable version history from published_workflows table."""
     return await agentic_service.list_published_workflow_versions(db, workflow_id)
+
+
+@router.delete(
+    "/{workflow_id}/versions/{version_tag}",
+    response_model=AgenticWorkflowVersionDeleteResponse,
+    summary="Delete one published version",
+)
+async def delete_workflow_version(
+    workflow_id: int,
+    version_tag: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> AgenticWorkflowVersionDeleteResponse:
+    """Delete only one published version; the workflow and its other versions are kept.
+
+    To delete the workflow with all of its versions use ``DELETE /{workflow_id}``.
+    Returns 409 if the project's published Main Workflow uses this version.
+    """
+    auth_user_id, auth_user_name = extract_user_identity(request)
+    wf = await agentic_service.get_agentic_workflow_by_id(db, workflow_id)
+    agentic_service.verify_workflow_edit_permission(
+        wf,
+        auth_user_id=auth_user_id,
+        auth_user_name=auth_user_name,
+    )
+    return await agentic_service.delete_published_workflow_version(db, workflow_id, version_tag)
 
 
 @router.post(
