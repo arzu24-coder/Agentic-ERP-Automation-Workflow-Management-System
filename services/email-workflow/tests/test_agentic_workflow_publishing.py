@@ -1395,5 +1395,115 @@ class TestPublishedApiProxyBaseUrl(unittest.TestCase):
         self.assertEqual(_resolve_base_url(req), "http://192.168.1.44:8001")
 
 
+class TestPublishedApiConnectionInputsAndOverrides(unittest.TestCase):
+    def test_extract_prefilled_inputs_includes_filled_credentials(self):
+        from app.schemas.agentic_workflow import PublishedWorkflowItem
+
+        wf_item = PublishedWorkflowItem(
+            id="4",
+            name="Email Flow",
+            version="1.0.0",
+            status="PUBLISHED",
+            workflow_json={
+                "nodes": [
+                    {
+                        "id": "node_email_conn",
+                        "type": "activity",
+                        "data": {
+                            "type": "email_connection",
+                            "config": {
+                                "provider": "gmail",
+                                "email_address": "ibotixtesting@gmail.com",
+                                "connection_name": "test app flow",
+                                "app_password": "abcd efgh ijkl mnop",
+                            },
+                        },
+                    },
+                    {
+                        "id": "node_email_send",
+                        "type": "activity",
+                        "data": {
+                            "type": "email_send",
+                            "config": {
+                                "to": "arzu.mehreen@ibotix.ai",
+                                "subject": "Test",
+                                "body": "Hello",
+                            },
+                        },
+                    },
+                ],
+                "edges": [],
+            },
+        )
+
+        extracted = agentic_service._extract_prefilled_inputs([wf_item])
+        self.assertEqual(
+            extracted["input_data"],
+            {
+                "provider": "gmail",
+                "email_address": "ibotixtesting@gmail.com",
+                "connection_name": "test app flow",
+                "app_password": "abcd efgh ijkl mnop",
+                "to": "arzu.mehreen@ibotix.ai",
+                "subject": "Test",
+                "body": "Hello",
+            },
+        )
+
+    def test_apply_runtime_input_overrides_updates_email_connection_and_scoped_nodes(self):
+        graph = {
+            "nodes": [
+                {
+                    "id": "node_email_conn",
+                    "type": "activity",
+                    "data": {
+                        "type": "email_connection",
+                        "activityKey": "email_connection",
+                        "config": {
+                            "provider": "gmail",
+                            "email_address": "old@gmail.com",
+                            "owner_email": "old@gmail.com",
+                            "connection_name": "old conn",
+                            "app_password": "old_password",
+                        },
+                    },
+                },
+                {
+                    "id": "node_s3_conn",
+                    "type": "activity",
+                    "data": {
+                        "type": "s3_connection",
+                        "activityKey": "s3_connection",
+                        "config": {
+                            "connection_name": "s3 main",
+                            "bucket_name": "old-bucket",
+                        },
+                    },
+                },
+            ],
+            "edges": [],
+        }
+
+        updated = agentic_service._apply_runtime_input_overrides(
+            graph,
+            {
+                "email_address": "new@gmail.com",
+                "app_password": "new_password",
+                "email_connection": {"connection_name": "new gmail conn"},
+                "s3_connection": {"connection_name": "new s3 conn", "bucket_name": "new-bucket"},
+            },
+        )
+
+        email_cfg = updated["nodes"][0]["data"]["config"]
+        self.assertEqual(email_cfg["email_address"], "new@gmail.com")
+        self.assertEqual(email_cfg["owner_email"], "new@gmail.com")
+        self.assertEqual(email_cfg["app_password"], "new_password")
+        self.assertEqual(email_cfg["connection_name"], "new gmail conn")
+
+        s3_cfg = updated["nodes"][1]["data"]["config"]
+        self.assertEqual(s3_cfg["connection_name"], "new s3 conn")
+        self.assertEqual(s3_cfg["bucket_name"], "new-bucket")
+
+
 if __name__ == "__main__":
     unittest.main()
