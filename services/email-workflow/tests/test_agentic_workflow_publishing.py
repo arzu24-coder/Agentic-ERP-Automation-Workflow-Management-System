@@ -447,6 +447,54 @@ class TestAgenticWorkflowAsync(unittest.IsolatedAsyncioTestCase):
                 publisher_name="Arzu",
             )
 
+    async def test_project_workflow_list_shows_each_workflow_once_with_latest_published_version(self):
+        mock_db = AsyncMock()
+        project = Project(id=2, project_name="Workspace")
+        now = datetime.now(timezone.utc)
+
+        def make_wf(wf_id: int, version: str) -> AgenticWorkflow:
+            return AgenticWorkflow(
+                id=wf_id, project_id=2, workflow_name=f"WF {wf_id}", status="PUBLISHED",
+                version=version, created_at=now, updated_at=now,
+            )
+
+        workflows = [make_wf(3, "v1.0.0"), make_wf(2, "v1.0.0"), make_wf(1, "v1.0.0")]
+        workflows[0].status = "DRAFT"
+        # (workflow_id, version, published_at) rows, newest id first as the query orders them.
+        published_rows = [
+            (2, "v1.3.0", now),
+            (1, "v1.0.1", now),
+            (2, "v1.2.0", now),
+            (2, "v1.1.0", now),
+            (1, "v1.0.0", now),
+            (2, "v1.0.0", now),
+        ]
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            if "from projects" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = project
+            elif "from published_workflows" in stmt_str:
+                mock_res.all.return_value = published_rows
+            elif "from agentic_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = workflows
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+
+        results = await agentic_service.list_project_agentic_workflows(mock_db, project_id=2)
+
+        self.assertEqual([r.id for r in results], [3, 2, 1])
+        by_id = {r.id: r for r in results}
+        self.assertEqual(by_id[2].version, "v1.3.0")
+        self.assertEqual(by_id[2].latest_published_version, "v1.3.0")
+        self.assertEqual(by_id[1].version, "v1.0.1")
+        # Never published: keeps its own draft version.
+        self.assertEqual(by_id[3].version, "v1.0.0")
+        self.assertIsNone(by_id[3].latest_published_version)
+        self.assertIsNone(by_id[3].published_at)
+
     async def test_pm_published_workflows_view_excludes_drafts(self):
         mock_db = AsyncMock()
         project = Project(id=10, project_name="Finance Workspace")
@@ -1096,6 +1144,50 @@ class TestImportPublishedWorkflow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(item.total_versions, 2)
         self.assertEqual([v.published_id for v in item.versions], [101, 100])
 
+    async def test_list_project_importable_workflows_returns_all_versions(self):
+        self.source_wf.assigned_user = self.user
+        other_wf = AgenticWorkflow(id=8, project_id=1, workflow_name="PAN", assigned_to=None)
+        other_wf.project = self.source_project
+        captured: list[str] = []
+
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            stmt_str = str(stmt).lower()
+            captured.append(stmt_str)
+            if "from projects" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = self.source_project
+            elif "from published_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [
+                    _published_row(103, 1, 8, "v1.0.0"), self.pub_v2, self.pub_v1,
+                ]
+            elif "from agentic_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = [self.source_wf, other_wf]
+            return mock_res
+
+        mock_db = AsyncMock()
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+        items = await agentic_service.list_project_importable_workflows(mock_db, 1)
+
+        by_id = {item.source_workflow_id: item for item in items}
+        self.assertEqual(set(by_id), {7, 8})
+        self.assertEqual([v.version for v in by_id[7].versions], ["v1.0.1", "v1.0.0"])
+        self.assertEqual(by_id[7].latest_version, "v1.0.1")
+        self.assertEqual(by_id[7].total_versions, 2)
+        self.assertEqual(by_id[8].total_versions, 1)
+        pub_query = next(s for s in captured if "from published_workflows" in s)
+        self.assertIn("published_workflows.project_id =", pub_query)
+
+    async def test_list_project_importable_workflows_unknown_project(self):
+        def mock_execute(stmt):
+            mock_res = MagicMock()
+            mock_res.scalar_one_or_none.return_value = None
+            return mock_res
+
+        mock_db = AsyncMock()
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+        with self.assertRaises(NotFoundException):
+            await agentic_service.list_project_importable_workflows(mock_db, 99)
+
     async def test_list_importable_source_projects(self):
         mock_db = AsyncMock()
         other_wf = AgenticWorkflow(id=8, project_id=1, workflow_name="PAN", assigned_to=None)
@@ -1258,6 +1350,93 @@ class TestDeleteAgenticWorkflow(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(ConflictException):
             await agentic_service.delete_published_workflow_version(self._mock_db(), 7, "v1.0.0")
+
+
+class TestRemoveWorkflowFromProject(unittest.IsolatedAsyncioTestCase):
+    """DELETE /agentic-workflows/projects/{pid}/versions/{pver}/workflows/{wid}/versions/{wver}."""
+
+    def setUp(self):
+        self.project = Project(id=1, project_name="Proj", version_name="v1.0.0")
+        self.wf = AgenticWorkflow(
+            id=7, project_id=1, workflow_name="Invoice", assigned_to=5, status="PUBLISHED", version="v1.0.1"
+        )
+        self.published_versions = ["v1.0.1", "v1.0.0"]
+        self.main_rows: list[PublishedWorkflow] = []
+        self.statements: list[str] = []
+
+    def _mock_db(self):
+        mock_db = AsyncMock()
+
+        def mock_execute(stmt):
+            stmt_str = str(stmt).lower()
+            self.statements.append(stmt_str)
+            mock_res = MagicMock()
+            if stmt_str.startswith("delete from published_workflows"):
+                mock_res.rowcount = len(self.published_versions)
+            elif stmt_str.startswith("delete"):
+                pass
+            elif "from projects" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = self.project
+            elif "from agentic_workflows" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = self.wf
+            elif "published_workflows.workflow_id !=" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = self.main_rows
+            elif "from published_workflows" in stmt_str:
+                mock_res.scalars.return_value.all.return_value = self.published_versions
+            return mock_res
+
+        mock_db.execute = AsyncMock(side_effect=mock_execute)
+        return mock_db
+
+    async def test_removes_workflow_from_project(self):
+        db = self._mock_db()
+        res = await agentic_service.remove_workflow_from_project(db, 1, "1.0.0", 7, "v1.0.1")
+
+        self.assertEqual(res.project_id, 1)
+        self.assertEqual(res.project_version, "v1.0.0")
+        self.assertEqual(res.workflow_id, 7)
+        self.assertEqual(res.workflow_name, "Invoice")
+        self.assertEqual(res.deleted_published_versions, 2)
+        self.assertTrue(any(s.startswith("delete from published_workflows") for s in self.statements))
+        self.assertTrue(any(s.startswith("delete from agentic_workflows") for s in self.statements))
+        db.commit.assert_awaited_once()
+
+    async def test_older_published_version_is_accepted(self):
+        db = self._mock_db()
+        res = await agentic_service.remove_workflow_from_project(db, 1, "v1.0.0", 7, "1.0.0")
+        self.assertEqual(res.workflow_version, "1.0.0")
+        db.commit.assert_awaited_once()
+
+    async def test_project_version_mismatch_returns_not_found(self):
+        db = self._mock_db()
+        with self.assertRaises(NotFoundException):
+            await agentic_service.remove_workflow_from_project(db, 1, "v2.0.0", 7, "v1.0.1")
+        self.assertFalse(any(s.startswith("delete") for s in self.statements))
+        db.commit.assert_not_awaited()
+
+    async def test_workflow_from_other_project_returns_not_found(self):
+        self.wf.project_id = 2
+        db = self._mock_db()
+        with self.assertRaises(NotFoundException):
+            await agentic_service.remove_workflow_from_project(db, 1, "v1.0.0", 7, "v1.0.1")
+        db.commit.assert_not_awaited()
+
+    async def test_unknown_workflow_version_returns_not_found(self):
+        db = self._mock_db()
+        with self.assertRaises(NotFoundException):
+            await agentic_service.remove_workflow_from_project(db, 1, "v1.0.0", 7, "v9.9.9")
+        self.assertFalse(any(s.startswith("delete") for s in self.statements))
+        db.commit.assert_not_awaited()
+
+    async def test_blocked_when_referenced_by_published_main_workflow(self):
+        main = _published_row(200, 1, 1001, "v1.0.0")
+        main.referenced_workflows = [{"workflow_id": 7, "version": "v1.0.1"}]
+        self.main_rows = [main]
+        db = self._mock_db()
+        with self.assertRaises(ConflictException):
+            await agentic_service.remove_workflow_from_project(db, 1, "v1.0.0", 7, "v1.0.1")
+        self.assertFalse(any(s.startswith("delete") for s in self.statements))
+        db.commit.assert_not_awaited()
 
 
 class TestUpdateAgenticWorkflow(unittest.IsolatedAsyncioTestCase):

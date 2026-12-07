@@ -18,6 +18,7 @@ from app.schemas.agentic_workflow import (
     DraftSaveRequest,
     ImportableSourceProject,
     ImportableWorkflowItem,
+    ProjectWorkflowRemoveResponse,
     PublishedWorkflowOut,
     WorkflowImportOut,
     WorkflowImportRequest,
@@ -40,7 +41,7 @@ router = APIRouter(tags=["Agentic Workflows"])
 async def get_project_workflows(
     project_id: int,
     db: AsyncSession = Depends(get_db),
-) -> list[AgenticWorkflow]:
+) -> list[AgenticWorkflowOut]:
     """Retrieve all agentic workflows organized within a given project workspace."""
     return await agentic_service.list_project_agentic_workflows(db, project_id)
 
@@ -73,6 +74,44 @@ async def add_agentic_workflow(
     )
 
 
+@router.delete(
+    "/projects/{project_id}/versions/{project_version}/workflows/{workflow_id}/versions/{workflow_version}",
+    response_model=ProjectWorkflowRemoveResponse,
+    summary="Remove workflow from project",
+)
+async def remove_workflow_from_project(
+    project_id: int,
+    project_version: str,
+    workflow_id: int,
+    workflow_version: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> ProjectWorkflowRemoveResponse:
+    """Remove a workflow from a project version.
+
+    ``project_version`` must be the project's current version and ``workflow_version`` the
+    workflow's current or a published version ('v' prefix optional). The workflow and all of its
+    published versions in this project are deleted; other projects are not touched.
+
+    Only the assigned team member or the creator (PM) may do this. Returns 404 if any of the
+    ids/versions don't match, 409 if the project's published Main Workflow still references it.
+    """
+    auth_user_id, auth_user_name = extract_user_identity(request)
+    wf = await agentic_service.get_agentic_workflow_by_id(db, workflow_id)
+    agentic_service.verify_workflow_edit_permission(
+        wf,
+        auth_user_id=auth_user_id,
+        auth_user_name=auth_user_name,
+    )
+    return await agentic_service.remove_workflow_from_project(
+        db,
+        project_id=project_id,
+        project_version=project_version,
+        workflow_id=workflow_id,
+        workflow_version=workflow_version,
+    )
+
+
 @router.post(
     "/projects/{project_id}/import",
     response_model=WorkflowImportOut,
@@ -100,6 +139,24 @@ async def import_published_workflow(
         payload=payload,
         importer_name=importer,
     )
+
+
+@router.get(
+    "/projects/{project_id}/importable-workflows",
+    response_model=list[ImportableWorkflowItem],
+    summary="Import list: all published workflows of a project with all published versions",
+)
+async def list_project_importable_workflows(
+    project_id: int,
+    db: AsyncSession = Depends(get_db),
+) -> list[ImportableWorkflowItem]:
+    """Return every published workflow of ``project_id`` (the source project) with every published
+    version (newest first), not only the latest one.
+
+    Pick an item's ``source_workflow_id`` and one of its ``versions[].version`` and send them to
+    ``POST /projects/{target_project_id}/import``. 404 if the project does not exist.
+    """
+    return await agentic_service.list_project_importable_workflows(db, project_id)
 
 
 @router.get(
