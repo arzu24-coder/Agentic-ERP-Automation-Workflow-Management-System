@@ -1404,19 +1404,6 @@ async def publish_main_workflow(
         )
 
 
-_SECRET_INPUT_KEYS = {
-    "password",
-    "app_password",
-    "secret_access_key",
-    "access_key_id",
-    "secret_key",
-    "client_secret",
-    "api_key",
-    "token",
-    "access_token",
-    "refresh_token",
-}
-
 _UI_META_KEYS = {
     "label",
     "type",
@@ -1448,7 +1435,7 @@ def _extract_input_templates(value: Any, found: dict[str, Any]) -> None:
     if isinstance(value, str):
         for match in _TEMPLATE_REF_RE.finditer(value):
             key = match.group(1).split(".", 1)[0]
-            if key and key not in found and key.lower() not in _SECRET_INPUT_KEYS:
+            if key and key not in found:
                 found[key] = ""
     elif isinstance(value, dict):
         for item in value.values():
@@ -1462,7 +1449,7 @@ def _extract_prefilled_inputs(
     workflows_list: list[PublishedWorkflowItem],
     main_canvas: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Extract and pre-fill runtime input fields from published workflow nodes."""
+    """Extract and pre-fill runtime input fields (including filled credentials) from published workflow nodes."""
     input_fields: dict[str, Any] = {}
     graphs = [wf.workflow_json for wf in workflows_list if wf.workflow_json]
     if main_canvas and (main_canvas.get("nodes") or main_canvas.get("edges")):
@@ -1501,7 +1488,7 @@ def _extract_prefilled_inputs(
                     if not isinstance(k, str):
                         continue
                     k_lower = k.lower().strip()
-                    if k_lower in _SECRET_INPUT_KEYS or k_lower in _UI_META_KEYS:
+                    if k_lower in _UI_META_KEYS:
                         continue
                     if _contains_template(v) or v is None:
                         continue
@@ -1512,7 +1499,7 @@ def _extract_prefilled_inputs(
                 if not isinstance(k, str):
                     continue
                 k_lower = k.lower().strip()
-                if k_lower in _SECRET_INPUT_KEYS or k_lower in _UI_META_KEYS or k in ("config", "input"):
+                if k_lower in _UI_META_KEYS or k in ("config", "input"):
                     continue
                 if _contains_template(v) or v is None:
                     continue
@@ -1526,7 +1513,7 @@ def _apply_runtime_input_overrides(
     workflow_json: dict[str, Any],
     runtime_inputs: dict[str, Any],
 ) -> dict[str, Any]:
-    """Deep-copy workflow_json and apply caller-supplied flat input overrides onto matching node params."""
+    """Deep-copy workflow_json and apply caller-supplied flat or activity-scoped input overrides onto matching node params."""
     cloned = copy.deepcopy(workflow_json or DEFAULT_INITIAL_CANVAS)
     if not runtime_inputs:
         return cloned
@@ -1535,14 +1522,14 @@ def _apply_runtime_input_overrides(
         if not isinstance(node, dict):
             continue
         data = node.get("data") if isinstance(node.get("data"), dict) else {}
+        raw_node_type = str(node.get("type") or "").lower().strip()
         node_type = str(
-            node.get("type")
-            or data.get("type")
-            or data.get("activity_key")
+            data.get("activity_key")
             or data.get("activityKey")
-            or ""
+            or data.get("type")
+            or ("" if raw_node_type == "activity" else raw_node_type)
         ).lower().strip()
-        if node_type == "declared_variable":
+        if raw_node_type == "declared_variable" or node_type == "declared_variable":
             var_name = data.get("variable_name") or data.get("name")
             if isinstance(var_name, str) and var_name in runtime_inputs:
                 if "default_value" in data:
@@ -1551,18 +1538,47 @@ def _apply_runtime_input_overrides(
                     data["value"] = runtime_inputs[var_name]
             continue
 
+        # Merge optional activity-scoped overrides (e.g. input_data["email_connection"] = {...})
+        # or node-id scoped overrides (e.g. input_data["node_overrides"][node_id] = {...}).
+        scoped_inputs: dict[str, Any] = {}
+        if node_type and isinstance(runtime_inputs.get(node_type), dict):
+            scoped_inputs.update(runtime_inputs[node_type])
+        node_id = node.get("id")
+        node_overrides = runtime_inputs.get("node_overrides")
+        if node_id and isinstance(node_overrides, dict) and isinstance(node_overrides.get(node_id), dict):
+            scoped_inputs.update(node_overrides[node_id])
+
+        effective_inputs = {**runtime_inputs, **scoped_inputs}
+
         for source in (data.get("input"), data.get("config"), node.get("input"), node.get("config")):
             if not isinstance(source, dict):
                 continue
+            old_email = source.get("email_address") if node_type == "email_connection" else None
             for k, existing_v in list(source.items()):
-                if k in runtime_inputs and not (isinstance(existing_v, str) and _ANY_TEMPLATE_RE.search(existing_v)):
-                    source[k] = copy.deepcopy(runtime_inputs[k])
+                if k in effective_inputs and not (isinstance(existing_v, str) and _ANY_TEMPLATE_RE.search(existing_v)):
+                    source[k] = copy.deepcopy(effective_inputs[k])
+            if (
+                node_type == "email_connection"
+                and "email_address" in effective_inputs
+                and "owner_email" not in effective_inputs
+                and old_email
+                and source.get("owner_email") == old_email
+            ):
+                source["owner_email"] = copy.deepcopy(effective_inputs["email_address"])
+
+        if scoped_inputs:
+            target_cfg = data.get("config") if isinstance(data.get("config"), dict) else node.get("config")
+            if isinstance(target_cfg, dict):
+                for k, v in scoped_inputs.items():
+                    existing_v = target_cfg.get(k)
+                    if not (isinstance(existing_v, str) and _ANY_TEMPLATE_RE.search(existing_v)):
+                        target_cfg[k] = copy.deepcopy(v)
 
         for k, existing_v in list(data.items()):
             if k in ("config", "input"):
                 continue
-            if k in runtime_inputs and not (isinstance(existing_v, str) and _ANY_TEMPLATE_RE.search(existing_v)):
-                data[k] = copy.deepcopy(runtime_inputs[k])
+            if k in effective_inputs and not (isinstance(existing_v, str) and _ANY_TEMPLATE_RE.search(existing_v)):
+                data[k] = copy.deepcopy(effective_inputs[k])
 
     return cloned
 
