@@ -311,6 +311,9 @@ class AgenticWorkflowOut(BaseModel):
     updated_by: str | None = None
     created_at: datetime
     updated_at: datetime
+    # Filled by the project workflow list: the newest PUBLISHED version in published_workflows.
+    latest_published_version: str | None = None
+    published_at: datetime | None = None
 
 
 class AgenticWorkflowDeleteResponse(BaseModel):
@@ -320,6 +323,19 @@ class AgenticWorkflowDeleteResponse(BaseModel):
     message: str
     workflow_id: int
     project_id: int
+    deleted_published_versions: int = 0
+
+
+class ProjectWorkflowRemoveResponse(BaseModel):
+    """Response returned after removing a workflow (version) from a project version."""
+
+    status: str = "success"
+    message: str
+    project_id: int
+    project_version: str
+    workflow_id: int
+    workflow_name: str
+    workflow_version: str
     deleted_published_versions: int = 0
 
 

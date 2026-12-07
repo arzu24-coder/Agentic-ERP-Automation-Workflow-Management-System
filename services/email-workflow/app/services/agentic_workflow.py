@@ -42,6 +42,7 @@ from app.models.users import User
 from app.schemas.agentic_workflow import (
     AgenticWorkflowAddRequest,
     AgenticWorkflowDeleteResponse,
+    AgenticWorkflowOut,
     AgenticWorkflowUpdate,
     AgenticWorkflowVersionDeleteResponse,
     AssignedUserSummary,
@@ -53,6 +54,7 @@ from app.schemas.agentic_workflow import (
     MainWorkflowPublishRequest,
     MainWorkflowSaveRequest,
     ProjectPublishedApiResponse,
+    ProjectWorkflowRemoveResponse,
     PublishedApiRunRequest,
     PublishedApiRunResponse,
     PublishedWorkflowItem,
@@ -364,6 +366,76 @@ async def delete_agentic_workflow(
     )
 
 
+async def remove_workflow_from_project(
+    db: AsyncSession,
+    project_id: int,
+    project_version: str,
+    workflow_id: int,
+    workflow_version: str,
+) -> ProjectWorkflowRemoveResponse:
+    """Remove a workflow from one project version.
+
+    The caller names exactly what it sees in the project's workflow list, and every part must match:
+    - ``project_version`` must be the project's current ``version_name``.
+    - ``workflow_id`` must belong to ``project_id``.
+    - ``workflow_version`` must be the workflow's current version or one of its published versions.
+    Versions are compared ignoring a leading 'v' ('1.0.0' == 'v1.0.0').
+
+    The workflow's ``agentic_workflows`` row and all of its ``published_workflows`` rows in this project
+    are deleted. Other projects (e.g. ones it was imported from or into) are untouched.
+    Refuses with 409 if the project's published Main Workflow still references the workflow.
+    """
+    project = await get_project_by_id(db, project_id)
+    if _normalize_version(project.version_name) != _normalize_version(project_version):
+        raise NotFoundException(
+            message="Project version not found",
+            detail=(
+                f"Project {project_id} is at version '{project.version_name}', "
+                f"not '{project_version}'."
+            ),
+        )
+
+    wf = await get_agentic_workflow_by_id(db, workflow_id)
+    if wf.project_id != project_id:
+        raise NotFoundException(
+            message="Workflow not found in project",
+            detail=f"Workflow {workflow_id} does not belong to project {project_id}.",
+        )
+
+    wanted = _normalize_version(workflow_version)
+    if _normalize_version(wf.version) != wanted:
+        pub_res = await db.execute(
+            select(PublishedWorkflow.version).where(
+                PublishedWorkflow.project_id == project_id,
+                PublishedWorkflow.workflow_id == workflow_id,
+                PublishedWorkflow.status == "PUBLISHED",
+            )
+        )
+        if not any(_normalize_version(v) == wanted for v in pub_res.scalars().all()):
+            raise NotFoundException(
+                message="Workflow version not found",
+                detail=(
+                    f"Version '{workflow_version}' of workflow '{wf.workflow_name}' "
+                    f"was not found in project {project_id}."
+                ),
+            )
+
+    workflow_name = wf.workflow_name
+    deleted = await delete_agentic_workflow(db, workflow_id)
+    return ProjectWorkflowRemoveResponse(
+        message=(
+            f"Workflow '{workflow_name}' ({workflow_version}) removed from project "
+            f"{project_id} ({project.version_name})."
+        ),
+        project_id=project_id,
+        project_version=project.version_name,
+        workflow_id=workflow_id,
+        workflow_name=workflow_name,
+        workflow_version=workflow_version,
+        deleted_published_versions=deleted.deleted_published_versions,
+    )
+
+
 async def _find_referencing_main_versions(
     db: AsyncSession,
     project_id: int,
@@ -531,8 +603,13 @@ async def list_all_agentic_workflows(db: AsyncSession) -> list[AgenticWorkflow]:
         )
 
 
-async def list_project_agentic_workflows(db: AsyncSession, project_id: int) -> list[AgenticWorkflow]:
-    """Retrieve all agentic workflows belonging to a project, newest created first.
+async def list_project_agentic_workflows(db: AsyncSession, project_id: int) -> list[AgenticWorkflowOut]:
+    """Retrieve all agentic workflows of a project, one entry per workflow, newest created first.
+
+    Each workflow appears once. When it has published versions, ``version`` is the latest
+    published one (newest PUBLISHED row in ``published_workflows``), also given as
+    ``latest_published_version`` with its ``published_at``. Workflows never published keep
+    their own draft ``version`` and ``latest_published_version`` is null.
 
     Ordered by creation time (not ``updated_at``) so that publishing or editing a
     workflow does not change its position in the list.
@@ -545,13 +622,45 @@ async def list_project_agentic_workflows(db: AsyncSession, project_id: int) -> l
             .order_by(AgenticWorkflow.created_at.desc(), AgenticWorkflow.id.desc())
         )
         result = await db.execute(stmt)
-        return list(result.scalars().all())
+        workflows = list(result.scalars().all())
+        if not workflows:
+            return []
+
+        # Newest first, so the first row seen per workflow is its latest published version.
+        pub_stmt = (
+            select(
+                PublishedWorkflow.workflow_id,
+                PublishedWorkflow.version,
+                PublishedWorkflow.published_at,
+            )
+            .where(
+                PublishedWorkflow.project_id == project_id,
+                PublishedWorkflow.workflow_id.in_([wf.id for wf in workflows]),
+                PublishedWorkflow.status == "PUBLISHED",
+            )
+            .order_by(PublishedWorkflow.id.desc())
+        )
+        pub_res = await db.execute(pub_stmt)
+        latest: dict[int, tuple[str, datetime | None]] = {}
+        for workflow_id, version, published_at in pub_res.all():
+            latest.setdefault(workflow_id, (version, published_at))
     except SQLAlchemyError:
         logger.exception("Error listing agentic workflows for project %s", project_id)
         raise InternalServerErrorException(
             message="Unable to retrieve workflows for project",
             detail=f"An error occurred while retrieving workflows for project {project_id}.",
         )
+
+    items: list[AgenticWorkflowOut] = []
+    for wf in workflows:
+        item = AgenticWorkflowOut.model_validate(wf)
+        if wf.id in latest:
+            version, published_at = latest[wf.id]
+            item = item.model_copy(
+                update={"version": version, "latest_published_version": version, "published_at": published_at}
+            )
+        items.append(item)
+    return items
 
 
 async def list_assigned_agentic_workflows(
@@ -1964,6 +2073,21 @@ async def list_importable_published_workflows(
             )
         )
     return items
+
+
+async def list_project_importable_workflows(
+    db: AsyncSession,
+    project_id: int,
+) -> list[ImportableWorkflowItem]:
+    """Every published agentic workflow of ``project_id`` with ALL of its published versions.
+
+    Unlike the project's workflow list (one row per workflow, latest version only), each item
+    here carries the full ``versions`` list (newest first), so the Import modal can offer any
+    published version. Raises 404 if the project does not exist; returns ``[]`` if it has
+    nothing published.
+    """
+    await get_project_by_id(db, project_id)
+    return await list_importable_published_workflows(db, source_project_id=project_id)
 
 
 async def list_importable_source_projects(
