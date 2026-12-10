@@ -33,6 +33,14 @@ from docforensic_common.exceptions.http import (
     NotFoundException,
 )
 
+from app.activities.http_request import (
+    ENC_PREFIX,
+    MASK_PLACEHOLDER,
+    SECRET_HTTP_FIELD_NAMES,
+    encrypt_http_node_secrets,
+    mask_encrypted_values,
+    mask_http_node_secrets,
+)
 from app.config import logger, settings
 from app.models.agentic_workflow import AgenticWorkflow
 from app.models.execution import ActivityExecution, WorkflowExecution
@@ -692,7 +700,7 @@ async def get_workflow_draft(db: AsyncSession, workflow_id: int) -> dict[str, An
         "id": wf.id,
         "project_id": wf.project_id,
         "workflow_id": wf.id,
-        "workflow_json": canvas,
+        "workflow_json": mask_http_node_secrets(canvas),
         "referenced_workflows": [],
         "status": wf.status,
         "version": wf.version or "1.0.0",
@@ -718,7 +726,10 @@ async def save_workflow_draft(
     wf = await get_agentic_workflow_by_id(db, workflow_id)
 
     # Update active working draft in agentic_workflows ONLY
-    wf.workflow_json = payload.workflow_json
+    wf.workflow_json = encrypt_http_node_secrets(
+        payload.workflow_json,
+        existing_workflow_json=wf.workflow_json,
+    )
     wf.status = "DRAFT"
     if payload.version:
         wf.version = payload.version
@@ -733,7 +744,7 @@ async def save_workflow_draft(
             "id": wf.id,
             "project_id": wf.project_id,
             "workflow_id": wf.id,
-            "workflow_json": wf.workflow_json,
+            "workflow_json": mask_http_node_secrets(wf.workflow_json),
             "referenced_workflows": [],
             "status": wf.status,
             "version": wf.version or "1.0.0",
@@ -813,7 +824,9 @@ async def publish_agentic_workflow(
     and ``updated_by`` records the publisher.
     """
     wf = await get_agentic_workflow_by_id(db, workflow_id)
-    draft_canvas = wf.workflow_json or copy.deepcopy(DEFAULT_INITIAL_CANVAS)
+    draft_canvas = encrypt_http_node_secrets(
+        wf.workflow_json or copy.deepcopy(DEFAULT_INITIAL_CANVAS)
+    )
 
     # 1. Validate workflow definition graph
     try:
@@ -970,7 +983,7 @@ async def restore_published_version(
             "id": wf.id,
             "project_id": wf.project_id,
             "workflow_id": wf.id,
-            "workflow_json": wf.workflow_json,
+            "workflow_json": mask_http_node_secrets(wf.workflow_json),
             "referenced_workflows": [],
             "status": wf.status,
             "version": wf.version or version_tag,
@@ -1213,12 +1226,16 @@ async def save_main_workflow(
     res = await db.execute(stmt)
     main_row = res.scalar_one_or_none()
 
+    encrypted_main_json = encrypt_http_node_secrets(
+        payload.workflow_json,
+        existing_workflow_json=main_row.workflow_json if main_row is not None else None,
+    )
     main_version = payload.version or "v1.0.0"
     if main_row is None:
         main_row = PublishedWorkflow(
             project_id=project_id,
             workflow_id=target_wf_id,
-            workflow_json=payload.workflow_json,
+            workflow_json=encrypted_main_json,
             referenced_workflows=payload.referenced_workflows,
             status="DRAFT",
             version=main_version,
@@ -1226,7 +1243,7 @@ async def save_main_workflow(
         )
         db.add(main_row)
     else:
-        main_row.workflow_json = payload.workflow_json
+        main_row.workflow_json = encrypted_main_json
         main_row.referenced_workflows = payload.referenced_workflows
         main_row.status = "DRAFT"
         if payload.version:
@@ -1277,6 +1294,10 @@ async def publish_main_workflow(
     canvas = payload.workflow_json
     if not (canvas and (canvas.get("nodes") or canvas.get("edges"))) and main_draft:
         canvas = main_draft.workflow_json or DEFAULT_INITIAL_CANVAS
+    canvas = encrypt_http_node_secrets(
+        canvas,
+        existing_workflow_json=main_draft.workflow_json if main_draft else None,
+    )
 
     referenced = payload.referenced_workflows
     if not referenced and main_draft and main_draft.referenced_workflows:
@@ -1490,6 +1511,12 @@ def _extract_prefilled_inputs(
                     k_lower = k.lower().strip()
                     if k_lower in _UI_META_KEYS:
                         continue
+                    if (
+                        k_lower in SECRET_HTTP_FIELD_NAMES
+                        or (node_type == "http_api_request" and k_lower in ("credentials", "auth") and isinstance(v, dict))
+                        or (isinstance(v, str) and (v.startswith(ENC_PREFIX) or v.strip() == MASK_PLACEHOLDER))
+                    ):
+                        continue
                     if _contains_template(v) or v is None:
                         continue
                     if k not in input_fields or input_fields[k] == "":
@@ -1501,12 +1528,57 @@ def _extract_prefilled_inputs(
                 k_lower = k.lower().strip()
                 if k_lower in _UI_META_KEYS or k in ("config", "input"):
                     continue
+                if (
+                    k_lower in SECRET_HTTP_FIELD_NAMES
+                    or (node_type == "http_api_request" and k_lower in ("credentials", "auth") and isinstance(v, dict))
+                    or (isinstance(v, str) and (v.startswith(ENC_PREFIX) or v.strip() == MASK_PLACEHOLDER))
+                ):
+                    continue
                 if _contains_template(v) or v is None:
                     continue
                 if k not in input_fields or input_fields[k] == "":
                     input_fields[k] = copy.deepcopy(v)
 
     return {"input_data": input_fields}
+
+
+def _should_skip_secret_override(key: Any, existing_v: Any, new_v: Any) -> bool:
+    """Keep stored secrets intact when runtime input supplies a masked placeholder or blank override."""
+    if isinstance(new_v, str) and new_v.strip() == MASK_PLACEHOLDER:
+        return True
+    is_secret_field = (
+        (isinstance(existing_v, str) and existing_v.startswith(ENC_PREFIX))
+        or (isinstance(key, str) and key.lower().strip() in SECRET_HTTP_FIELD_NAMES)
+    )
+    if is_secret_field and new_v in (None, ""):
+        return True
+    return False
+
+
+def _strip_masked_runtime_inputs(payload: dict[str, Any]) -> dict[str, Any]:
+    """Remove top-level or nested MASK_PLACEHOLDER ('****') entries so masked View API cURL payloads do not clobber stored secrets."""
+    cleaned: dict[str, Any] = {}
+    for k, v in (payload or {}).items():
+        if isinstance(v, str) and v.strip() == MASK_PLACEHOLDER:
+            continue
+        if isinstance(v, dict):
+            cleaned[k] = _strip_masked_runtime_inputs(v)
+        else:
+            cleaned[k] = v
+    return cleaned
+
+
+def _mask_secret_dict_values(payload: dict[str, Any]) -> dict[str, Any]:
+    """Mask known HTTP secret keys inside flat or scoped dicts before persisting execution snapshots."""
+    masked: dict[str, Any] = {}
+    for k, v in (payload or {}).items():
+        if isinstance(k, str) and k.lower().strip() in SECRET_HTTP_FIELD_NAMES and v not in (None, ""):
+            masked[k] = MASK_PLACEHOLDER
+        elif isinstance(v, dict):
+            masked[k] = _mask_secret_dict_values(v)
+        else:
+            masked[k] = v
+    return masked
 
 
 def _apply_runtime_input_overrides(
@@ -1556,6 +1628,8 @@ def _apply_runtime_input_overrides(
             old_email = source.get("email_address") if node_type == "email_connection" else None
             for k, existing_v in list(source.items()):
                 if k in effective_inputs and not (isinstance(existing_v, str) and _ANY_TEMPLATE_RE.search(existing_v)):
+                    if _should_skip_secret_override(k, existing_v, effective_inputs[k]):
+                        continue
                     source[k] = copy.deepcopy(effective_inputs[k])
             if (
                 node_type == "email_connection"
@@ -1572,12 +1646,16 @@ def _apply_runtime_input_overrides(
                 for k, v in scoped_inputs.items():
                     existing_v = target_cfg.get(k)
                     if not (isinstance(existing_v, str) and _ANY_TEMPLATE_RE.search(existing_v)):
+                        if _should_skip_secret_override(k, existing_v, v):
+                            continue
                         target_cfg[k] = copy.deepcopy(v)
 
         for k, existing_v in list(data.items()):
             if k in ("config", "input"):
                 continue
             if k in effective_inputs and not (isinstance(existing_v, str) and _ANY_TEMPLATE_RE.search(existing_v)):
+                if _should_skip_secret_override(k, existing_v, effective_inputs[k]):
+                    continue
                 data[k] = copy.deepcopy(effective_inputs[k])
 
     return cloned
@@ -1738,14 +1816,14 @@ async def get_project_published_api_details(
                 if cleaned_base
                 else f"/executions/{latest_exec.execution_key}/stream"
             ),
-            "output": latest_exec.output_data,
+            "output": mask_encrypted_values(latest_exec.output_data),
             "error": latest_exec.error,
             "activities": [
                 {
                     "node_id": a.node_id,
                     "activity_key": a.activity_key,
                     "status": a.status,
-                    "output_data": a.output_data,
+                    "output_data": mask_encrypted_values(a.output_data),
                     "error": a.error,
                 }
                 for a in exec_activities
@@ -1769,7 +1847,7 @@ async def get_project_published_api_details(
                 if cleaned_base
                 else "/executions/exec_sample123456/stream"
             ),
-            "output": {"variables": input_payload.get("input_data", {})},
+            "output": {"variables": mask_encrypted_values(input_payload.get("input_data", {}))},
             "error": None,
             "activities": [],
         }
@@ -1860,7 +1938,7 @@ async def run_published_project_api(
     _, target_main, _, workflows_list = await _load_published_project_context(
         db, project_id, version=payload.version
     )
-    runtime_inputs = dict(payload.input_data or {})
+    runtime_inputs = _strip_masked_runtime_inputs(dict(payload.input_data or {}))
 
     try:
         master_definition = _build_master_execution_definition(
@@ -1878,6 +1956,13 @@ async def run_published_project_api(
     execution_key = f"exec_{uuid.uuid4().hex[:12]}"
     temporal_workflow_id = f"published_project_{project_id}_{execution_key}"
 
+    stored_input_data = mask_encrypted_values(
+        {
+            "input_data": _mask_secret_dict_values(runtime_inputs),
+            "workflow_definition": mask_http_node_secrets(master_definition),
+        }
+    )
+
     execution = WorkflowExecution(
         execution_key=execution_key,
         workflow_id=None,
@@ -1887,10 +1972,7 @@ async def run_published_project_api(
         workflow_version=None,
         temporal_workflow_id=temporal_workflow_id,
         status="PENDING",
-        input_data={
-            "input_data": runtime_inputs,
-            "workflow_definition": master_definition,
-        },
+        input_data=stored_input_data,
     )
 
     try:

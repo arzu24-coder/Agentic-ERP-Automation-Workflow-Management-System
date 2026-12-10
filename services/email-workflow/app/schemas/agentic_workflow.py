@@ -8,6 +8,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.activities.http_request import mask_encrypted_values, mask_http_node_secrets
+
 
 class AssignedUserSummary(BaseModel):
     """User details for workflow assignment display."""
@@ -351,6 +353,11 @@ class AgenticWorkflowVersionDeleteResponse(BaseModel):
     current_version: str
     workflow_status: str
 
+    @field_validator("workflow_json", mode="after")
+    @classmethod
+    def mask_secrets_on_read(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        return mask_http_node_secrets(v) if v is not None else None
+
 
 class PublishedWorkflowOut(BaseModel):
     """Read schema for a published or draft workflow canvas record."""
@@ -370,6 +377,11 @@ class PublishedWorkflowOut(BaseModel):
     published_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("workflow_json", mode="after")
+    @classmethod
+    def mask_secrets_on_read(cls, v: dict[str, Any]) -> dict[str, Any]:
+        return mask_http_node_secrets(v)
 
 
 class PublishedWorkflowListItem(BaseModel):
@@ -745,6 +757,11 @@ class PublishedApiRunResponse(BaseModel):
     started_at: datetime | None = None
     completed_at: datetime | None = None
     activities: list[ActivityExecutionOut] = Field(default_factory=list)
+
+    @field_validator("output", mode="after")
+    @classmethod
+    def mask_output_secrets(cls, v: Any) -> Any:
+        return mask_encrypted_values(v)
 
 
 

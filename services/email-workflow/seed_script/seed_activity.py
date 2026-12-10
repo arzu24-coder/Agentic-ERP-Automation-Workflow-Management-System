@@ -931,11 +931,147 @@ EMAIL_MARK_READ_ACTIVITY = {
     "created_by": None
 }
 
+_HTTP_AUTH_PROPERTIES = {
+    "auth_type": {
+        "type": "string",
+        "enum": [
+            "NONE",
+            "BASIC",
+            "BEARER",
+            "ERPNEXT_TOKEN"
+        ],
+        "default": "NONE",
+        "options": [
+            {"label": "None", "value": "NONE"},
+            {"label": "Basic Auth", "value": "BASIC"},
+            {"label": "Bearer Token", "value": "BEARER"},
+            {"label": "ERPNext Token", "value": "ERPNEXT_TOKEN"}
+        ],
+        "x-options": [
+            {"label": "None", "value": "NONE"},
+            {"label": "Basic Auth", "value": "BASIC"},
+            {"label": "Bearer Token", "value": "BEARER"},
+            {"label": "ERPNext Token", "value": "ERPNEXT_TOKEN"}
+        ],
+        "x-enum-labels": {
+            "NONE": "None",
+            "BASIC": "Basic Auth",
+            "BEARER": "Bearer Token",
+            "ERPNEXT_TOKEN": "ERPNext Token"
+        },
+        "x-label": "Authentication Type",
+        "x-widget": "select",
+        "x-order": 3
+    },
+
+    "username": {
+        "type": "string",
+        "x-label": "Username",
+        "x-widget": "text",
+        "x-depends-on": "auth_type",
+        "depends_on": "auth_type",
+        "x-show-if": {"auth_type": "BASIC"},
+        "show_if": {"auth_type": "BASIC"},
+        "x-condition": {"auth_type": "BASIC"},
+        "x-display-if": {"auth_type": "BASIC"},
+        "x-order": 4,
+        "description": "Username for Basic Auth."
+    },
+
+    "password": {
+        "type": "string",
+        "x-label": "Password",
+        "x-widget": "password",
+        "x-depends-on": "auth_type",
+        "depends_on": "auth_type",
+        "x-show-if": {"auth_type": "BASIC"},
+        "show_if": {"auth_type": "BASIC"},
+        "x-condition": {"auth_type": "BASIC"},
+        "x-display-if": {"auth_type": "BASIC"},
+        "x-order": 5,
+        "description": "Password for Basic Auth."
+    },
+
+    "token": {
+        "type": "string",
+        "x-label": "Access Token",
+        "x-widget": "password",
+        "x-depends-on": "auth_type",
+        "depends_on": "auth_type",
+        "x-show-if": {"auth_type": "BEARER"},
+        "show_if": {"auth_type": "BEARER"},
+        "x-condition": {"auth_type": "BEARER"},
+        "x-display-if": {"auth_type": "BEARER"},
+        "x-order": 6,
+        "description": "Access Token for Bearer Token Authentication."
+    },
+
+    "api_key": {
+        "type": "string",
+        "x-label": "API Key",
+        "x-widget": "password",
+        "x-depends-on": "auth_type",
+        "depends_on": "auth_type",
+        "x-show-if": {"auth_type": "ERPNEXT_TOKEN"},
+        "show_if": {"auth_type": "ERPNEXT_TOKEN"},
+        "x-condition": {"auth_type": "ERPNEXT_TOKEN"},
+        "x-display-if": {"auth_type": "ERPNEXT_TOKEN"},
+        "x-order": 7,
+        "description": "ERPNext se generate hui API Key."
+    },
+
+    "api_secret": {
+        "type": "string",
+        "x-label": "API Secret",
+        "x-widget": "password",
+        "x-depends-on": "auth_type",
+        "depends_on": "auth_type",
+        "x-show-if": {"auth_type": "ERPNEXT_TOKEN"},
+        "show_if": {"auth_type": "ERPNEXT_TOKEN"},
+        "x-condition": {"auth_type": "ERPNEXT_TOKEN"},
+        "x-display-if": {"auth_type": "ERPNEXT_TOKEN"},
+        "x-order": 8,
+        "description": "ERPNext se generate hua Secret Key."
+    },
+}
+
+_HTTP_AUTH_DEPENDENCIES = {
+    "auth_type": {
+        "oneOf": [
+            {
+                "properties": {
+                    "auth_type": {"enum": ["NONE"]}
+                }
+            },
+            {
+                "properties": {
+                    "auth_type": {"enum": ["BASIC"]},
+                    "username": {"type": "string"},
+                    "password": {"type": "string"}
+                }
+            },
+            {
+                "properties": {
+                    "auth_type": {"enum": ["BEARER"]},
+                    "token": {"type": "string"}
+                }
+            },
+            {
+                "properties": {
+                    "auth_type": {"enum": ["ERPNEXT_TOKEN"]},
+                    "api_key": {"type": "string"},
+                    "api_secret": {"type": "string"}
+                }
+            }
+        ]
+    }
+}
+
 HTTP_API_REQUEST_ACTIVITY = {
     "activity_key": "http_api_request",
     "activity_name": "HTTP API Request",
     "category": "integration",
-    "description": "Makes HTTP requests to external or internal APIs using configurable methods, headers, query parameters, and request bodies.",
+    "description": "Makes HTTP requests to external or internal APIs using configurable methods, authentication, headers, query parameters, and request bodies.",
     "version": "1.0",
     "executor_type": "temporal",
 
@@ -954,91 +1090,31 @@ HTTP_API_REQUEST_ACTIVITY = {
                     "OPTIONS"
                 ],
                 "x-label": "HTTP Method",
-                "x-widget": "select"
+                "x-widget": "select",
+                "x-order": 1
             },
 
             "url": {
                 "type": "string",
                 "x-label": "Request URL",
-                "x-widget": "url"
+                "x-widget": "url",
+                "x-order": 2
             },
 
-            "auth_type": {
-                "type": "string",
-                "enum": [
-                    "NONE",
-                    "BASIC",
-                    "BEARER"
-                ],
-                "default": "NONE",
-                "options": [
-                    {"label": "none", "value": "NONE"},
-                    {"label": "basic", "value": "BASIC"},
-                    {"label": "bearer", "value": "BEARER"}
-                ],
-                "x-options": [
-                    {"label": "none", "value": "NONE"},
-                    {"label": "basic", "value": "BASIC"},
-                    {"label": "bearer", "value": "BEARER"}
-                ],
-                "x-enum-labels": {
-                    "NONE": "none",
-                    "BASIC": "basic",
-                    "BEARER": "bearer"
-                },
-                "x-label": "Authentication Type",
-                "x-widget": "select"
-            },
-
-            "username": {
-                "type": "string",
-                "x-label": "Username",
-                "x-widget": "text",
-                "x-depends-on": "auth_type",
-                "depends_on": "auth_type",
-                "x-show-if": {"auth_type": "BASIC"},
-                "show_if": {"auth_type": "BASIC"},
-                "x-condition": {"auth_type": "BASIC"},
-                "x-display-if": {"auth_type": "BASIC"},
-                "description": "Username for Basic Authentication."
-            },
-
-            "password": {
-                "type": "string",
-                "x-label": "Password",
-                "x-widget": "password",
-                "x-depends-on": "auth_type",
-                "depends_on": "auth_type",
-                "x-show-if": {"auth_type": "BASIC"},
-                "show_if": {"auth_type": "BASIC"},
-                "x-condition": {"auth_type": "BASIC"},
-                "x-display-if": {"auth_type": "BASIC"},
-                "description": "Password for Basic Authentication."
-            },
-
-            "token": {
-                "type": "string",
-                "x-label": "Bearer Token",
-                "x-widget": "password",
-                "x-depends-on": "auth_type",
-                "depends_on": "auth_type",
-                "x-show-if": {"auth_type": "BEARER"},
-                "show_if": {"auth_type": "BEARER"},
-                "x-condition": {"auth_type": "BEARER"},
-                "x-display-if": {"auth_type": "BEARER"},
-                "description": "Token for Bearer Token Authentication."
-            },
+            **_HTTP_AUTH_PROPERTIES,
 
             "headers": {
                 "type": "object",
                 "x-label": "Headers",
-                "x-widget": "textarea"
+                "x-widget": "textarea",
+                "x-order": 9
             },
 
             "query_params": {
                 "type": "object",
                 "x-label": "Query Parameters",
-                "x-widget": "key-value"
+                "x-widget": "key-value",
+                "x-order": 10
             },
 
             "body_type": {
@@ -1069,13 +1145,15 @@ HTTP_API_REQUEST_ACTIVITY = {
                     "RAW": "raw"
                 },
                 "x-label": "Body Type",
-                "x-widget": "select"
+                "x-widget": "select",
+                "x-order": 11
             },
 
             "body": {
                 "type": "object",
                 "x-label": "Request Body",
-                "x-widget": "textarea"
+                "x-widget": "textarea",
+                "x-order": 12
             },
 
             "files": {
@@ -1085,6 +1163,7 @@ HTTP_API_REQUEST_ACTIVITY = {
                 },
                 "x-label": "File / Multimedia",
                 "x-widget": "multifile",
+                "x-order": 13,
                 "description": "Select one or multiple images, PDFs, documents, or multimedia files for multipart upload."
             },
 
@@ -1093,6 +1172,7 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "x-label": "File Field Name",
                 "x-widget": "text",
                 "default": "file",
+                "x-order": 14,
                 "description": "Multipart form field name expected by the target API, for example file, image, avatar, or document."
             },
 
@@ -1101,34 +1181,12 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "default": 30,
                 "minimum": 1,
                 "x-label": "Timeout (seconds)",
-                "x-widget": "number"
+                "x-widget": "number",
+                "x-order": 15
             }
         },
 
-        "dependencies": {
-            "auth_type": {
-                "oneOf": [
-                    {
-                        "properties": {
-                            "auth_type": {"enum": ["NONE"]}
-                        }
-                    },
-                    {
-                        "properties": {
-                            "auth_type": {"enum": ["BASIC"]},
-                            "username": {"type": "string"},
-                            "password": {"type": "string"}
-                        }
-                    },
-                    {
-                        "properties": {
-                            "auth_type": {"enum": ["BEARER"]},
-                            "token": {"type": "string"}
-                        }
-                    }
-                ]
-            }
-        },
+        "dependencies": _HTTP_AUTH_DEPENDENCIES,
 
         "required": [
             "method",
@@ -1181,91 +1239,31 @@ HTTP_API_REQUEST_ACTIVITY = {
                     "OPTIONS"
                 ],
                 "x-label": "HTTP Method",
-                "x-widget": "select"
+                "x-widget": "select",
+                "x-order": 1
             },
 
             "url": {
                 "type": "string",
                 "x-label": "Request URL",
-                "x-widget": "url"
+                "x-widget": "url",
+                "x-order": 2
             },
 
-            "auth_type": {
-                "type": "string",
-                "enum": [
-                    "NONE",
-                    "BASIC",
-                    "BEARER"
-                ],
-                "default": "NONE",
-                "options": [
-                    {"label": "none", "value": "NONE"},
-                    {"label": "basic", "value": "BASIC"},
-                    {"label": "bearer", "value": "BEARER"}
-                ],
-                "x-options": [
-                    {"label": "none", "value": "NONE"},
-                    {"label": "basic", "value": "BASIC"},
-                    {"label": "bearer", "value": "BEARER"}
-                ],
-                "x-enum-labels": {
-                    "NONE": "none",
-                    "BASIC": "basic",
-                    "BEARER": "bearer"
-                },
-                "x-label": "Authentication Type",
-                "x-widget": "select"
-            },
-
-            "username": {
-                "type": "string",
-                "x-label": "Username",
-                "x-widget": "text",
-                "x-depends-on": "auth_type",
-                "depends_on": "auth_type",
-                "x-show-if": {"auth_type": "BASIC"},
-                "show_if": {"auth_type": "BASIC"},
-                "x-condition": {"auth_type": "BASIC"},
-                "x-display-if": {"auth_type": "BASIC"},
-                "description": "Username for Basic Authentication."
-            },
-
-            "password": {
-                "type": "string",
-                "x-label": "Password",
-                "x-widget": "password",
-                "x-depends-on": "auth_type",
-                "depends_on": "auth_type",
-                "x-show-if": {"auth_type": "BASIC"},
-                "show_if": {"auth_type": "BASIC"},
-                "x-condition": {"auth_type": "BASIC"},
-                "x-display-if": {"auth_type": "BASIC"},
-                "description": "Password for Basic Authentication."
-            },
-
-            "token": {
-                "type": "string",
-                "x-label": "Bearer Token",
-                "x-widget": "password",
-                "x-depends-on": "auth_type",
-                "depends_on": "auth_type",
-                "x-show-if": {"auth_type": "BEARER"},
-                "show_if": {"auth_type": "BEARER"},
-                "x-condition": {"auth_type": "BEARER"},
-                "x-display-if": {"auth_type": "BEARER"},
-                "description": "Token for Bearer Token Authentication."
-            },
+            **_HTTP_AUTH_PROPERTIES,
 
             "headers": {
                 "type": "object",
                 "x-label": "Headers",
-                "x-widget": "textarea"
+                "x-widget": "textarea",
+                "x-order": 9
             },
 
             "query_params": {
                 "type": "object",
                 "x-label": "Query Parameters",
-                "x-widget": "key-value"
+                "x-widget": "key-value",
+                "x-order": 10
             },
 
             "body_type": {
@@ -1296,13 +1294,15 @@ HTTP_API_REQUEST_ACTIVITY = {
                     "RAW": "raw"
                 },
                 "x-label": "Body Type",
-                "x-widget": "select"
+                "x-widget": "select",
+                "x-order": 11
             },
 
             "body": {
                 "type": "object",
                 "x-label": "Request Body",
-                "x-widget": "textarea"
+                "x-widget": "textarea",
+                "x-order": 12
             },
 
             "files": {
@@ -1312,6 +1312,7 @@ HTTP_API_REQUEST_ACTIVITY = {
                 },
                 "x-label": "File / Multimedia",
                 "x-widget": "multifile",
+                "x-order": 13,
                 "description": "Select one or multiple images, PDFs, documents, or multimedia files for multipart upload."
             },
 
@@ -1320,6 +1321,7 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "x-label": "File Field Name",
                 "x-widget": "text",
                 "default": "file",
+                "x-order": 14,
                 "description": "Multipart form field name expected by the target API, for example file, image, avatar, or document."
             },
 
@@ -1328,39 +1330,18 @@ HTTP_API_REQUEST_ACTIVITY = {
                 "default": 30,
                 "minimum": 1,
                 "x-label": "Timeout (seconds)",
-                "x-widget": "number"
+                "x-widget": "number",
+                "x-order": 15
             }
         },
 
-        "dependencies": {
-            "auth_type": {
-                "oneOf": [
-                    {
-                        "properties": {
-                            "auth_type": {"enum": ["NONE"]}
-                        }
-                    },
-                    {
-                        "properties": {
-                            "auth_type": {"enum": ["BASIC"]},
-                            "username": {"type": "string"},
-                            "password": {"type": "string"}
-                        }
-                    },
-                    {
-                        "properties": {
-                            "auth_type": {"enum": ["BEARER"]},
-                            "token": {"type": "string"}
-                        }
-                    }
-                ]
-            }
-        }
+        "dependencies": _HTTP_AUTH_DEPENDENCIES
     },
 
     "is_active": True,
     "created_by": None,
 }
+
 
 S3_CONNECTION_ACTIVITY = {
     "activity_key": "s3_connection",

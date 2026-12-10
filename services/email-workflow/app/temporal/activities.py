@@ -9,6 +9,7 @@ import uuid
 from sqlalchemy import select
 from temporalio import activity
 
+from app.activities.http_request import mask_http_payload
 from app.config import logger
 from app.db.session import SessionLocal
 from app.models.execution import (
@@ -888,6 +889,12 @@ async def execute_activity(
     # Save ActivityExecution
     # -------------------------------------------------------------
 
+    logged_input_data = (
+        mask_http_payload(input_data)
+        if activity_key == "http_api_request"
+        else input_data
+    )
+
     async with SessionLocal() as db:
 
         node_execution = ActivityExecution(
@@ -897,7 +904,7 @@ async def execute_activity(
             status="RUNNING",
 
             # IMPORTANT:
-            # Save the actual runtime input.
+            # Save the actual runtime input (with secrets masked for http_api_request).
             #
             # Therefore GET execution API will show:
             #
@@ -906,7 +913,7 @@ async def execute_activity(
             #     "session_id": "browser_abc123"
             # }
             #
-            input_data=input_data,
+            input_data=logged_input_data,
 
             started_at=dt.datetime.now(
                 dt.UTC
@@ -926,7 +933,7 @@ async def execute_activity(
                 "node_id": node_id,
                 "activity_key": activity_key,
                 "status": "RUNNING",
-                "input_data": input_data,
+                "input_data": logged_input_data,
                 "output_data": None,
                 "error": None,
                 "started_at": node_execution.started_at,
@@ -1018,7 +1025,7 @@ async def execute_activity(
                 "node_id": node_id,
                 "activity_key": activity_key,
                 "status": node_execution.status,
-                "input_data": input_data,
+                "input_data": logged_input_data,
                 "output_data": node_execution.output_data,
                 "error": node_execution.error,
                 "started_at": node_execution.started_at,

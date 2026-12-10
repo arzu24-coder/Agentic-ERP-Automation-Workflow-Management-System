@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
+
+from app.activities.http_request import mask_encrypted_values
 
 
 class RunWorkflowResponse(BaseModel):
@@ -26,10 +28,15 @@ class ActivityExecutionOut(BaseModel):
     activity_key: str
     status: str
     input_data: dict[str, Any] | None = None
-    output_data: dict[str, Any] | None = None
+    output_data: Any = None
     error: str | None = None
     started_at: datetime | None = None
     completed_at: datetime | None = None
+
+    @field_validator("input_data", "output_data", mode="after")
+    @classmethod
+    def mask_secrets(cls, v: Any) -> Any:
+        return mask_encrypted_values(v)
 
 
 class WorkflowExecutionOut(BaseModel):
@@ -46,11 +53,16 @@ class WorkflowExecutionOut(BaseModel):
     temporal_workflow_id: str | None = None
     temporal_run_id: str | None = None
     status: str
-    result: dict[str, Any] | None = None
+    result: Any = None
     error: str | None = None
     started_at: datetime | None = None
     completed_at: datetime | None = None
     activities: list[ActivityExecutionOut] = []
+
+    @field_validator("result", mode="after")
+    @classmethod
+    def mask_result_secrets(cls, v: Any) -> Any:
+        return mask_encrypted_values(v)
 
 
 class ExecutionEventOut(BaseModel):
@@ -65,7 +77,12 @@ class ExecutionEventOut(BaseModel):
     activity_key: str | None = None
     status: str
     input_data: dict[str, Any] | None = None
-    output_data: dict[str, Any] | None = None
+    output_data: Any = None
     error: str | None = None
     started_at: datetime | None = None
     completed_at: datetime | None = None
+
+    @field_validator("input_data", "output_data", mode="after")
+    @classmethod
+    def mask_secrets(cls, v: Any) -> Any:
+        return mask_encrypted_values(v)
