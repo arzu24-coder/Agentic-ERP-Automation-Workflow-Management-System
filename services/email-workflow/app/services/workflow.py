@@ -16,6 +16,7 @@ from docforensic_common.exceptions.http import (
     ConflictException,
 )
 
+from app.activities.http_request import encrypt_http_node_secrets
 from app.config import logger, settings
 from app.models.execution import ActivityExecution, WorkflowExecution
 from app.models.project import Project
@@ -132,6 +133,7 @@ async def create_workflow(
             db=db,
             workflow_json=workflow.workflow_json,
         )
+        cleaned_workflow_json = encrypt_http_node_secrets(cleaned_workflow_json)
 
         # Validate project exists if project_id is provided
         if workflow.project_id is not None:
@@ -249,6 +251,10 @@ async def update_workflow(
             cleaned_json = await process_workflow_uploaded_files(
                 db=db,
                 workflow_json=update_data["workflow_json"],
+            )
+            cleaned_json = encrypt_http_node_secrets(
+                cleaned_json,
+                existing_workflow_json=existing_workflow.workflow_json,
             )
             update_data["workflow_json"] = cleaned_json
 

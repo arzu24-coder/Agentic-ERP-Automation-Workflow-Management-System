@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
+from app.activities.http_request import mask_http_node_secrets
+
 
 import json
 
@@ -69,6 +71,11 @@ class WorkflowOut(BaseModel):
     updated_by: str | None = None
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("workflow_json", mode="after")
+    @classmethod
+    def mask_secrets_on_read(cls, v: dict[str, Any]) -> dict[str, Any]:
+        return mask_http_node_secrets(v)
 
 
 class WorkflowDeleteRequest(BaseModel):

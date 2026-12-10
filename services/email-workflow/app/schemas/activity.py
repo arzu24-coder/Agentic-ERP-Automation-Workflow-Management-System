@@ -5,7 +5,39 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+
+HTTP_API_PROPERTY_ORDER: tuple[str, ...] = (
+    "method",
+    "url",
+    "auth_type",
+    "username",
+    "password",
+    "token",
+    "api_key",
+    "api_secret",
+    "headers",
+    "query_params",
+    "body_type",
+    "body",
+    "files",
+    "file_field_name",
+    "timeout",
+)
+
+
+def _reorder_http_schema(schema: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not isinstance(schema, dict) or not isinstance(schema.get("properties"), dict):
+        return schema
+    props = schema["properties"]
+    ordered_props: dict[str, Any] = {}
+    for key in HTTP_API_PROPERTY_ORDER:
+        if key in props:
+            ordered_props[key] = props[key]
+    for key, val in props.items():
+        if key not in ordered_props:
+            ordered_props[key] = val
+    return {**schema, "properties": ordered_props}
 
 
 class ActivityCreate(BaseModel):
@@ -46,6 +78,14 @@ class ActivityOut(BaseModel):
     updated_by: str | None = None
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="after")
+    def ensure_http_property_sequence(self) -> "ActivityOut":
+        """Restore deterministic field ordering for http_api_request after PostgreSQL JSONB reads."""
+        if self.activity_key == "http_api_request":
+            self.input_schema = _reorder_http_schema(self.input_schema)
+            self.config_schema = _reorder_http_schema(self.config_schema)
+        return self
 
 
 class ActivityDeleteRequest(BaseModel):

@@ -12,16 +12,20 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import copy
+import hashlib
 import json
 import mimetypes
 import os
 from pathlib import Path
 import re
 import tempfile
+import time
 from typing import Any
 import urllib.parse
 import uuid
 
+from docforensic_common.security.crypto import decrypt, encrypt
 import httpx
 
 from app.activities.base import BaseActivity, build_result
@@ -142,7 +146,9 @@ RESERVED_HTTP_KEYS: set[str] = {
     "s3_connection_node_id",
     "db_connection_node_id",
     "auth_type",
+    "authentication_type",
     "auth",
+    "credentials",
     "username",
     "password",
     "auth_username",
@@ -150,7 +156,342 @@ RESERVED_HTTP_KEYS: set[str] = {
     "token",
     "bearer_token",
     "auth_token",
+    "access_token",
+    "refresh_token",
+    "key_name",
+    "key_value",
+    "api_key_name",
+    "api_key_value",
+    "api_key_location",
+    "send_in",
+    "api_key",
+    "api_secret",
+    "client_id",
+    "client_secret",
+    "token_url",
+    "grant_type",
+    "scope",
+    "token_prefix",
+    "custom_headers",
 }
+
+ENC_PREFIX = "enc:v1:"
+MASK_PLACEHOLDER = "****"
+
+SECRET_HTTP_FIELD_NAMES: frozenset[str] = frozenset(
+    {
+        "password",
+        "auth_password",
+        "pass",
+        "token",
+        "bearer_token",
+        "auth_token",
+        "access_token",
+        "refresh_token",
+        "api_key",
+        "api_secret",
+        "key_value",
+        "api_key_value",
+        "client_secret",
+        "secret",
+    }
+)
+
+_OAUTH2_TOKEN_CACHE: dict[str, tuple[str, float]] = {}
+
+
+def _is_template_expr(value: Any) -> bool:
+    return isinstance(value, str) and "{{" in value and "}}" in value
+
+
+def _is_masked_secret(value: Any) -> bool:
+    return isinstance(value, str) and value.strip() == MASK_PLACEHOLDER
+
+
+def _is_sensitive_header_name(name: str) -> bool:
+    norm = str(name or "").strip().lower()
+    if norm in {
+        "authorization",
+        "x-api-key",
+        "apikey",
+        "x-auth-token",
+        "x-csrf-token",
+        "cookie",
+        "set-cookie",
+    }:
+        return True
+    return any(tok in norm for tok in ("secret", "token", "password", "api_key", "apikey", "auth"))
+
+
+def _decrypt_secret_value(value: Any) -> Any:
+    if isinstance(value, str) and value.startswith(ENC_PREFIX):
+        return decrypt(value[len(ENC_PREFIX) :])
+    return value
+
+
+def _encrypt_secret_value(value: Any, existing_value: Any = None) -> Any:
+    if value in (None, "") or _is_template_expr(value):
+        return value
+    if isinstance(value, str) and value.startswith(ENC_PREFIX):
+        return value
+    if isinstance(value, str) and (value == MASK_PLACEHOLDER or "****" in value):
+        if isinstance(existing_value, str) and existing_value.startswith(ENC_PREFIX):
+            return existing_value
+        return value
+    return f"{ENC_PREFIX}{encrypt(str(value))}"
+
+
+def _mask_secret_value(value: Any) -> Any:
+    if value in (None, "") or _is_template_expr(value):
+        return value
+    return MASK_PLACEHOLDER
+
+
+def _is_http_request_node(node: Any) -> bool:
+    if not isinstance(node, dict):
+        return False
+    data = node.get("data") if isinstance(node.get("data"), dict) else {}
+    top_type = str(node.get("type") or "").strip().lower()
+    if top_type and top_type != "activity":
+        return top_type == "http_api_request"
+    for candidate in (
+        node.get("activity_key"),
+        node.get("activityKey"),
+        data.get("activity_key"),
+        data.get("activityKey"),
+        data.get("type"),
+    ):
+        if candidate is not None and str(candidate).strip().lower() == "http_api_request":
+            return True
+    return False
+
+
+def _transform_custom_headers_secrets(
+    raw_headers: Any,
+    *,
+    encrypt_mode: bool,
+    existing_headers: Any = None,
+) -> Any:
+    existing_map: dict[str, Any] = {}
+    if isinstance(existing_headers, dict):
+        existing_map = {str(k).lower(): v for k, v in existing_headers.items()}
+    elif isinstance(existing_headers, list):
+        for item in existing_headers:
+            if isinstance(item, dict):
+                k = item.get("key") or item.get("name") or item.get("header")
+                if k:
+                    existing_map[str(k).lower()] = item.get("value")
+
+    if isinstance(raw_headers, dict):
+        out: dict[str, Any] = {}
+        for k, v in raw_headers.items():
+            if _is_sensitive_header_name(str(k)):
+                out[k] = (
+                    _encrypt_secret_value(v, existing_map.get(str(k).lower()))
+                    if encrypt_mode
+                    else _mask_secret_value(v)
+                )
+            else:
+                out[k] = v
+        return out
+
+    if isinstance(raw_headers, list):
+        out_list: list[Any] = []
+        for item in raw_headers:
+            if isinstance(item, dict):
+                copied = dict(item)
+                k = copied.get("key") or copied.get("name") or copied.get("header")
+                if k and _is_sensitive_header_name(str(k)):
+                    copied["value"] = (
+                        _encrypt_secret_value(copied.get("value"), existing_map.get(str(k).lower()))
+                        if encrypt_mode
+                        else _mask_secret_value(copied.get("value"))
+                    )
+                out_list.append(copied)
+            else:
+                out_list.append(item)
+        return out_list
+
+    return raw_headers
+
+
+def _transform_http_mapping(
+    mapping: dict[str, Any],
+    *,
+    encrypt_mode: bool,
+    existing_mapping: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    existing_mapping = existing_mapping if isinstance(existing_mapping, dict) else {}
+    out = dict(mapping)
+
+    for key in list(out.keys()):
+        key_lower = str(key).strip().lower()
+        val = out[key]
+        existing_val = existing_mapping.get(key)
+
+        if key_lower in SECRET_HTTP_FIELD_NAMES:
+            out[key] = (
+                _encrypt_secret_value(val, existing_val)
+                if encrypt_mode
+                else _mask_secret_value(val)
+            )
+        elif key_lower in {"credentials", "auth"} and isinstance(val, dict):
+            out[key] = _transform_http_mapping(
+                val,
+                encrypt_mode=encrypt_mode,
+                existing_mapping=existing_val if isinstance(existing_val, dict) else None,
+            )
+        elif key_lower == "custom_headers":
+            out[key] = _transform_custom_headers_secrets(
+                val,
+                encrypt_mode=encrypt_mode,
+                existing_headers=existing_val,
+            )
+        elif key_lower == "headers" and isinstance(val, (dict, list)):
+            out[key] = _transform_custom_headers_secrets(
+                val,
+                encrypt_mode=encrypt_mode,
+                existing_headers=existing_val,
+            )
+        elif not encrypt_mode and isinstance(val, str) and val.startswith(ENC_PREFIX):
+            out[key] = MASK_PLACEHOLDER
+
+    return out
+
+
+def _transform_http_node(
+    node: dict[str, Any],
+    *,
+    encrypt_mode: bool,
+    existing_node: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    out = copy.deepcopy(node)
+    ex = existing_node if isinstance(existing_node, dict) else {}
+
+    for container_key in ("config", "input"):
+        if isinstance(out.get(container_key), dict):
+            out[container_key] = _transform_http_mapping(
+                out[container_key],
+                encrypt_mode=encrypt_mode,
+                existing_mapping=ex.get(container_key) if isinstance(ex.get(container_key), dict) else None,
+            )
+
+    if isinstance(out.get("data"), dict):
+        ex_data = ex.get("data") if isinstance(ex.get("data"), dict) else {}
+        out["data"] = _transform_http_mapping(
+            out["data"],
+            encrypt_mode=encrypt_mode,
+            existing_mapping=ex_data,
+        )
+        for container_key in ("config", "input"):
+            if isinstance(out["data"].get(container_key), dict):
+                out["data"][container_key] = _transform_http_mapping(
+                    out["data"][container_key],
+                    encrypt_mode=encrypt_mode,
+                    existing_mapping=ex_data.get(container_key) if isinstance(ex_data.get(container_key), dict) else None,
+                )
+
+        if isinstance(out["data"].get("fields"), list):
+            ex_fields_by_id: dict[str, Any] = {}
+            for ef in ex_data.get("fields") or []:
+                if isinstance(ef, dict):
+                    ek = ef.get("id") or ef.get("name") or ef.get("key") or ef.get("label")
+                    if ek:
+                        ex_fields_by_id[str(ek).strip().lower()] = ef.get("value")
+
+            new_fields = []
+            for field in out["data"]["fields"]:
+                if isinstance(field, dict):
+                    fc = dict(field)
+                    fkey = str(fc.get("id") or fc.get("name") or fc.get("key") or fc.get("label") or "").strip().lower()
+                    ftype = str(fc.get("type") or "").strip().lower()
+                    if fkey in SECRET_HTTP_FIELD_NAMES or ftype == "password":
+                        fc["value"] = (
+                            _encrypt_secret_value(fc.get("value"), ex_fields_by_id.get(fkey))
+                            if encrypt_mode
+                            else _mask_secret_value(fc.get("value"))
+                        )
+                    elif fkey == "custom_headers":
+                        fc["value"] = _transform_custom_headers_secrets(
+                            fc.get("value"),
+                            encrypt_mode=encrypt_mode,
+                            existing_headers=ex_fields_by_id.get(fkey),
+                        )
+                    new_fields.append(fc)
+                else:
+                    new_fields.append(field)
+            out["data"]["fields"] = new_fields
+
+    return out
+
+
+def encrypt_http_node_secrets(
+    workflow_json: dict[str, Any],
+    existing_workflow_json: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Encrypt secret fields inside http_api_request nodes before saving workflow JSON."""
+    if not isinstance(workflow_json, dict):
+        return workflow_json
+
+    copied = copy.deepcopy(workflow_json)
+    existing_by_id: dict[str, dict[str, Any]] = {}
+    if isinstance(existing_workflow_json, dict):
+        for n in existing_workflow_json.get("nodes") or []:
+            if isinstance(n, dict) and n.get("id"):
+                existing_by_id[str(n["id"])] = n
+
+    nodes = copied.get("nodes")
+    if isinstance(nodes, list):
+        copied["nodes"] = [
+            _transform_http_node(
+                n,
+                encrypt_mode=True,
+                existing_node=existing_by_id.get(str(n.get("id"))) if isinstance(n, dict) else None,
+            )
+            if _is_http_request_node(n)
+            else n
+            for n in nodes
+        ]
+    return copied
+
+
+def mask_http_node_secrets(workflow_json: Any) -> Any:
+    """Mask encrypted or plaintext secret fields inside http_api_request nodes for API responses."""
+    if not isinstance(workflow_json, dict):
+        return workflow_json
+
+    copied = copy.deepcopy(workflow_json)
+    nodes = copied.get("nodes")
+    if isinstance(nodes, list):
+        copied["nodes"] = [
+            _transform_http_node(n, encrypt_mode=False) if _is_http_request_node(n) else n
+            for n in nodes
+        ]
+    return copied
+
+
+def mask_http_payload(payload: dict[str, Any] | None) -> dict[str, Any]:
+    """Mask secret fields in a runtime http_api_request input_data dict before DB/SSE logging."""
+    if not isinstance(payload, dict):
+        return {}
+    return _transform_http_mapping(copy.deepcopy(payload), encrypt_mode=False)
+
+
+def mask_encrypted_values(value: Any) -> Any:
+    """Recursively replace any 'enc:v1:...' ciphertext (and secret keys) with '****' in outputs."""
+    if isinstance(value, str):
+        return MASK_PLACEHOLDER if value.startswith(ENC_PREFIX) else value
+    if isinstance(value, list):
+        return [mask_encrypted_values(item) for item in value]
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for k, v in value.items():
+            if str(k).strip().lower() in SECRET_HTTP_FIELD_NAMES and v not in (None, "") and not _is_template_expr(v):
+                out[k] = MASK_PLACEHOLDER
+            else:
+                out[k] = mask_encrypted_values(v)
+        return out
+    return value
 
 
 class HttpApiRequestActivity(BaseActivity):
@@ -164,12 +505,23 @@ class HttpApiRequestActivity(BaseActivity):
         config: dict[str, Any],
         context: dict[str, Any],
     ) -> dict[str, Any]:
-        """Execute the HTTP request with the configured method, url, headers, and body."""
-
+        """Execute the HTTP request with the configured method, url, headers, auth, and body."""
         payload = {
             **config,
             **input_data,
         }
+        return await self.execute_http_request(payload, context=context)
+
+    async def execute_http_request(
+        self,
+        payload: dict[str, Any],
+        *,
+        context: dict[str, Any] | None = None,
+        follow_redirects: bool = True,
+        extra_secrets: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Execute HTTPX request with full auth, body, multipart, timeout, and secret redaction."""
+        context = context or {}
 
         # ------------------------------------------------------------------
         # 1. URL extraction & validation
@@ -232,9 +584,9 @@ class HttpApiRequestActivity(BaseActivity):
         params = self._normalize_params(payload.get("params") or payload.get("query_params"))
 
         # ------------------------------------------------------------------
-        # 4b. Authentication extraction & validation
+        # 4b. Authentication preparation & validation
         # ------------------------------------------------------------------
-        basic_credentials, bearer_token, auth_err = self._resolve_auth(
+        auth_cfg, auth_err = self.prepare_http_auth(
             payload,
             method=method,
             body_type=payload.get("body_type"),
@@ -247,8 +599,65 @@ class HttpApiRequestActivity(BaseActivity):
                 activity_key=self.activity_key,
             )
 
-        if bearer_token and not any(k.lower() == "authorization" for k in headers):
-            headers["Authorization"] = f"Bearer {bearer_token}"
+        assert auth_cfg is not None
+        auth_mode: str = auth_cfg["mode"]
+        basic_credentials: tuple[str, str] | None = auth_cfg["basic_credentials"]
+        auth_headers: dict[str, str] = dict(auth_cfg["headers"])
+        auth_query_params: dict[str, str] = dict(auth_cfg["query_params"])
+        oauth2_cfg: dict[str, Any] | None = auth_cfg["oauth2_config"]
+        auth_secrets: list[str] = list(auth_cfg["secrets"])
+        if extra_secrets:
+            auth_secrets.extend(extra_secrets)
+
+        timeout_val = payload.get("timeout") or 30.0
+        try:
+            timeout_seconds = float(timeout_val)
+        except (TypeError, ValueError):
+            timeout_seconds = 30.0
+
+        verify_ssl = payload.get("verify_ssl", payload.get("ssl_verify", False))
+        if isinstance(verify_ssl, str):
+            verify_ssl = verify_ssl.strip().lower() in ("true", "1", "yes")
+
+        if oauth2_cfg is not None:
+            oauth_token, oauth_err = await self._acquire_oauth2_token(
+                oauth2_cfg,
+                timeout_seconds=timeout_seconds,
+                verify_ssl=bool(verify_ssl),
+            )
+            if oauth_err:
+                return build_http_result(
+                    False,
+                    error=self._sanitize_error_message(
+                        oauth_err,
+                        basic_credentials,
+                        None,
+                        extra_secrets=auth_secrets,
+                    ),
+                    url=safe_url,
+                    activity_key=self.activity_key,
+                )
+            if oauth_token:
+                prefix = oauth2_cfg.get("token_prefix") or "Bearer"
+                auth_headers["Authorization"] = f"{prefix} {oauth_token}".strip()
+                auth_secrets.append(oauth_token)
+
+        # Merge authoritative auth headers (cannot be overwritten by user headers)
+        if auth_headers:
+            headers = self._merge_auth_headers(headers, auth_headers)
+
+        # Merge query params from API_KEY query placement
+        if auth_query_params:
+            params.update(auth_query_params)
+
+        sensitive_query_keys = set(auth_query_params.keys())
+        sensitive_header_keys = set(auth_headers.keys())
+        safe_url = self._sanitize_url(url, extra_sensitive_keys=sensitive_query_keys)
+        bearer_token = (
+            auth_headers.get("Authorization", "").split(" ", 1)[1]
+            if "Authorization" in auth_headers and " " in auth_headers["Authorization"]
+            else None
+        )
 
         # ------------------------------------------------------------------
         # 5. Body & Files extraction & normalization
@@ -350,24 +759,17 @@ class HttpApiRequestActivity(BaseActivity):
             )
 
         # ------------------------------------------------------------------
-        # 6. Timeout
+        # 6. Logging (never log raw secrets or auth headers)
         # ------------------------------------------------------------------
-        timeout_val = payload.get("timeout") or 30.0
-        try:
-            timeout_seconds = float(timeout_val)
-        except (TypeError, ValueError):
-            timeout_seconds = 30.0
+        safe_headers = self._sanitize_headers(headers, extra_sensitive_keys=sensitive_header_keys)
 
-        safe_headers = self._sanitize_headers(headers)
-
-        auth_log_mode = "BASIC" if basic_credentials else ("BEARER" if bearer_token else "NONE")
         logger.info(
             "[HTTP_API_REQUEST] sending request",
             method=method,
             url=safe_url,
             body_type=body_type,
             headers=safe_headers,
-            auth_type=auth_log_mode,
+            auth_type=auth_mode,
         )
 
         # ------------------------------------------------------------------
@@ -585,41 +987,44 @@ class HttpApiRequestActivity(BaseActivity):
                     headers["Content-Type"] = "application/x-www-form-urlencoded"
 
             elif body_type == "RAW":
-                if isinstance(raw_body, (dict, list)):
-                    raw_str = json.dumps(raw_body)
-                    is_json = True
-                elif isinstance(raw_body, bytes):
-                    raw_str = raw_body.decode("utf-8", errors="replace")
-                    is_json = False
+                if raw_body in (None, "") and method in ("GET", "HEAD"):
+                    content_payload = None
                 else:
-                    raw_str = str(raw_body if raw_body is not None else "")
-                    is_json = False
-                    trimmed = raw_str.strip()
-                    if trimmed.startswith(("{", "[")):
-                        try:
-                            json.loads(trimmed)
-                            is_json = True
-                        except Exception:
-                            is_json = False
+                    if isinstance(raw_body, (dict, list)):
+                        raw_str = json.dumps(raw_body)
+                        is_json = True
+                    elif isinstance(raw_body, bytes):
+                        raw_str = raw_body.decode("utf-8", errors="replace")
+                        is_json = False
+                    else:
+                        raw_str = str(raw_body if raw_body is not None else "")
+                        is_json = False
+                        trimmed = raw_str.strip()
+                        if trimmed.startswith(("{", "[")):
+                            try:
+                                json.loads(trimmed)
+                                is_json = True
+                            except Exception:
+                                is_json = False
 
-                has_ct = any(k.lower() == "content-type" for k in headers)
-                if not has_ct:
-                    headers["Content-Type"] = "application/json" if is_json else "text/plain"
-                else:
-                    for k, v in headers.items():
-                        if k.lower() == "content-type" and "application/json" in str(v).lower():
-                            if raw_str.strip():
-                                try:
-                                    json.loads(raw_str)
-                                except Exception as exc:
-                                    return build_http_result(
-                                        False,
-                                        error=f"Invalid JSON body: {exc}",
-                                        url=safe_url,
-                                        activity_key=self.activity_key,
-                                    )
+                    has_ct = any(k.lower() == "content-type" for k in headers)
+                    if not has_ct:
+                        headers["Content-Type"] = "application/json" if is_json else "text/plain"
+                    else:
+                        for k, v in headers.items():
+                            if k.lower() == "content-type" and "application/json" in str(v).lower():
+                                if raw_str.strip():
+                                    try:
+                                        json.loads(raw_str)
+                                    except Exception as exc:
+                                        return build_http_result(
+                                            False,
+                                            error=f"Invalid JSON body: {exc}",
+                                            url=safe_url,
+                                            activity_key=self.activity_key,
+                                        )
 
-                content_payload = raw_str.encode("utf-8")
+                    content_payload = raw_str.encode("utf-8")
 
             # Construct request kwargs
             request_kwargs: dict[str, Any] = {
@@ -650,15 +1055,36 @@ class HttpApiRequestActivity(BaseActivity):
             elif body_type == "RAW" and content_payload is not None:
                 request_kwargs["content"] = content_payload
 
-            verify_ssl = payload.get("verify_ssl", payload.get("ssl_verify", False))
-            if isinstance(verify_ssl, str):
-                verify_ssl = verify_ssl.strip().lower() in ("true", "1", "yes")
-
             try:
-                async with httpx.AsyncClient(timeout=timeout_seconds, follow_redirects=True, verify=bool(verify_ssl)) as client:
+                async with httpx.AsyncClient(
+                    timeout=timeout_seconds,
+                    follow_redirects=follow_redirects,
+                    verify=bool(verify_ssl),
+                ) as client:
                     response = await client.request(**request_kwargs)
+                    if (
+                        response.status_code == 401
+                        and oauth2_cfg is not None
+                        and oauth2_cfg.get("token_url")
+                    ):
+                        refreshed_token, refresh_err = await self._acquire_oauth2_token(
+                            oauth2_cfg,
+                            timeout_seconds=timeout_seconds,
+                            verify_ssl=bool(verify_ssl),
+                            force_refresh=True,
+                        )
+                        if not refresh_err and refreshed_token:
+                            prefix = oauth2_cfg.get("token_prefix") or "Bearer"
+                            headers = self._merge_auth_headers(
+                                headers, {"Authorization": f"{prefix} {refreshed_token}".strip()}
+                            )
+                            request_kwargs["headers"] = headers
+                            auth_secrets.append(refreshed_token)
+                            response = await client.request(**request_kwargs)
             except httpx.TimeoutException as exc:
-                err_text = self._sanitize_error_message(str(exc), basic_credentials, bearer_token)
+                err_text = self._sanitize_error_message(
+                    str(exc), basic_credentials, bearer_token, extra_secrets=auth_secrets
+                )
                 return build_http_result(
                     False,
                     error=f"HTTP request to '{safe_url}' timed out after {timeout_seconds}s: {err_text}",
@@ -666,7 +1092,9 @@ class HttpApiRequestActivity(BaseActivity):
                     activity_key=self.activity_key,
                 )
             except httpx.RequestError as exc:
-                err_text = self._sanitize_error_message(str(exc), basic_credentials, bearer_token)
+                err_text = self._sanitize_error_message(
+                    str(exc), basic_credentials, bearer_token, extra_secrets=auth_secrets
+                )
                 return build_http_result(
                     False,
                     error=f"HTTP request to '{safe_url}' failed: {err_text}",
@@ -674,7 +1102,9 @@ class HttpApiRequestActivity(BaseActivity):
                     activity_key=self.activity_key,
                 )
             except Exception as exc:
-                err_text = self._sanitize_error_message(str(exc), basic_credentials, bearer_token)
+                err_text = self._sanitize_error_message(
+                    str(exc), basic_credentials, bearer_token, extra_secrets=auth_secrets
+                )
                 return build_http_result(
                     False,
                     error=f"Unexpected error during HTTP request to '{safe_url}': {err_text}",
@@ -758,7 +1188,7 @@ class HttpApiRequestActivity(BaseActivity):
                 data=response_data,
                 status_code=response.status_code,
                 headers=resp_headers,
-                url=self._sanitize_url(str(response.url)),
+                url=self._sanitize_url(str(response.url), extra_sensitive_keys=sensitive_query_keys),
                 activity_key=self.activity_key,
             )
         else:
@@ -774,8 +1204,10 @@ class HttpApiRequestActivity(BaseActivity):
                 data=response_data,
                 status_code=response.status_code,
                 headers=resp_headers,
-                url=self._sanitize_url(str(response.url)),
-                error=self._sanitize_error_message(error_msg, basic_credentials, bearer_token),
+                url=self._sanitize_url(str(response.url), extra_sensitive_keys=sensitive_query_keys),
+                error=self._sanitize_error_message(
+                    error_msg, basic_credentials, bearer_token, extra_secrets=auth_secrets
+                ),
                 activity_key=self.activity_key,
             )
 
@@ -1889,73 +2321,126 @@ class HttpApiRequestActivity(BaseActivity):
 
         return {}
 
+    @staticmethod
+    def _merge_auth_headers(
+        user_headers: dict[str, str],
+        auth_headers: dict[str, str],
+    ) -> dict[str, str]:
+        """Apply authoritative auth headers so unsafe user headers cannot overwrite them."""
+        merged = dict(user_headers)
+        for auth_key, auth_val in auth_headers.items():
+            for existing_key in [k for k in merged if k.lower() == auth_key.lower()]:
+                del merged[existing_key]
+            merged[auth_key] = auth_val
+        return merged
+
     @classmethod
-    def _resolve_auth(
+    def _pick_auth_field(
         cls,
         payload: dict[str, Any],
+        creds: dict[str, Any],
+        raw_auth: Any,
+        *keys: str,
+    ) -> Any:
+        auth_dict = raw_auth if isinstance(raw_auth, dict) else {}
+        for source in (payload, creds, auth_dict):
+            for key in keys:
+                if key in source and source[key] not in (None, ""):
+                    return _decrypt_secret_value(source[key])
+        return None
+
+    @classmethod
+    def prepare_http_auth(
+        cls,
+        payload: dict[str, Any],
+        *,
         method: str = "GET",
         body_type: Any = None,
-    ) -> tuple[tuple[str, str] | None, str | None, str | None]:
-        """Extract and validate authentication credentials from payload.
-
-        Returns (basic_auth_tuple, bearer_token, error_message).
-        Supports:
-          - auth_type="BASIC" (or "basic_auth", "Basic Auth") with username and password
-          - auth_type="BEARER" (or "bearer_token", "Bearer") with token
-          - auth_username and auth_password
-          - auth={"username": "...", "password": "..."} or auth={"token": "..."}
-          - auth=("username", "password") or ["username", "password"]
-          - Default/unauthenticated: returns (None, None, None)
-        """
-        raw_auth_type = payload.get("auth_type")
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Prepare normalized auth config for NONE, BASIC, BEARER, API_KEY, ERPNEXT_TOKEN, OAUTH2, CUSTOM_HEADERS."""
         raw_auth = payload.get("auth")
+        raw_creds = payload.get("credentials")
+        creds = raw_creds if isinstance(raw_creds, dict) else {}
 
-        # 1. Handle auth passed directly as tuple/list
+        # Handle legacy tuple/list basic or bearer auth
         if isinstance(raw_auth, (tuple, list)):
             if len(raw_auth) == 2:
-                u = str(raw_auth[0]).strip()
-                p = str(raw_auth[1]) if raw_auth[1] is not None else ""
+                u = str(_decrypt_secret_value(raw_auth[0])).strip()
+                p = str(_decrypt_secret_value(raw_auth[1])) if raw_auth[1] is not None else ""
                 if not u:
-                    return None, None, "Username is required when Basic Authentication is selected"
-                return (u, p), None, None
-            elif len(raw_auth) == 1:
-                tok = str(raw_auth[0]).strip()
+                    return None, "Username is required when Basic Authentication is selected"
+                return {
+                    "mode": "BASIC",
+                    "basic_credentials": (u, p),
+                    "headers": {},
+                    "query_params": {},
+                    "oauth2_config": None,
+                    "secrets": [p] if p else [],
+                }, None
+            if len(raw_auth) == 1:
+                tok = str(_decrypt_secret_value(raw_auth[0])).strip()
                 if not tok:
-                    return None, None, "Token is required when Bearer Authentication is selected"
-                return None, tok, None
-            return None, None, "Invalid authentication format: 'auth' list/tuple must contain [username, password] or [token]"
+                    return None, "Token is required when Bearer Authentication is selected"
+                return {
+                    "mode": "BEARER",
+                    "basic_credentials": None,
+                    "headers": {"Authorization": f"Bearer {tok}"},
+                    "query_params": {},
+                    "oauth2_config": None,
+                    "secrets": [tok],
+                }, None
+            return None, "Invalid authentication format: 'auth' list/tuple must contain [username, password] or [token]"
 
-        # 2. Extract auth_type if embedded in auth dict
+        raw_auth_type = payload.get("auth_type") or payload.get("authentication_type")
+        if raw_auth_type is None and creds:
+            raw_auth_type = creds.get("auth_type") or creds.get("authentication_type") or creds.get("type")
         if raw_auth_type is None and isinstance(raw_auth, dict):
-            raw_auth_type = raw_auth.get("auth_type") or raw_auth.get("type")
+            raw_auth_type = raw_auth.get("auth_type") or raw_auth.get("authentication_type") or raw_auth.get("type")
 
-        # 3. Determine if an authentication type is specified
         norm_type: str | None = None
         if raw_auth_type is not None and str(raw_auth_type).strip():
-            raw_str = str(raw_auth_type).strip().upper()
-            if raw_str in {"BASIC", "BASIC_AUTH", "BASIC-AUTH", "HTTP BASIC", "HTTP_BASIC"}:
+            raw_str = str(raw_auth_type).strip().upper().replace(" ", "_").replace("-", "_")
+            if raw_str in {"BASIC", "BASIC_AUTH", "HTTP_BASIC"}:
                 norm_type = "BASIC"
-            elif raw_str in {"BEARER", "BEARER_TOKEN", "BEARER-TOKEN", "TOKEN"}:
+            elif raw_str in {"BEARER", "BEARER_TOKEN", "TOKEN"}:
                 norm_type = "BEARER"
-            elif raw_str in {"NONE", "NO AUTH", "NO_AUTH", "DISABLED", "OFF", "NULL"}:
+            elif raw_str in {"API_KEY", "APIKEY"}:
+                norm_type = "API_KEY"
+            elif raw_str in {"ERPNEXT_TOKEN", "ERPNEXT", "FRAPPE_TOKEN"}:
+                norm_type = "ERPNEXT_TOKEN"
+            elif raw_str in {"OAUTH2", "OAUTH_2", "OAUTH_2_0", "OAUTH2.0", "OAUTH"}:
+                norm_type = "OAUTH2"
+            elif raw_str in {"CUSTOM_HEADERS", "CUSTOM_HEADER", "CUSTOM"}:
+                norm_type = "CUSTOM_HEADERS"
+            elif raw_str in {"NONE", "NO_AUTH", "DISABLED", "OFF", "NULL"}:
                 norm_type = "NONE"
             else:
-                return None, None, f"Unsupported authentication type '{raw_auth_type}'. Supported types: NONE, BASIC, BEARER"
+                return (
+                    None,
+                    f"Unsupported authentication type '{raw_auth_type}'. Supported types: "
+                    "NONE, BASIC, BEARER, API_KEY, ERPNEXT_TOKEN, OAUTH2, CUSTOM_HEADERS",
+                )
 
-        # Explicit NONE disables authentication
         if norm_type == "NONE":
-            return None, None, None
+            return {
+                "mode": "NONE",
+                "basic_credentials": None,
+                "headers": {},
+                "query_params": {},
+                "oauth2_config": None,
+                "secrets": [],
+            }, None
 
-        # If not explicitly specified, check for explicit auth objects or auth_username/bearer_token
+        # Implicit inference for backward compatibility when auth_type is omitted
         if norm_type is None:
             if isinstance(raw_auth, dict):
-                if "token" in raw_auth or "bearer" in raw_auth:
+                if "token" in raw_auth or "bearer" in raw_auth or "access_token" in raw_auth:
                     norm_type = "BEARER"
                 elif "username" in raw_auth or "user" in raw_auth:
                     norm_type = "BASIC"
-            elif payload.get("auth_username"):
+            elif payload.get("auth_username") or creds.get("username"):
                 norm_type = "BASIC"
-            elif payload.get("bearer_token") or payload.get("auth_token"):
+            elif payload.get("bearer_token") or payload.get("auth_token") or creds.get("access_token") or creds.get("token"):
                 norm_type = "BEARER"
             elif (
                 payload.get("username") is not None
@@ -1967,44 +2452,335 @@ class HttpApiRequestActivity(BaseActivity):
             ):
                 norm_type = "BASIC"
 
+        if norm_type is None:
+            return {
+                "mode": "NONE",
+                "basic_credentials": None,
+                "headers": {},
+                "query_params": {},
+                "oauth2_config": None,
+                "secrets": [],
+            }, None
+
         if norm_type == "BASIC":
-            username = payload.get("username")
-            if username is None:
-                username = payload.get("auth_username")
-            if username is None and isinstance(raw_auth, dict):
-                username = raw_auth.get("username") or raw_auth.get("user")
-
-            password = payload.get("password")
-            if password is None:
-                password = payload.get("auth_password")
-            if password is None and isinstance(raw_auth, dict):
-                password = raw_auth.get("password") or raw_auth.get("pass")
-
+            username = cls._pick_auth_field(payload, creds, raw_auth, "username", "auth_username", "user")
+            password = cls._pick_auth_field(payload, creds, raw_auth, "password", "auth_password", "pass")
             if username is None or not str(username).strip():
-                return None, None, "Username is required when Basic Authentication is selected"
-
+                return None, "Username is required when Basic Authentication is selected"
             u_str = str(username).strip()
             p_str = str(password) if password is not None else ""
-            return (u_str, p_str), None, None
+            if _is_masked_secret(p_str):
+                return (
+                    None,
+                    "Password appears masked ('****'). Re-enter your password in the workflow node or omit masked fields from runtime inputs.",
+                )
+            return {
+                "mode": "BASIC",
+                "basic_credentials": (u_str, p_str),
+                "headers": {},
+                "query_params": {},
+                "oauth2_config": None,
+                "secrets": [p_str] if p_str else [],
+            }, None
 
-        elif norm_type == "BEARER":
-            token = payload.get("token")
-            if token is None:
-                token = payload.get("bearer_token")
-            if token is None:
-                token = payload.get("auth_token")
-            if token is None and isinstance(raw_auth, dict):
-                token = raw_auth.get("token") or raw_auth.get("bearer")
-
+        if norm_type == "BEARER":
+            token = cls._pick_auth_field(
+                payload, creds, raw_auth, "access_token", "token", "bearer_token", "auth_token", "bearer"
+            )
             if token is None or not str(token).strip():
-                return None, None, "Token is required when Bearer Authentication is selected"
+                return None, "Access Token is required when Bearer Token Authentication is selected"
+            tok_str = str(token).strip()
+            if _is_masked_secret(tok_str):
+                return (
+                    None,
+                    "Access Token appears masked ('****'). Re-enter your token in the workflow node or omit masked fields from runtime inputs.",
+                )
+            return {
+                "mode": "BEARER",
+                "basic_credentials": None,
+                "headers": {"Authorization": f"Bearer {tok_str}"},
+                "query_params": {},
+                "oauth2_config": None,
+                "secrets": [tok_str],
+            }, None
 
-            return None, str(token).strip(), None
+        if norm_type == "API_KEY":
+            key_name = cls._pick_auth_field(
+                payload, creds, raw_auth, "key_name", "api_key_name", "header_name", "param_name"
+            )
+            key_value = cls._pick_auth_field(
+                payload, creds, raw_auth, "key_value", "api_key_value", "api_key", "value"
+            )
+            raw_loc = (
+                cls._pick_auth_field(
+                    payload, creds, raw_auth, "api_key_location", "send_in", "location", "in"
+                )
+                or "header"
+            )
+            loc = str(raw_loc).strip().lower().replace("-", "_")
+            if key_name is None or not str(key_name).strip():
+                return None, "Key Name is required when API Key Authentication is selected"
+            if key_value is None or not str(key_value).strip():
+                return None, "Key Value is required when API Key Authentication is selected"
+            kn = str(key_name).strip()
+            kv = str(key_value).strip()
+            if _is_masked_secret(kv):
+                return (
+                    None,
+                    "API Key Value appears masked ('****'). Re-enter the value in the workflow node or omit masked fields from runtime inputs.",
+                )
+            if loc in {"query", "query_param", "query_params", "query_parameter", "params"}:
+                return {
+                    "mode": "API_KEY",
+                    "basic_credentials": None,
+                    "headers": {},
+                    "query_params": {kn: kv},
+                    "oauth2_config": None,
+                    "secrets": [kv],
+                }, None
+            if loc in {"header", "headers"}:
+                return {
+                    "mode": "API_KEY",
+                    "basic_credentials": None,
+                    "headers": {kn: kv},
+                    "query_params": {},
+                    "oauth2_config": None,
+                    "secrets": [kv],
+                }, None
+            return None, f"Unsupported API Key location '{raw_loc}'. Supported: header, query"
 
-        return None, None, None
+        if norm_type == "ERPNEXT_TOKEN":
+            api_key = cls._pick_auth_field(payload, creds, raw_auth, "api_key", "key_value")
+            api_secret = cls._pick_auth_field(payload, creds, raw_auth, "api_secret", "secret")
+            if api_key is None or not str(api_key).strip():
+                return None, "API Key is required when ERPNext Token Authentication is selected"
+            if api_secret is None or not str(api_secret).strip():
+                return None, "API Secret is required when ERPNext Token Authentication is selected"
+            ak = str(api_key).strip()
+            sec = str(api_secret).strip()
+            if _is_masked_secret(ak) or _is_masked_secret(sec):
+                return (
+                    None,
+                    "ERPNext API Key/Secret appears masked ('****'). Re-enter your ERPNext API Key & Secret in the workflow node and re-publish, or pass real credentials instead of '****'.",
+                )
+            return {
+                "mode": "ERPNEXT_TOKEN",
+                "basic_credentials": None,
+                "headers": {"Authorization": f"token {ak}:{sec}"},
+                "query_params": {},
+                "oauth2_config": None,
+                "secrets": [ak, sec],
+            }, None
+
+        if norm_type == "OAUTH2":
+            token_url = cls._pick_auth_field(payload, creds, raw_auth, "token_url")
+            client_id = cls._pick_auth_field(payload, creds, raw_auth, "client_id")
+            client_secret = cls._pick_auth_field(payload, creds, raw_auth, "client_secret")
+            refresh_token = cls._pick_auth_field(payload, creds, raw_auth, "refresh_token")
+            grant_type = cls._pick_auth_field(payload, creds, raw_auth, "grant_type")
+            scope = cls._pick_auth_field(payload, creds, raw_auth, "scope")
+            access_token = cls._pick_auth_field(payload, creds, raw_auth, "access_token", "token")
+            token_prefix = cls._pick_auth_field(payload, creds, raw_auth, "token_prefix") or "Bearer"
+            username = cls._pick_auth_field(payload, creds, raw_auth, "username")
+            password = cls._pick_auth_field(payload, creds, raw_auth, "password")
+            expires_at = cls._pick_auth_field(payload, creds, raw_auth, "expires_at")
+
+            for secret_label, secret_val in (
+                ("Client Secret", client_secret),
+                ("Refresh Token", refresh_token),
+                ("Access Token", access_token),
+                ("Password", password),
+            ):
+                if _is_masked_secret(secret_val):
+                    return (
+                        None,
+                        f"OAuth 2.0 {secret_label} appears masked ('****'). Re-enter it in the workflow node or omit masked fields from runtime inputs.",
+                    )
+
+            norm_grant = (
+                str(grant_type).strip().lower()
+                if grant_type
+                else ("refresh_token" if refresh_token else "client_credentials")
+            )
+            if not access_token or token_url:
+                if not token_url or not str(token_url).strip().startswith(("http://", "https://")):
+                    return None, "Valid Token URL (http:// or https://) is required for OAuth 2.0"
+                if not client_id or not str(client_id).strip():
+                    return None, "Client ID is required for OAuth 2.0"
+                if not client_secret or not str(client_secret).strip():
+                    return None, "Client Secret is required for OAuth 2.0"
+                if norm_grant == "refresh_token" and not (refresh_token and str(refresh_token).strip()):
+                    return None, "Refresh Token is required for OAuth 2.0 refresh_token grant"
+                if norm_grant == "password" and not (username and str(username).strip()):
+                    return None, "Username is required for OAuth 2.0 password grant"
+
+            secrets = [
+                str(s).strip()
+                for s in (client_secret, refresh_token, password, access_token)
+                if s is not None and str(s).strip()
+            ]
+            return {
+                "mode": "OAUTH2",
+                "basic_credentials": None,
+                "headers": {},
+                "query_params": {},
+                "oauth2_config": {
+                    "token_url": str(token_url).strip() if token_url else "",
+                    "client_id": str(client_id).strip() if client_id else "",
+                    "client_secret": str(client_secret).strip() if client_secret else "",
+                    "grant_type": norm_grant,
+                    "scope": str(scope).strip() if scope else None,
+                    "refresh_token": str(refresh_token).strip() if refresh_token else None,
+                    "username": str(username).strip() if username else None,
+                    "password": str(password) if password is not None else None,
+                    "access_token": str(access_token).strip() if access_token else None,
+                    "expires_at": expires_at,
+                    "token_prefix": str(token_prefix).strip() or "Bearer",
+                },
+                "secrets": secrets,
+            }, None
+
+        if norm_type == "CUSTOM_HEADERS":
+            raw_custom = (
+                payload.get("custom_headers")
+                or creds.get("custom_headers")
+                or creds.get("headers")
+                or (raw_auth.get("custom_headers") if isinstance(raw_auth, dict) else None)
+            )
+            custom_hdrs = cls._normalize_headers(raw_custom)
+            decrypted_hdrs = {
+                k: str(_decrypt_secret_value(v))
+                for k, v in custom_hdrs.items()
+                if k and v is not None
+            }
+            if not decrypted_hdrs:
+                return None, "At least one header key-value pair is required for Custom Headers authentication"
+            secrets = [
+                v for k, v in decrypted_hdrs.items() if _is_sensitive_header_name(k) and v
+            ]
+            return {
+                "mode": "CUSTOM_HEADERS",
+                "basic_credentials": None,
+                "headers": decrypted_hdrs,
+                "query_params": {},
+                "oauth2_config": None,
+                "secrets": secrets,
+            }, None
+
+        return None, None
+
+    @classmethod
+    async def _acquire_oauth2_token(
+        cls,
+        oauth2_cfg: dict[str, Any],
+        *,
+        timeout_seconds: float = 30.0,
+        verify_ssl: bool = False,
+        force_refresh: bool = False,
+    ) -> tuple[str | None, str | None]:
+        """Acquire or return a cached OAuth 2.0 access token without logging secrets."""
+        pre_token = oauth2_cfg.get("access_token")
+        token_url = oauth2_cfg.get("token_url") or ""
+        if pre_token and not force_refresh:
+            expires_at = oauth2_cfg.get("expires_at")
+            if expires_at in (None, ""):
+                return str(pre_token), None
+            try:
+                if time.time() < float(expires_at) - 30:
+                    return str(pre_token), None
+            except (TypeError, ValueError):
+                return str(pre_token), None
+
+        if not token_url:
+            return (str(pre_token), None) if pre_token else (None, "Token URL is required for OAuth 2.0")
+
+        refresh_digest = hashlib.sha256(
+            str(oauth2_cfg.get("refresh_token") or "").encode("utf-8")
+        ).hexdigest()[:12]
+        cache_key = (
+            f"{token_url}|{oauth2_cfg.get('client_id')}|"
+            f"{oauth2_cfg.get('grant_type')}|{oauth2_cfg.get('scope') or ''}|{refresh_digest}"
+        )
+
+        if not force_refresh:
+            cached = _OAUTH2_TOKEN_CACHE.get(cache_key)
+            if cached is not None:
+                cached_tok, exp = cached
+                if time.time() < exp - 30:
+                    return cached_tok, None
+        else:
+            _OAUTH2_TOKEN_CACHE.pop(cache_key, None)
+
+        form_data: dict[str, str] = {
+            "grant_type": oauth2_cfg["grant_type"],
+            "client_id": oauth2_cfg["client_id"],
+            "client_secret": oauth2_cfg["client_secret"],
+        }
+        if oauth2_cfg.get("scope"):
+            form_data["scope"] = oauth2_cfg["scope"]
+        if oauth2_cfg["grant_type"] == "refresh_token" and oauth2_cfg.get("refresh_token"):
+            form_data["refresh_token"] = oauth2_cfg["refresh_token"]
+        elif oauth2_cfg["grant_type"] == "password":
+            form_data["username"] = oauth2_cfg.get("username") or ""
+            form_data["password"] = oauth2_cfg.get("password") or ""
+
+        try:
+            async with httpx.AsyncClient(
+                timeout=timeout_seconds,
+                follow_redirects=False,
+                verify=verify_ssl,
+            ) as token_client:
+                resp = await token_client.request(
+                    "POST",
+                    token_url,
+                    data=form_data,
+                    headers={"Accept": "application/json"},
+                )
+        except Exception as exc:
+            return None, f"OAuth 2.0 token request failed: {exc}"
+
+        if not resp.is_success:
+            return None, f"OAuth 2.0 token endpoint returned HTTP {resp.status_code}"
+
+        try:
+            token_data = resp.json()
+        except Exception:
+            return None, "OAuth 2.0 token endpoint returned invalid JSON"
+
+        access_token = str(token_data.get("access_token") or "").strip()
+        if not access_token:
+            return None, "OAuth 2.0 token response did not contain 'access_token'"
+
+        try:
+            expires_in = float(token_data.get("expires_in") or 3600)
+        except (TypeError, ValueError):
+            expires_in = 3600.0
+        _OAUTH2_TOKEN_CACHE[cache_key] = (access_token, time.time() + max(expires_in, 60.0))
+
+        if token_data.get("refresh_token"):
+            oauth2_cfg["refresh_token"] = str(token_data["refresh_token"])
+
+        return access_token, None
+
+    @classmethod
+    def _resolve_auth(
+        cls,
+        payload: dict[str, Any],
+        method: str = "GET",
+        body_type: Any = None,
+    ) -> tuple[tuple[str, str] | None, str | None, str | None]:
+        """Backward-compatible wrapper around :meth:`prepare_http_auth`."""
+        auth_cfg, err = cls.prepare_http_auth(payload, method=method, body_type=body_type)
+        if err or auth_cfg is None:
+            return None, None, err
+        bearer = None
+        auth_header = auth_cfg["headers"].get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            bearer = auth_header[7:].strip()
+        return auth_cfg["basic_credentials"], bearer, None
 
     @staticmethod
-    def _sanitize_url(url: str) -> str:
+    def _sanitize_url(url: str, *, extra_sensitive_keys: set[str] | None = None) -> str:
         """Mask sensitive query parameters (token, secret, password, api_key) and user credentials in URLs for safe logging."""
         if not url:
             return url
@@ -2016,6 +2792,8 @@ class HttpApiRequestActivity(BaseActivity):
             base, query = masked_url.split("?", 1)
             parts = query.split("&")
             sensitive_keys = {"token", "access_token", "api_key", "apikey", "secret", "password", "auth", "key"}
+            if extra_sensitive_keys:
+                sensitive_keys |= {k.lower() for k in extra_sensitive_keys}
             sanitized_parts = []
             for part in parts:
                 if "=" in part:
@@ -2031,17 +2809,39 @@ class HttpApiRequestActivity(BaseActivity):
             return masked_url
 
     @staticmethod
-    def _sanitize_headers(headers: dict[str, str]) -> dict[str, str]:
+    def _sanitize_headers(
+        headers: dict[str, str],
+        *,
+        extra_sensitive_keys: set[str] | None = None,
+    ) -> dict[str, str]:
         """Mask sensitive authentication headers (Authorization, X-API-Key, etc.) for safe logging."""
-        sensitive_keys = {"authorization", "x-api-key", "token", "secret", "api-key", "cookie"}
+        sensitive_keys = {
+            "authorization",
+            "x-api-key",
+            "apikey",
+            "x-auth-token",
+            "x-csrf-token",
+            "token",
+            "secret",
+            "api-key",
+            "cookie",
+            "set-cookie",
+        }
+        if extra_sensitive_keys:
+            sensitive_keys |= {k.lower() for k in extra_sensitive_keys}
         sanitized = {}
         for k, v in headers.items():
-            if k.lower() in sensitive_keys:
+            if k.lower() in sensitive_keys or _is_sensitive_header_name(k):
                 str_v = str(v)
-                if k.lower() == "authorization" and str_v.lower().startswith("bearer "):
+                lower_v = str_v.lower()
+                if k.lower() == "authorization" and lower_v.startswith("bearer "):
                     sanitized[k] = "Bearer ***"
-                elif k.lower() == "authorization" and str_v.lower().startswith("basic "):
+                elif k.lower() == "authorization" and lower_v.startswith("basic "):
                     sanitized[k] = "Basic ***"
+                elif k.lower() == "authorization" and lower_v.startswith("token "):
+                    sanitized[k] = "token ***"
+                elif k.lower() == "authorization" and lower_v.startswith("zoho-oauthtoken "):
+                    sanitized[k] = "Zoho-oauthtoken ***"
                 else:
                     sanitized[k] = "***"
             else:
@@ -2053,12 +2853,21 @@ class HttpApiRequestActivity(BaseActivity):
         msg: str,
         basic_credentials: tuple[str, str] | None = None,
         bearer_token: str | None = None,
+        *,
+        extra_secrets: list[str] | None = None,
     ) -> str:
         """Strip passwords and authorization tokens from error messages."""
         if not msg:
             return msg
         cleaned = re.sub(r"Basic\s+[A-Za-z0-9+/=]+", "Basic ***", msg, flags=re.IGNORECASE)
         cleaned = re.sub(r"Bearer\s+[A-Za-z0-9._~+/-]+", "Bearer ***", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"token\s+[A-Za-z0-9._~:/+-]+", "token ***", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(
+            r"Zoho-oauthtoken\s+[A-Za-z0-9._~+/-]+",
+            "Zoho-oauthtoken ***",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
         cleaned = re.sub(r"(://[^:]+:)([^@]+)(@)", r"\1***\3", cleaned)
         if basic_credentials and len(basic_credentials) >= 2:
             password = basic_credentials[1]
@@ -2066,4 +2875,8 @@ class HttpApiRequestActivity(BaseActivity):
                 cleaned = cleaned.replace(password, "***")
         if bearer_token and len(bearer_token) >= 3:
             cleaned = cleaned.replace(bearer_token, "***")
+        if extra_secrets:
+            for secret in extra_secrets:
+                if secret and len(secret) >= 2:
+                    cleaned = cleaned.replace(secret, "***")
         return cleaned
