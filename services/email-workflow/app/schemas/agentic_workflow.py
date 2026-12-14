@@ -317,6 +317,11 @@ class AgenticWorkflowOut(BaseModel):
     latest_published_version: str | None = None
     published_at: datetime | None = None
 
+    @field_validator("workflow_json", mode="after")
+    @classmethod
+    def mask_secrets_on_read(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        return mask_http_node_secrets(v) if v is not None else None
+
 
 class AgenticWorkflowDeleteResponse(BaseModel):
     """Response returned after deleting an agentic workflow."""
@@ -352,11 +357,6 @@ class AgenticWorkflowVersionDeleteResponse(BaseModel):
     remaining_versions: list[str] = Field(default_factory=list)
     current_version: str
     workflow_status: str
-
-    @field_validator("workflow_json", mode="after")
-    @classmethod
-    def mask_secrets_on_read(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
-        return mask_http_node_secrets(v) if v is not None else None
 
 
 class PublishedWorkflowOut(BaseModel):
@@ -396,9 +396,6 @@ class PublishedWorkflowListItem(BaseModel):
     latest_published_version: str
     release_comments: str | None = None
     published_by: str | None = None
-    published_at: datetime | str | None = None
-    workflow_status: str = "PUBLISHED"
-    total_versions: int = 1
     published_at: datetime | str | None = None
     workflow_status: str = "PUBLISHED"
     total_versions: int = 1
