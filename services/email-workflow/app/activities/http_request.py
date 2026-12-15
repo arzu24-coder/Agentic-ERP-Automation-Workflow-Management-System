@@ -29,6 +29,7 @@ from docforensic_common.security.crypto import decrypt, encrypt
 import httpx
 
 from app.activities.base import BaseActivity, build_result
+from app.activities.http_integrations import IntegrationRequest, find_integration
 from app.activities.pdf_activities.utils import resolve_file_path
 from app.clients.s3_client import get_default_s3_client, s3_download
 from app.config import Settings, logger
@@ -665,6 +666,33 @@ class HttpApiRequestActivity(BaseActivity):
         raw_body = payload.get("body")
         if raw_body is None:
             raw_body = payload.get("payload")
+
+        # Special protocols (e.g. MCP) live in app/activities/http_integrations/.
+        # If one matches this request, it does the work and we return its result.
+        integration = find_integration(url, method, raw_body)
+        if integration is not None:
+            outcome = await integration.run(
+                IntegrationRequest(
+                    url=url,
+                    headers=headers,
+                    params=params,
+                    timeout_seconds=timeout_seconds,
+                    verify_ssl=bool(verify_ssl),
+                    follow_redirects=follow_redirects,
+                    sanitize=lambda msg: self._sanitize_error_message(
+                        msg, basic_credentials, bearer_token, extra_secrets=auth_secrets
+                    ),
+                )
+            )
+            return build_http_result(
+                outcome.success,
+                data=outcome.data,
+                error=outcome.error,
+                status_code=outcome.status_code,
+                headers=outcome.headers,
+                url=self._sanitize_url(outcome.url),
+                activity_key=self.activity_key,
+            )
 
         raw_files = payload.get("files") or payload.get("attachments") or payload.get("documents")
         single_file = (
