@@ -179,6 +179,19 @@ RESERVED_HTTP_KEYS: set[str] = {
 ENC_PREFIX = "enc:v1:"
 MASK_PLACEHOLDER = "****"
 
+SECRET_S3_FIELD_NAMES: frozenset[str] = frozenset(
+    {
+        "access_key_id",
+        "secret_access_key",
+        "aws_access_key_id",
+        "aws_secret_access_key",
+        "access_key",
+        "secret_key",
+        "session_token",
+        "aws_session_token",
+    }
+)
+
 SECRET_HTTP_FIELD_NAMES: frozenset[str] = frozenset(
     {
         "password",
@@ -195,8 +208,22 @@ SECRET_HTTP_FIELD_NAMES: frozenset[str] = frozenset(
         "api_key_value",
         "client_secret",
         "secret",
+        *SECRET_S3_FIELD_NAMES,
     }
 )
+
+# Output/execution masking covers everything above plus non-HTTP connection secrets.
+SECRET_OUTPUT_FIELD_NAMES: frozenset[str] = frozenset(
+    {
+        *SECRET_HTTP_FIELD_NAMES,
+        "app_password",
+        "access_key_id_encrypted",
+        "secret_access_key_encrypted",
+        "password_encrypted",
+    }
+)
+
+_SECRET_NODE_KEYS: frozenset[str] = frozenset({"http_api_request", "s3_connection"})
 
 _OAUTH2_TOKEN_CACHE: dict[str, tuple[str, float]] = {}
 
@@ -248,13 +275,13 @@ def _mask_secret_value(value: Any) -> Any:
     return MASK_PLACEHOLDER
 
 
-def _is_http_request_node(node: Any) -> bool:
+def _node_matches_types(node: Any, types: frozenset[str]) -> bool:
     if not isinstance(node, dict):
         return False
     data = node.get("data") if isinstance(node.get("data"), dict) else {}
     top_type = str(node.get("type") or "").strip().lower()
     if top_type and top_type != "activity":
-        return top_type == "http_api_request"
+        return top_type in types
     for candidate in (
         node.get("activity_key"),
         node.get("activityKey"),
@@ -262,9 +289,17 @@ def _is_http_request_node(node: Any) -> bool:
         data.get("activityKey"),
         data.get("type"),
     ):
-        if candidate is not None and str(candidate).strip().lower() == "http_api_request":
+        if candidate is not None and str(candidate).strip().lower() in types:
             return True
     return False
+
+
+def _is_http_request_node(node: Any) -> bool:
+    return _node_matches_types(node, frozenset({"http_api_request"}))
+
+
+def _is_secret_node(node: Any) -> bool:
+    return _node_matches_types(node, _SECRET_NODE_KEYS)
 
 
 def _transform_custom_headers_secrets(
@@ -430,7 +465,7 @@ def encrypt_http_node_secrets(
     workflow_json: dict[str, Any],
     existing_workflow_json: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Encrypt secret fields inside http_api_request nodes before saving workflow JSON."""
+    """Encrypt secret fields inside http_api_request and s3_connection nodes before saving workflow JSON."""
     if not isinstance(workflow_json, dict):
         return workflow_json
 
@@ -449,7 +484,7 @@ def encrypt_http_node_secrets(
                 encrypt_mode=True,
                 existing_node=existing_by_id.get(str(n.get("id"))) if isinstance(n, dict) else None,
             )
-            if _is_http_request_node(n)
+            if _is_secret_node(n)
             else n
             for n in nodes
         ]
@@ -457,7 +492,7 @@ def encrypt_http_node_secrets(
 
 
 def mask_http_node_secrets(workflow_json: Any) -> Any:
-    """Mask encrypted or plaintext secret fields inside http_api_request nodes for API responses."""
+    """Mask encrypted or plaintext secret fields inside http_api_request and s3_connection nodes for API responses."""
     if not isinstance(workflow_json, dict):
         return workflow_json
 
@@ -465,7 +500,7 @@ def mask_http_node_secrets(workflow_json: Any) -> Any:
     nodes = copied.get("nodes")
     if isinstance(nodes, list):
         copied["nodes"] = [
-            _transform_http_node(n, encrypt_mode=False) if _is_http_request_node(n) else n
+            _transform_http_node(n, encrypt_mode=False) if _is_secret_node(n) else n
             for n in nodes
         ]
     return copied
@@ -475,7 +510,7 @@ def mask_http_payload(payload: dict[str, Any] | None) -> dict[str, Any]:
     """Mask secret fields in a runtime http_api_request input_data dict before DB/SSE logging."""
     if not isinstance(payload, dict):
         return {}
-    return _transform_http_mapping(copy.deepcopy(payload), encrypt_mode=False)
+    return mask_encrypted_values(_transform_http_mapping(copy.deepcopy(payload), encrypt_mode=False))
 
 
 def mask_encrypted_values(value: Any) -> Any:
@@ -487,7 +522,7 @@ def mask_encrypted_values(value: Any) -> Any:
     if isinstance(value, dict):
         out: dict[str, Any] = {}
         for k, v in value.items():
-            if str(k).strip().lower() in SECRET_HTTP_FIELD_NAMES and v not in (None, "") and not _is_template_expr(v):
+            if str(k).strip().lower() in SECRET_OUTPUT_FIELD_NAMES and v not in (None, "") and not _is_template_expr(v):
                 out[k] = MASK_PLACEHOLDER
             else:
                 out[k] = mask_encrypted_values(v)

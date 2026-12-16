@@ -9,7 +9,7 @@ import uuid
 from sqlalchemy import select
 from temporalio import activity
 
-from app.activities.http_request import mask_http_payload
+from app.activities.http_request import mask_encrypted_values, mask_http_payload
 from app.config import logger
 from app.db.session import SessionLocal
 from app.models.execution import (
@@ -30,6 +30,13 @@ from app.services.template import (
 
 BROWSER_ACTIVITY_PREFIX = "browser_"
 BROWSER_OPEN_ACTIVITY_KEY = "browser_open"
+
+
+def _mask_activity_input(activity_key: str, data: Any) -> Any:
+    """Mask sensitive fields in activity input before persisting or streaming."""
+    if activity_key == "http_api_request" and isinstance(data, dict):
+        return mask_http_payload(data)
+    return mask_encrypted_values(data)
 
 
 def _is_non_empty_string(
@@ -198,7 +205,7 @@ async def init_scheduled_execution(
             temporal_workflow_id=temporal_wf_id,
             temporal_run_id=temporal_run_id,
             status="PENDING",
-            input_data=payload.get("input_data") or workflow_definition,
+            input_data=mask_encrypted_values(payload.get("input_data") or workflow_definition),
         )
         db.add(execution)
 
@@ -289,6 +296,9 @@ async def record_control_flow_node(
     row_id = payload.get("row_id")
     now = dt.datetime.now(dt.UTC)
 
+    masked_input = mask_encrypted_values(payload.get("input_data") or {})
+    masked_output = mask_encrypted_values(payload.get("output_data"))
+
     async with SessionLocal() as db:
         node_execution = (
             await db.get(ActivityExecution, row_id) if row_id else None
@@ -299,7 +309,7 @@ async def record_control_flow_node(
                 node_id=payload["node_id"],
                 activity_key=payload["activity_key"],
                 status=status,
-                input_data=payload.get("input_data") or {},
+                input_data=masked_input,
                 started_at=now,
             )
             db.add(node_execution)
@@ -307,7 +317,7 @@ async def record_control_flow_node(
             node_execution.status = status
 
         if status != "RUNNING":
-            node_execution.output_data = payload.get("output_data")
+            node_execution.output_data = masked_output
             node_execution.error = payload.get("error")
             node_execution.completed_at = now
 
@@ -354,7 +364,7 @@ async def mark_execution_finished(
                 payload["status"]
             )
 
-            execution.output_data = (
+            execution.output_data = mask_encrypted_values(
                 payload.get(
                     "output_data"
                 )
@@ -729,11 +739,12 @@ async def execute_activity(
                 node_id=node_id,
                 activity_key=activity_key,
                 status="FAILED",
-                input_data=(
+                input_data=_mask_activity_input(
+                    activity_key,
                     payload.get(
                         "input_data"
                     )
-                    or {}
+                    or {},
                 ),
                 error=err_msg,
                 started_at=dt.datetime.now(
@@ -889,11 +900,7 @@ async def execute_activity(
     # Save ActivityExecution
     # -------------------------------------------------------------
 
-    logged_input_data = (
-        mask_http_payload(input_data)
-        if activity_key == "http_api_request"
-        else input_data
-    )
+    logged_input_data = _mask_activity_input(activity_key, input_data)
 
     async with SessionLocal() as db:
 
@@ -998,7 +1005,7 @@ async def execute_activity(
             else "FAILED"
         )
 
-        node_execution.output_data = (
+        node_execution.output_data = mask_encrypted_values(
             result.get(
                 "data"
             )

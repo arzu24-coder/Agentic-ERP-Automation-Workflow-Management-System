@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.activities.http_request import mask_encrypted_values
 from app.config import logger
 from app.models.execution import WorkflowExecution
 from app.services.events import read_stream
@@ -76,6 +77,12 @@ async def stream_execution_events(
 
         if await request.is_disconnected():
             return
+
+        if isinstance(fields, dict):
+            if "input_data" in fields:
+                fields["input_data"] = mask_encrypted_values(fields["input_data"])
+            if "output_data" in fields:
+                fields["output_data"] = mask_encrypted_values(fields["output_data"])
 
         yield {"id": entry_id, "data": fields}
 

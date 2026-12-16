@@ -12,6 +12,11 @@ from typing import Any
 import uuid
 
 from app.activities.base import BaseActivity, build_result
+from app.activities.http_request import (
+    MASK_PLACEHOLDER,
+    _decrypt_secret_value,
+    _is_masked_secret,
+)
 from app.activities.pdf_activities.utils import resolve_file_path
 from app.clients.s3_client import (
     get_default_s3_client,
@@ -228,13 +233,13 @@ class S3ConnectionActivity(BaseActivity):
         payload = {**input_data, **config}
 
         bucket_name = payload.get("bucket_name")
-        region = payload.get("region") or "us-east-1"
-        access_key_id = payload.get("access_key_id")
-        secret_access_key = payload.get("secret_access_key")
+        region = payload.get("region") or payload.get("region_name") or "us-east-1"
+        raw_access_key_id = payload.get("access_key_id") or payload.get("aws_access_key_id")
+        raw_secret_access_key = payload.get("secret_access_key") or payload.get("aws_secret_access_key")
 
         # Fallback to connection_id if provided without credentials
         connection_id = payload.get("connection_id")
-        if connection_id is not None and not (bucket_name and access_key_id and secret_access_key):
+        if connection_id is not None and not (bucket_name and raw_access_key_id and raw_secret_access_key):
             try:
                 conn_id_int = int(connection_id)
             except (TypeError, ValueError):
@@ -257,14 +262,37 @@ class S3ConnectionActivity(BaseActivity):
             )
 
         # Validate the 4 required credential fields
-        missing = [
-            f for f in ("bucket_name", "region", "access_key_id", "secret_access_key")
-            if not payload.get(f)
-        ]
+        resolved_fields = {
+            "bucket_name": bucket_name,
+            "region": region,
+            "access_key_id": raw_access_key_id,
+            "secret_access_key": raw_secret_access_key,
+        }
+        missing = [f for f, val in resolved_fields.items() if not val]
         if missing:
             return build_result(
                 False,
                 error=f"s3_connection requires {', '.join(repr(m) for m in missing)}",
+                activity_key=self.activity_key,
+            )
+
+        if _is_masked_secret(raw_access_key_id) or _is_masked_secret(raw_secret_access_key):
+            return build_result(
+                False,
+                error=(
+                    f"S3 credentials contain masked placeholder '{MASK_PLACEHOLDER}'. "
+                    "Please provide valid access_key_id and secret_access_key."
+                ),
+                activity_key=self.activity_key,
+            )
+
+        try:
+            access_key_id = _decrypt_secret_value(raw_access_key_id)
+            secret_access_key = _decrypt_secret_value(raw_secret_access_key)
+        except Exception as exc:
+            return build_result(
+                False,
+                error=f"Failed to decrypt S3 credentials: {exc}",
                 activity_key=self.activity_key,
             )
 

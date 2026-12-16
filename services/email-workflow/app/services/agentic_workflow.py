@@ -1499,7 +1499,13 @@ def _extract_prefilled_inputs(
                 var_name = data.get("variable_name") or data.get("name")
                 var_val = data.get("default_value") if "default_value" in data else data.get("value")
                 if isinstance(var_name, str) and var_name.strip() and var_name.strip() not in input_fields:
-                    input_fields[var_name.strip()] = "" if var_val is None else var_val
+                    clean_name = var_name.strip()
+                    if clean_name.lower() in SECRET_HTTP_FIELD_NAMES or (
+                        isinstance(var_val, str) and var_val.startswith(ENC_PREFIX)
+                    ):
+                        input_fields[clean_name] = ""
+                    else:
+                        input_fields[clean_name] = "" if var_val is None else var_val
                 continue
 
             for source in (data.get("input"), data.get("config"), node.get("input"), node.get("config")):
@@ -1569,16 +1575,9 @@ def _strip_masked_runtime_inputs(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _mask_secret_dict_values(payload: dict[str, Any]) -> dict[str, Any]:
-    """Mask known HTTP secret keys inside flat or scoped dicts before persisting execution snapshots."""
-    masked: dict[str, Any] = {}
-    for k, v in (payload or {}).items():
-        if isinstance(k, str) and k.lower().strip() in SECRET_HTTP_FIELD_NAMES and v not in (None, ""):
-            masked[k] = MASK_PLACEHOLDER
-        elif isinstance(v, dict):
-            masked[k] = _mask_secret_dict_values(v)
-        else:
-            masked[k] = v
-    return masked
+    """Mask known secret keys inside flat or scoped dicts before persisting execution snapshots."""
+    masked = mask_encrypted_values(payload or {})
+    return masked if isinstance(masked, dict) else {}
 
 
 def _apply_runtime_input_overrides(

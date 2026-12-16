@@ -16,7 +16,11 @@ from docforensic_common.exceptions.http import (
     ConflictException,
 )
 
-from app.activities.http_request import encrypt_http_node_secrets
+from app.activities.http_request import (
+    encrypt_http_node_secrets,
+    mask_encrypted_values,
+    mask_http_node_secrets,
+)
 from app.config import logger, settings
 from app.models.execution import ActivityExecution, WorkflowExecution
 from app.models.project import Project
@@ -380,7 +384,7 @@ async def run_workflow(
         workflow_version=workflow.version,
         temporal_workflow_id=temporal_workflow_id,
         status="PENDING",
-        input_data=workflow.workflow_json,
+        input_data=mask_encrypted_values(mask_http_node_secrets(workflow.workflow_json)),
     )
 
     try:
